@@ -52,7 +52,7 @@ The byte-level helpers every module shares over seq<uint8>.
 | `IntRoundTrip` | A uint8 survives the trip through bv8 and back. |
 | `BvXorCancels` | XOR with one p is injective: p ^ q == p ^ r implies q == r (the nonce proof of EHBP builds on it). |
 
-**Used by** `EHBP`, `EHBPEvents`, `EHBPServer`, `Sigstore`; the programs `ehbp/fixtures.dfy`, `ehbp/rules.dfy`, `ehbp/tests.dfy`, `sigstore/rules.dfy`, `sigstore/tests.dfy`, `shared/kit/tests.dfy`; the ports call `Ascii`.
+**Used by** `EHBP`, `EHBPEvents`, `EHBPServer`, `Sigstore`, `SigstoreRefCrypto`; the programs `ehbp/fixtures.dfy`, `ehbp/rules.dfy`, `ehbp/tests.dfy`, `sigstore/rules.dfy`, `sigstore/tests.dfy`, `shared/kit/tests.dfy`; the ports call `Ascii`.
 
 ## Kit.Hex (Hex.dfy)
 
@@ -348,7 +348,7 @@ A strict DER reader (ITU-T X.690) over bytes.
 | `BitStringUnique` | A BIT STRING value has one encoding. |
 | `NullUnique` | NULL has one encoding. |
 
-**Used by** `Sigstore`; the programs `sigstore/rules.dfy`, `sigstore/tests.dfy`, `shared/kit/tests.dfy`.
+**Used by** `Sigstore`, `SigstoreRefCrypto`; the programs `sigstore/rules.dfy`, `sigstore/tests.dfy`, `shared/kit/tests.dfy`.
 
 **Bounds** `MaxDepth` = 32: Nesting levels of Children allowed (32). `MaxOidBytes` = 128: OID content bytes DecodeArcs accepts (128).
 

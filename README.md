@@ -5,8 +5,8 @@ The verified core of the Tinfoil SDKs. One Dafny source per protocol, compiled i
 | Core | What it does | Spec | Status |
 | --- | --- | --- | --- |
 | EHBP | encrypts HTTP bodies end to end; proxies route on the metadata | [ehbp/SPEC.md](ehbp/SPEC.md) | verified, six ports, 130 fixtures |
-| Sigstore | verifies a Sigstore bundle against a pinned trusted root | [sigstore/SPEC.md](sigstore/SPEC.md) | verified, 133 fixtures; ports next |
-| Verifier | verifies a Tinfoil attestation document: enclave quote, provenance, policy | [verifier/SPEC.md](verifier/SPEC.md) | spec and 192 fixtures; core in progress |
+| Sigstore | verifies a Sigstore bundle against a pinned trusted root | [sigstore/SPEC.md](sigstore/SPEC.md) | verified, 133 fixtures; JavaScript port |
+| Verifier | verifies a Tinfoil attestation document: enclave quote, provenance, policy | [verifier/SPEC.md](verifier/SPEC.md) | stage 1 verified (envelope, provenance, SEV-SNP), 154 of 192 fixtures; TDX in progress |
 
 Each core is a pure state machine or function. Every native call goes through a small trait: crypto, one HTTP transaction, a mutex. The ports implement those traits and nothing else. [docs/surface.md](docs/surface.md) is the API an SDK calls.
 
@@ -37,7 +37,7 @@ Then build any port with one command; see [docs/generated.md](docs/generated.md)
 ## Verify
 
 ```sh
-dafny verify --verification-time-limit 120 shared/kit/*.dfy ehbp/*.dfy sigstore/*.dfy
+dafny verify --verification-time-limit 120 shared/kit/*.dfy ehbp/*.dfy sigstore/*.dfy verifier/*.dfy
 python3 conformance/tools/check.py
 ```
 
@@ -49,9 +49,9 @@ CI runs the proofs, the tests, every port and the harness: `.github/workflows/ci
 | --- | --- | --- | --- | --- |
 | EHBP | 79 | 67 | 10 | 0 |
 | Sigstore | 162 | 119 | 12 | 8 |
-| Verifier | 311 | 0 | 192 fixtures pending the core | 311 |
+| Verifier | 311 | 131 | 2 | 98 (TDX and the config annex, stage 2) |
 
-The rule tables are in `docs/core.md`, `docs/sigstore.md` and, when the core lands, `docs/verifier.md`.
+The rule tables are in `docs/core.md`, `docs/sigstore.md` and `docs/verifier.md`.
 
 ## Security
 
