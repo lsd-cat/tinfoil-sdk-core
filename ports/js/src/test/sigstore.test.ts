@@ -32,6 +32,14 @@ it('a loaded trusted root verifies like its bytes and a bad one fails on load', 
   assert.throws(() => loadTrustedRoot(new TextEncoder().encode('{}')), (e: unknown) => e instanceof SigstoreError && e.code === 'INVALID_TRUSTED_ROOT');
 });
 
+it('a 200 KB bundle passes through the core (no array spread in the runtime)', () => {
+  const { inputs } = fixtures.find((f) => f.id === 'synthetic-pinned-certificate-accepts');
+  const bundle = { ...JSON.parse(Buffer.from(inputs.bundle_json, 'base64').toString()), pad: 'a'.repeat(200_000) };
+  const root = readFileSync(VECTORS + `roots/${inputs.trusted_root_ref}.json`);
+  const v = verifyBundle(new TextEncoder().encode(JSON.stringify(bundle)), new Uint8Array(root), inputs.policy, { digest: unhex(inputs.digest_hex) }, inputs.policy.now);
+  assert.deepStrictEqual(v, run('synthetic-pinned-certificate-accepts'));
+});
+
 it('verifyBundle rejects with the spec code', () => {
   assert.throws(() => run('synthetic-pinned-certificate-other-cert-rejects'), (e: unknown) => e instanceof SigstoreError && e.code === 'KEY_NOT_TRUSTED' && e.message.startsWith('KEY_NOT_TRUSTED: '));
 });

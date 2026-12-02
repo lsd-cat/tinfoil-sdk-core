@@ -107,7 +107,7 @@ It rewrites one verbatim anchor per patch. It fails when an anchor is in neither
 
 | Patched file | Patch |
 | --- | --- |
-| `ports/js/generated/ehbp.js` | `require('bignumber.js')` replaced by `build/bigint-shim.js` inlined (the same BigNumber API over native `bigint`: no dependency, integer ops 3 to 20 times faster); `Seq.Concat`, `Seq.UnicodeFromString`, `Seq#slice` loop instead of spreading |
+| `ports/js/generated/ehbp.js` | `require('bignumber.js')` replaced by `build/bigint-shim.js` inlined (the same BigNumber API: an integer is a native number below 2^53 and a `bigint` beyond, no dependency; `node build/bigint-shim.test.mjs` is its self-test, run by `npm test`); a `seq<uint8>` built from native bytes is `_dafny.Bytes`, a `Uint8Array` whose slices are views and whose concatenations stay bytes; no array spread anywhere (`Seq.Concat`, `Seq.UnicodeFromString`, `Seq#slice` loop, the generated `Seq.of(...a.slice())` becomes `Seq.from`), so a 200,000-element sequence passes |
 | `ports/python/generated/_dafny/__init__.py` | a `seq<uint8>` built from `bytes` stays `bytes` |
 | `ports/go/generated/dafny/dafny.go` and `ports/go/generated/dafny/dafnyFromDafny.go` | a `[]byte`-backed `GoByteArray` |
 

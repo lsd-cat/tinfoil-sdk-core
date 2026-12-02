@@ -14,7 +14,10 @@ Running it twice is a no-op.
       Seq.Concat and Seq.UnicodeFromString spread whole sequences into
       argument lists (RangeError above ~64K elements: a response frame or a
       request chunk reaches it) and Array#slice on the subclass takes the
-      generic species path (~27x slower than a loop for 64 KiB).
+      generic species path (~27x slower than a loop for 64 KiB). The
+      generated array-to-seq conversion `Seq.of(...a.slice(..))` spreads too
+      (RangeError above ~120K elements: a 200 KB base64 decode reaches it);
+      it becomes `Seq.from(a.slice(..))`, the same Seq without a spread.
       Seq holds bytes as boxed array elements; _dafny.Bytes (a Uint8Array) is
       the seq<uint8> the port builds from native bytes: a slice is a view, a
       concatenation of two Bytes is one typed array, and the boundary copy is
@@ -398,6 +401,19 @@ def patch(path: Path, patches) -> None:
     path.write_text(text)
 
 
+SPREAD, UNSPREAD = "_dafny.Seq.of(...(", "_dafny.Seq.from(("
+
+
+def unspread(path: Path) -> None:
+    text = path.read_text()
+    if SPREAD not in text and UNSPREAD not in text:
+        sys.exit(f"{path}: no array-to-seq conversion found; the Dafny backend changed, update build/patch-runtime.py")
+    text = text.replace(SPREAD, UNSPREAD)
+    if "Seq.of(..." in text:
+        sys.exit(f"{path}: a spread into Seq.of remains; update build/patch-runtime.py")
+    path.write_text(text)
+
+
 def redact(path: Path, backend: str, names) -> None:
     if not path.exists():
         return
@@ -437,6 +453,7 @@ def redact_all(here: Path) -> None:
 if __name__ == "__main__":
     here = Path(__file__).resolve().parent.parent / "ports"
     patch(here / "js/generated/ehbp.js", JS)
+    unspread(here / "js/generated/ehbp.js")
     patch(here / "python/generated/_dafny/__init__.py", PY)
     patch(here / "go/generated/dafny/dafny.go", GO)
     patch(here / "go/generated/dafny/dafnyFromDafny.go", GO_FROM_DAFNY)
