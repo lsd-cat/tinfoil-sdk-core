@@ -215,7 +215,7 @@ Some ports add files:
 | --- | --- | --- |
 | Go | `ports/go/identity/`, `ports/go/internal/native/server.go` | the server |
 | JavaScript | `ports/js/src/bundle.ts` | the typed view of the Dafny bundle |
-| JavaScript | `ports/js/src/sigstore.ts` | the Sigstore verifier shim: `verifyBundle(bundleJson, trustedRootJson, policy, artifact, now?)` over `Sigstore.Verify` of the same bundle ([generated.md](generated.md) section 2), a `SigstorePolicy` in the fixture shape, `SigstoreError` carrying the SPEC section 6 code; the `sigstore` role of `ROLES` |
+| JavaScript | `ports/js/src/sigstore.ts` | the Sigstore verifier shim: `verifyBundle(bundleJson, trustedRoot, policy, artifact, now?)` over `Sigstore.Verify` of the same bundle, or over `Sigstore.VerifyWithRoot` when `trustedRoot` is a `TrustedRoot` from `loadTrustedRoot(trustedRootJson)` (`Sigstore.LoadRoot` once per root) ([generated.md](generated.md) section 2), a `SigstorePolicy` in the fixture shape, `SigstoreError` carrying the SPEC section 6 code; the `sigstore` role of `ROLES` |
 | Swift | the `ffi` region of `Core.swift` | the same typed view |
 | Kotlin | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/identity/Identity.kt` | the public token type stays here because its package name is API |
 

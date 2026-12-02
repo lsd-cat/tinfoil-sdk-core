@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { it } from 'node:test';
 import assert from 'node:assert';
-import { SigstoreError, verifyBundle } from '../index.js';
+import { SigstoreError, loadTrustedRoot, verifyBundle } from '../index.js';
 import { sha256, sha384, verifyEcdsa, verifyEd25519 } from '../native/crypto.js';
 import { hex, unhex } from './support.js';
 
@@ -22,6 +22,14 @@ it('verifyBundle accepts the pinned-certificate fixture', () => {
   assert.ok('hint' in v.signer && v.signer.hint.length > 0, 'a key signer with the default hint');
   assert.deepStrictEqual([v.observerTimes, v.logs, v.ctlogs], [[], 0, 0]); // the policy waives logs and observer time
   assert.ok(v.statement instanceof Uint8Array && v.statement.length > 0, 'the DSSE statement');
+});
+
+it('a loaded trusted root verifies like its bytes and a bad one fails on load', () => {
+  const { inputs } = fixtures.find((f) => f.id === 'synthetic-pinned-certificate-accepts');
+  const root = loadTrustedRoot(new Uint8Array(readFileSync(VECTORS + `roots/${inputs.trusted_root_ref}.json`)));
+  const v = verifyBundle(Buffer.from(inputs.bundle_json, 'base64'), root, inputs.policy, { digest: unhex(inputs.digest_hex) }, inputs.policy.now);
+  assert.deepStrictEqual(v, run('synthetic-pinned-certificate-accepts'));
+  assert.throws(() => loadTrustedRoot(new TextEncoder().encode('{}')), (e: unknown) => e instanceof SigstoreError && e.code === 'INVALID_TRUSTED_ROOT');
 });
 
 it('verifyBundle rejects with the spec code', () => {

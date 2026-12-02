@@ -55,7 +55,10 @@ trusted to agree with them, as EHBP trusts its primitives.
 ## 2. What `Verify` proves
 
 `Verify(c, bundle, root, policy, artifact)` returns `Result<Verified,
-SigFault>` and is total. On `Success`, the ghost predicate `Proves`
+SigFault>` and is total. It is `LoadRoot(c, root)` (section 4, once per
+root) then `VerifyWithRoot(c, bundle, rt, policy, artifact)` over the loaded
+`Root`, which a port may call separately to parse a root once; `VerifyWithRoot`
+ensures the same `Proves` with the root's bytes as a ghost argument. On `Success`, the ghost predicate `Proves`
 (`sigstore/core.dfy`) holds for the trusted keys as `CheckPolicy` resolved
 them and the artifact digest (`H(artifact)` or the supplied digest):
 

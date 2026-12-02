@@ -51,7 +51,7 @@ ENTRY = {
                    "HpkeStep", "SenderStart", "SealAction", "OpenAction"],
     "EHBPServer": ["ServerInitial", "ServerStep", "SPerform"],
     # The Sigstore core (docs/sigstore.md): the entry point, the codes and what a caller builds or reads.
-    "Sigstore": ["Verify", "CodeString", "Codes", "Policy", "ArtifactInput", "Verified", "SigFault", "Crypto"],
+    "Sigstore": ["Verify", "LoadRoot", "VerifyWithRoot", "CodeString", "Codes", "Policy", "ArtifactInput", "Verified", "SigFault", "Crypto"],
 }
 COMPILED = {"function", "predicate", "method", "const", "datatype", "newtype", "trait", "class"}
 HEADER = re.compile(r"^\s*((?:(?:ghost|opaque|static|twostate|least|greatest|abstract)\s+)*)"

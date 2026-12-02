@@ -16,7 +16,7 @@ export type { TransportOptions, KeySource, ResolvedKeys } from './client.js';
 export { core } from './core.js';
 export type { SessionRecoveryToken } from './core.js';
 export { PROTOCOL, HPKE_CONFIG } from './protocol.js';
-export { verifyBundle, SigstoreError } from './sigstore.js';
+export { verifyBundle, loadTrustedRoot, TrustedRoot, SigstoreError } from './sigstore.js';
 export type { SigstorePolicy, SigstoreArtifact, SigstoreResult } from './sigstore.js';
 export {
   Code,

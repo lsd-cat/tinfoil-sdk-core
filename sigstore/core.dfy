@@ -1436,8 +1436,22 @@ module Sigstore {
     return Some(h[..4]);
   }
 
+  // What LoadRoot establishes: ParseRoot(raw) with every supported chain linked and every supported tlog's checkpoint key id finished.
+  ghost predicate Loaded(c: Crypto, raw: bytes, rt: Root)
+    reads c
+  {
+    && ParseRoot(raw).Ok?
+    && var p := ParseRoot(raw).value;
+    && rt.v02 == p.v02 && rt.cas == p.cas && rt.ctlogs == p.ctlogs && rt.tsas == p.tsas && |rt.tlogs| == |p.tlogs|
+    && (forall i :: 0 <= i < |p.tlogs| ==> rt.tlogs[i] == p.tlogs[i].(ckid := rt.tlogs[i].ckid) && (Supported(p.tlogs[i]) ==> rt.tlogs[i].ckid.Some? && |rt.tlogs[i].ckid.value| == 4))
+    && (forall i :: 0 <= i < |rt.cas| && rt.cas[i].supported ==> ChainLinked(c, rt.cas[i].chain))
+    && (forall i :: 0 <= i < |rt.tsas| && rt.tsas[i].supported ==> ChainLinked(c, rt.tsas[i].chain))
+  }
+
   // Section 4 whole: the parsed root with every supported chain linked and every tlog key id known.
+  // A port that verifies many bundles against one root calls it once and passes the result to VerifyWithRoot.
   method LoadRoot(c: Crypto, raw: bytes) returns (r: Chk<Root>)
+    ensures r.Ok? ==> Loaded(c, raw, r.value)
     ensures r.Ok? ==> ParseRoot(raw).Ok?
     ensures ParseRoot(raw).Err? ==> r.Err? && r.fault == ParseRoot(raw).fault
     ensures r.Err? ==> r.fault.code == InvalidTrustedRoot
@@ -2980,7 +2994,17 @@ module Sigstore {
     // Section 4
     var rootR := LoadRoot(c, root);
     if rootR.Err? { return Err(rootR.fault); }
-    var rt := rootR.value;
+    r := VerifyWithRoot(c, bundle, rootR.value, root, policy, artifact);
+  }
+
+  // 3.4 and 3.5, then 5.1 to 5.10, over a root LoadRoot returned for `root`; what Verify proves, with the root's bytes ghost.
+  method {:isolate_assertions} VerifyWithRoot(c: Crypto, bundle: bytes, rt: Root, ghost root: bytes, policy: Policy, artifact: ArtifactInput) returns (r: Chk<Verified>)
+    requires Loaded(c, root, rt)
+    ensures r.Ok? ==> exists keys, digest :: Proves(c, bundle, root, policy, artifact, keys, digest, r.value)
+                                             && (artifact.data.Some? ==> digest == c.Sha256Of(artifact.data.value)) && (artifact.digest.Some? ==> digest == artifact.digest.value)
+    ensures CheckPolicyPure(policy, artifact).Err? ==> r.Err? && (r.fault.code == InvalidTrustedRoot || r.fault.code == InvalidPolicy)
+    ensures CheckPolicyPure(policy, artifact).Ok? && ParseBundle(bundle).Err? ==> r.Err? && (r.fault.code == InvalidTrustedRoot || r.fault.code == InvalidPolicy || r.fault == ParseBundle(bundle).fault)
+  {
     // 3.4, 3.5
     var checkedR := CheckPolicy(c, policy, artifact);
     if checkedR.Err? { return Err(checkedR.fault); }

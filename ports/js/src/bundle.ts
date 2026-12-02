@@ -84,6 +84,8 @@ interface SeqClass {
 /** The Sigstore core's entry point and the two parsers its native glue and shim reuse (docs/sigstore.md). */
 interface SigstoreCore {
   Verify(c: unknown, bundle: Bytes, root: Bytes, policy: Datatype, artifact: Datatype): Result<Datatype>;
+  LoadRoot(c: unknown, root: Bytes): Datatype;
+  VerifyWithRoot(c: unknown, bundle: Bytes, root: Datatype, policy: Datatype, artifact: Datatype): Result<Datatype>;
   CodeString(c: Code): Str;
   ParseSpki(der: Bytes): Datatype;
   ParseTimestamp(s: Str): Option<Datatype>;
