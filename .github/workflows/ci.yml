@@ -37,12 +37,13 @@ jobs:
           ./build/install-dafny.sh "$DAFNY_VERSION" "$HOME/dafny-dist" && echo "$HOME/dafny-dist/dafny" >> "$GITHUB_PATH"
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
       - name: Verify the cores and the kit
-        run: dafny verify --verification-time-limit 120 shared/kit/*.dfy ehbp/*.dfy sigstore/*.dfy
+        run: dafny verify --verification-time-limit 120 shared/kit/*.dfy ehbp/*.dfy sigstore/*.dfy verifier/*.dfy
       - name: Run the Dafny tests
         run: |
           dafny test ehbp/tests.dfy
           dafny test shared/kit/tests.dfy
           dafny test sigstore/tests.dfy
+          dafny test verifier/tests.dfy
 
   generate:
     # The bundles are never committed: this job produces them once and every
@@ -141,9 +142,9 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Run the harness
         run: python3 conformance/harness/run.py --adapter js --adapter js-chromium
-      - name: Pack the package
       - name: Run the sigstore family
         run: python3 conformance/harness/run.py --family sigstore --adapter js --adapter js-chromium
+      - name: Pack the package
         working-directory: ports/js
         run: npm pack
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -342,7 +343,7 @@ jobs:
         with:
           dotnet-version: "8.0.x"
       - name: Install Dafny
-        # fixture_check.py and sigstore_run.py translate the fixture programs.
+        # fixture_check.py, sigstore_run.py and verifier_run.py translate the fixture programs.
         run: |
           ./build/install-dafny.sh "$DAFNY_VERSION" "$HOME/dafny-dist" && echo "$HOME/dafny-dist/dafny" >> "$GITHUB_PATH"
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
@@ -367,6 +368,7 @@ jobs:
           conformance/.venv/bin/python conformance/tools/fixture_check.py
           conformance/.venv/bin/python conformance/tools/sigstore_run.py
           conformance/.venv/bin/python conformance/tools/sigstore_spec_check.py
+          conformance/.venv/bin/python conformance/tools/verifier_run.py
           conformance/.venv/bin/python verifier/spec_check.py
           conformance/.venv/bin/python -m pytest conformance/tools/tests -q
           conformance/.venv/bin/python -m unittest discover -s conformance/harness -p 'test_*.py'

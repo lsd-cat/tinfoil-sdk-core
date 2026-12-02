@@ -58,8 +58,9 @@ Six Dafny files and the kit, one role each, in reading order:
 | `ehbp/tests.dfy` | The 20 `{:test}` drivers: RFC vectors, happy paths, failure paths. | never |
 | `ehbp/fixtures.dfy` | Emits the non-crypto conformance fixtures; run through two backends and diffed by `conformance/tools/fixture_check.py`. | Go and Python, at check time |
 | `sigstore/core.dfy`, `sigstore/rules.dfy`, `sigstore/tests.dfy`, `sigstore/fixtures.dfy` | The Sigstore bundle verifier of `sigstore/SPEC.md` in the same shape, over the kit's seven Sigstore modules: [sigstore.md](sigstore.md). | none yet (the Python fixture run only) |
+| `verifier/core.dfy`, `verifier/rules.dfy`, `verifier/tests.dfy`, `verifier/fixtures.dfy` | The Tinfoil v3 attestation verifier of `verifier/SPEC.md` in the same shape, over the Sigstore core (every endorsement bundle) and its X.509 node helpers; stage 1 is the release profile on SEV-SNP: [verifier.md](verifier.md). | none yet (the Python fixture run only) |
 
-`dafny verify --verification-time-limit 120 shared/kit/*.dfy ehbp/*.dfy sigstore/*.dfy` is the proof.
+`dafny verify --verification-time-limit 120 shared/kit/*.dfy ehbp/*.dfy sigstore/*.dfy verifier/*.dfy` is the proof.
 `dafny test ehbp/tests.dfy` runs the drivers. `dafny test shared/kit/tests.dfy`
 runs the kit's vectors. `build/generate.sh` and `build/generate-events.sh`
 translate into `ports/<lang>/generated/` and patch the runtimes

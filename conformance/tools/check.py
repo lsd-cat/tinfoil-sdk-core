@@ -17,9 +17,9 @@ api         every member of the ports.md section 3 table spelled in the port's
             shim files
 generated   `gen.py --check` of errors, core and ffi (what is still rendered)
 docs        every path the documents under docs/ name exists
-rules       the SPEC tables of core.md section 3 and sigstore.md section 3
-            name lemmas, fixtures and tests that exist, and list every
-            `Spec_*` / `Sig_*` lemma
+rules       the SPEC tables of core.md section 3, sigstore.md section 3 and
+            verifier.md section 3 name lemmas, fixtures and tests that exist,
+            and list every `Spec_*` / `Sig_*` / `Ver_*` lemma
 dead        every compiled declaration of the core is reachable from what the
             ports call or from the test and fixture programs (gen/prune.py),
             and shared/std/KEEP is current"""
@@ -239,8 +239,8 @@ def generated() -> bool:
     return ok
 
 
-DOCS = ["WALKTHROUGH.md", "core.md", "ports.md", "surface.md", "generated.md", "swift-ffi.md", "conformance.md", "errors.md", "sigstore.md"]
-BASES = ["", "conformance/tools", "conformance", "docs", "build", "shared", "ehbp", "sigstore", "ports"]
+DOCS = ["WALKTHROUGH.md", "core.md", "ports.md", "surface.md", "generated.md", "swift-ffi.md", "conformance.md", "errors.md", "sigstore.md", "verifier.md"]
+BASES = ["", "conformance/tools", "conformance", "docs", "build", "shared", "ehbp", "sigstore", "verifier", "ports"]
 EXT = re.compile(r"\.(dfy|py|go|rs|swift|kt|ts|j2|sh|yml|md|json|js|mjs|h|toml)$")
 SKIP = {"ports/swift/EHBPCore.xcframework", "ports/js/dist", "conformance/.venv/bin/python", "application/problem+json"}
 
@@ -312,7 +312,8 @@ def docs() -> bool:
 
 # (document, lemma file and prefix, fixture directory): the EHBP table and the Sigstore table.
 TABLES = [("core.md", "ehbp/rules.dfy", "Spec_", "conformance/vectors/conformance"),
-          ("sigstore.md", "sigstore/rules.dfy", "Sig_", "conformance/vectors/sigstore")]
+          ("sigstore.md", "sigstore/rules.dfy", "Sig_", "conformance/vectors/sigstore"),
+          ("verifier.md", "verifier/rules.dfy", "Ver_", "conformance/vectors/verifier")]
 
 
 def spec_rows(doc: str = "core.md") -> list[str]:
@@ -324,7 +325,7 @@ def rule_problems(doc: str = "core.md") -> list[str]:
     _, lemma_file, prefix, vectors = next(t for t in TABLES if t[0] == doc)
     lemmas = set(re.findall(rf"^\s*lemma\s+(?:\{{:[^}}]*\}}\s*)*({prefix}\w+)", (ROOT / lemma_file).read_text(), re.M))
     fixtures = {f["id"] for path in (ROOT / vectors).glob("*.json") for f in json.loads(path.read_text())}
-    tests = set(re.findall(r"method \{:test\}(?: \{:[^}]*\})* (\w+)", "".join(p.read_text() for p in [*(ROOT / "ehbp").glob("*.dfy"), *(ROOT / "sigstore").glob("*.dfy"), *(ROOT / "shared/kit").glob("*.dfy")])))
+    tests = set(re.findall(r"method \{:test\}(?: \{:[^}]*\})* (\w+)", "".join(p.read_text() for p in [*(ROOT / "ehbp").glob("*.dfy"), *(ROOT / "sigstore").glob("*.dfy"), *(ROOT / "verifier").glob("*.dfy"), *(ROOT / "shared/kit").glob("*.dfy")])))
     problems, listed = [], set()
     for row in spec_rows(doc):
         proof = row.split("|")[3].strip()

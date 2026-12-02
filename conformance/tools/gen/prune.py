@@ -1,4 +1,4 @@
-"""Reachability over the Dafny sources (ehbp/*.dfy, sigstore/*.dfy, the kit under shared/kit
+"""Reachability over the Dafny sources (ehbp/*.dfy, sigstore/*.dfy, verifier/*.dfy, the kit under shared/kit
 and the vendored shared/std): which compiled declarations the translated
 bundles need.
 
@@ -29,9 +29,10 @@ from . import ROOT, ffi
 
 KIT = ["shared/kit/Bytes.dfy", "shared/kit/Hex.dfy", "shared/kit/Utf8.dfy", "shared/kit/Json.dfy", "shared/kit/Hkdf.dfy",
        "shared/kit/Base64.dfy", "shared/kit/Utf8Strict.dfy", "shared/kit/Jcs.dfy", "shared/kit/Der.dfy", "shared/kit/Merkle.dfy", "shared/kit/Time.dfy", "shared/kit/Pattern.dfy"]
-OURS = KIT + ["ehbp/core.dfy", "ehbp/events.dfy", "ehbp/server.dfy", "sigstore/core.dfy"]
+OURS = KIT + ["ehbp/core.dfy", "ehbp/events.dfy", "ehbp/server.dfy", "sigstore/core.dfy", "verifier/core.dfy"]
 PROGRAMS = ["ehbp/tests.dfy", "shared/kit/tests.dfy", "ehbp/fixtures.dfy", "ehbp/rules.dfy",
-            "sigstore/tests.dfy", "sigstore/rules.dfy", "sigstore/fixtures.dfy"]
+            "sigstore/tests.dfy", "sigstore/rules.dfy", "sigstore/fixtures.dfy", "sigstore/refcrypto.dfy",
+            "verifier/tests.dfy", "verifier/rules.dfy", "verifier/fixtures.dfy"]
 STD = ["shared/std/Wrappers.dfy", "shared/std/BoundedInts.dfy", "shared/std/Math.dfy", "shared/std/Relations.dfy", "shared/std/Collections/Seq.dfy"]
 KEEP = ROOT / "shared/std/KEEP"
 
@@ -52,6 +53,9 @@ ENTRY = {
     "EHBPServer": ["ServerInitial", "ServerStep", "SPerform"],
     # The Sigstore core (docs/sigstore.md): the entry point, the codes and what a caller builds or reads.
     "Sigstore": ["Verify", "LoadRoot", "VerifyWithRoot", "CodeString", "Codes", "Policy", "ArtifactInput", "Verified", "SigFault", "Crypto"],
+    # The verifier core (docs/verifier.md): the entry point, the block entry points of the conformance stages, the codes and what a caller builds or reads.
+    "Verifier": ["Verify", "CheckEnvelope", "AuthenticateCode", "AuthenticatePlatform", "AuthenticateProvenance", "AuthenticateSev", "AuthenticateTdx",
+                 "CodeString", "Codes", "Layer", "FaultString", "ParsePin", "Policy", "Pin", "Trust", "Outcome", "VerFault", "Crypto"],
 }
 COMPILED = {"function", "predicate", "method", "const", "datatype", "newtype", "trait", "class"}
 HEADER = re.compile(r"^\s*((?:(?:ghost|opaque|static|twostate|least|greatest|abstract)\s+)*)"

@@ -60,6 +60,19 @@ in their HTTP bindings, so they keep a hand-written `perform` for those cases
 The spelling of every member per language is the `| Member |` table of
 [ports.md](ports.md) section 3. `check.py api` holds each port to it.
 
+### The attestation verifier
+
+A third core, [verifier.md](verifier.md), verifies a Tinfoil v3 attestation
+document. Its entry point is `verify(document, nonce, trust, policy, now)`:
+the document bytes, the caller's 32-byte nonce, the trust material (the
+Sigstore trusted root, the AMD KDS chains, the Intel root; a production port
+embeds them), the policy (the repository pin, the freshness maximum age, the
+pinned launch register) and the verification time. It returns the verified
+facts of `verifier/SPEC.md` 5.8 or one code of its section 6; a Sigstore
+failure is `PROVENANCE_BUNDLE` with the Sigstore code nested. Its native
+trait extends `Sigstore.Crypto` with `VerifyRsaPss`, so the same crypto
+class serves all three cores.
+
 ## 5. The error codes
 
 Sixteen codes, listed in [errors.md](errors.md). Every SDK attaches the code to
@@ -79,6 +92,7 @@ asserts the code, never the detail. How each SDK exposes the code is the
 | Swift | `ports/swift/Sources/EHBP/Native/` | `ports/swift/Sources/EHBP/Client.swift` | `ports/swift/Sources/EHBP/Core.swift` | `ports/swift/Sources/EHBP/Errors.swift` | `ports/swift/Sources/EHBP/Protocol.swift` |
 
 Go adds the server: `ports/go/identity/` and `ports/go/internal/native/server.go`.
+JavaScript adds the Sigstore shim: `ports/js/src/sigstore.ts` (the `sigstore` role).
 `NATIVE` and `ROLES` in `conformance/tools/check.py` are these lists; `check.py layout` fails on a missing file.
 
 ## 7. Adding a language
@@ -86,4 +100,3 @@ Go adds the server: `ports/go/identity/` and `ports/go/internal/native/server.go
 Write the four native files and the shim of [ports.md](ports.md). Add a profile
 and templates for `conformance/tools/gen.py`, described in [generated.md](generated.md).
 Add an adapter for the harness, described in [conformance.md](conformance.md).
-JavaScript adds the Sigstore shim: `ports/js/src/sigstore.ts` (the `sigstore` role).
