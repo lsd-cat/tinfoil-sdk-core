@@ -8,6 +8,9 @@ HMAC (BouncyCastle) and AES-GCM (the JDK). HTTP is OkHttp, so the same artifact 
 (17+) and on Android (minSdk 21). Only the client side is ported: there is no
 server middleware.
 
+
+Android apps with `minSdk` below 24 must enable core library desugaring: the generated core uses `java.util.function`.
+
 ## Install
 
 Releases are served by [JitPack](https://jitpack.io/#lsd-cat/tinfoil-sdk-core)

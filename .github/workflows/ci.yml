@@ -171,7 +171,7 @@ jobs:
         # The harness runs the Python adapter from conformance/.venv.
         run: |
           python3 -m venv conformance/.venv
-          conformance/.venv/bin/pip install -e ports/python pytest build httpx cryptography
+          conformance/.venv/bin/pip install -e "ports/python[dev]" pytest build httpx cryptography
       - name: Test
         run: conformance/.venv/bin/python -m pytest ports/python/tests -q
       - name: Run the harness

@@ -22,6 +22,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // The Dafny Java runtime uses java.util.function (API 24); desugaring supplies it below.
+        isCoreLibraryDesugaringEnabled = true
     }
     lint {
         checkOnly += setOf("NewApi", "InlinedApi")
@@ -33,6 +35,7 @@ android {
 kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     @Suppress("UNCHECKED_CAST")
     (rootProject.extra["ehbpDependencies"] as List<String>).forEach { api(it) }
 }
