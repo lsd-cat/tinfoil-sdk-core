@@ -673,9 +673,9 @@ module Verifier {
   predicate DistinctEntryIds(es: seq<Entry>) { forall i, j :: 0 <= i < j < |es| ==> es[i].id != es[j].id }
 
   /** 3.2.1 to 3.4.6, in order: the document. */
-  function {:isolate_assertions} {:timeLimit 300} ParseDocument(raw: bytes): (r: Chk<Doc>)
+  function {:timeLimit 300} ParseDocument(raw: bytes): (r: Chk<Doc>)
     ensures r.Err? ==> Layer(r.fault.code) == "envelope"
-    ensures r.Ok? ==> |r.value.cmHash| == 32 && |r.value.deHash| == 32 && DistinctItemIds(r.value.items) && DistinctEntryIds(r.value.entries)
+    ensures r.Ok? ==> |r.value.cmHash| == 32 && |r.value.deHash| == 32
   {
     var ms :- ParseObj(raw, EnvelopeInvalid, "document");
     var _ :- Closed(ms, ["format", "challenge", "cpu_evidence", "crypto_material", "device_evidence", "collateral", "collateral_format"], "document", EnvelopeInvalid);

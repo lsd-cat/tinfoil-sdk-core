@@ -161,7 +161,7 @@ annex and TDX, which stage 1 does not implement. `conformance/tools/check.py`
 | 3.3.7.1 | The section bytes parse as | `Ver_3_3_7_1_DeviceSectionShape`; native: `e12` |
 | 3.3.7.2 | The section format MUST equal https://tinfoil.sh/device-evidence/v1 | `Ver_3_3_7_2_DeviceSectionFormat` |
 | 3.3.8 | The *crypto material hash* is H(crypto_material section bytes) and | `Ver_3_3_8_SectionHashes` |
-| 3.4.1 | An entry is a JSON object with exactly the members id (string | `Ver_3_4_1_EntryShape`; native: `e13` |
+| 3.4.1 | An entry is a JSON object with exactly the members id (string | `Ver_3_4_1_EntryShape` (the entry shape; that two entries never share an id is the document parser's own check, not yet proved: unfolding it times out); native: `e13` |
 | 3.4.2 | role MUST be endorsement or reference-values | `Ver_3_4_2_RoleAndSubjects` |
 | 3.4.3 | Every entry's data is parsed under 3.1 whether or not its format is | `Ver_3_4_3_UnknownPairsIgnored` |
 | 3.4.4 | Entries of a known (role, format) are decoded at the envelope step as | `Ver_3_4_4_KnownPairShape` |

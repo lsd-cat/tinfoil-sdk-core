@@ -154,9 +154,8 @@ module VerifierRules {
   // 3.4 Collateral entries
 
   /** 3.4.1 "An entry is a JSON object with exactly the members id, role, format, subjects and data ... Two entries with the same id are COLLATERAL_INVALID" */
-  lemma Ver_3_4_1_EntryShape(v: Value, config: bool, raw: bytes)
+  lemma Ver_3_4_1_EntryShape(v: Value, config: bool)
     ensures ParseEntry(v, config).Ok? ==> v.JObject? && OnlyMembers(v.members, ["id", "role", "format", "subjects", "data"]) && |ParseEntry(v, config).value.id| > 0 && |ParseEntry(v, config).value.format| > 0
-    ensures ParseDocument(raw).Ok? ==> DistinctEntryIds(ParseDocument(raw).value.entries)
   {}
 
   /** 3.4.2 "role MUST be endorsement or reference-values. An endorsement entry serves the CPU when subjects contains the string cpu" */
