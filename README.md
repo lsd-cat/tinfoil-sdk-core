@@ -1,62 +1,58 @@
-# Encrypted HTTP Body Protocol (EHBP)
+# tinfoil-sdk-core
 
-EHBP encrypts the HTTP message body and leaves the rest of the message unmodified. Proxies route on the request metadata without seeing the body.
+The verified core of the Tinfoil SDKs. One Dafny source per protocol, compiled into six languages.
 
-Start with [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). It reads the repository top to bottom: the protocol, the verified core and its proofs, the six ports and how they are checked. The same material is a static site built from the tree by `.github/workflows/pages.yml`, or locally with `python3 docs/site/build.py --serve`.
+| Core | What it does | Spec | Status |
+| --- | --- | --- | --- |
+| EHBP | encrypts HTTP bodies end to end; proxies route on the metadata | [ehbp/SPEC.md](ehbp/SPEC.md) | verified, six ports, 130 fixtures |
+| Sigstore | verifies a Sigstore bundle against a pinned trusted root | [sigstore/SPEC.md](sigstore/SPEC.md) | verified, 133 fixtures; ports next |
+| Verifier | verifies a Tinfoil attestation document: enclave quote, provenance, policy | [verifier/SPEC.md](verifier/SPEC.md) | spec and 192 fixtures; core in progress |
 
-| Part | Where | Document |
-| --- | --- | --- |
-| the protocol | `ehbp/SPEC.md` | [ehbp/SPEC.md](ehbp/SPEC.md) |
-| the verified core | `ehbp/`, `shared/kit/` | [docs/core.md](docs/core.md) |
-| the ports: a Go reference (server and client) and JavaScript, Python, Rust, Swift and Kotlin clients | `ports/<lang>/` | [docs/ports.md](docs/ports.md), [docs/surface.md](docs/surface.md) |
-| the Dafny output, gitignored and built in CI | `ports/<lang>/generated/` | [docs/generated.md](docs/generated.md) |
-| one fixture set, run on every client | `conformance/` | [docs/conformance.md](docs/conformance.md) |
+Each core is a pure state machine or function. Every native call goes through a small trait: crypto, one HTTP transaction, a mutex. The ports implement those traits and nothing else. [docs/surface.md](docs/surface.md) is the API an SDK calls.
+
+Start with [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). The same material is a site built from the tree, published by Pages on every push to `main`.
+
+## Layout
+
+| Directory | Content |
+| --- | --- |
+| `shared/std/` | the Dafny standard library, vendored and pruned |
+| `shared/kit/` | general-purpose modules: bytes, hex, base64, UTF-8, JSON, DER, Merkle, time, patterns, HKDF |
+| `ehbp/`, `sigstore/`, `verifier/` | one directory per core: spec, core, rules, tests, fixtures |
+| `ports/<lang>/` | Go, Python, JavaScript, Rust, Kotlin, Swift: `native/` and one shim per core |
+| `conformance/` | oracle, harness, fixtures, checker, generators |
+| `build/` | the generate scripts and the runtime patches |
+| `docs/` | the walkthrough, the design documents, the site builder |
 
 ## Build
 
-The translated core is not committed. After a checkout:
+Generated code is not committed. CI generates it on every push. Locally:
 
 ```sh
 ./build/generate.sh && ./build/generate-events.sh
 ```
 
-Then each port builds with one command ([docs/generated.md](docs/generated.md) section 2). CI does the same (`.github/workflows/ci.yml`).
+Then build any port with one command; see [docs/generated.md](docs/generated.md).
 
-## Install
-
-| Language | Install | Notes |
-| --- | --- | --- |
-| Go | `go get github.com/lsd-cat/tinfoil-sdk-core/ports/go` | packages `client`, `identity`, `protocol`; Go 1.26+ |
-| JavaScript | `npm install ehbp` | [ports/js/README.md](ports/js/README.md) |
-| Python | `pip install tinfoil-ehbp` | package `ehbp`; [ports/python/](ports/python/) |
-| Rust | `cargo add tinfoil-ehbp` | [ports/rust/](ports/rust/) |
-| Swift | add this repository as a package dependency, product `EHBP` | [ports/swift/](ports/swift/); the core is an xcframework built by `ports/swift/build-core.sh` ([docs/swift-ffi.md](docs/swift-ffi.md)) |
-| Kotlin | `implementation("com.github.lsd-cat:tinfoil-sdk-core:v<version>")` via JitPack | [ports/kotlin/README.md](ports/kotlin/README.md) |
-
-## Quickstart (Go)
+## Verify
 
 ```sh
-cd ports/go
-go run ./cmd/example/server -l :8080 -i server_identity.json -v   # writes server_identity.json on first run
-go run ./cmd/example/client -s http://localhost:8080 -v
-go run ./cmd/fetch -X POST -d 'hello' http://localhost:8080/secure   # curl-like: encrypts the request, decrypts the response
+dafny verify --verification-time-limit 120 shared/kit/*.dfy ehbp/*.dfy sigstore/*.dfy
+python3 conformance/tools/check.py
 ```
 
-Server middleware and client transport:
+CI runs the proofs, the tests, every port and the harness: `.github/workflows/ci.yml`. Nothing is published; each job uploads its package as an artifact.
 
-```go
-id, err := identity.FromFile("server_identity.json")
-mux.HandleFunc(protocol.KeysPath, id.ConfigHandler)
-mux.Handle("/secure", id.Middleware()(handler))
+## Status of the proofs
 
-tr, err := client.New("http://localhost:8080", client.Discovered())
-resp, err := (&http.Client{Transport: tr}).Post("http://localhost:8080/secure", "text/plain", body)
-```
+| Core | Rules | Proved by a lemma | Checked by fixtures | Not yet proved |
+| --- | --- | --- | --- | --- |
+| EHBP | 79 | 67 | 10 | 0 |
+| Sigstore | 162 | 119 | 12 | 8 |
+| Verifier | 311 | 0 | 192 fixtures pending the core | 311 |
 
-## Limitations
+The rule tables are in `docs/core.md`, `docs/sigstore.md` and, when the core lands, `docs/verifier.md`.
 
-EHBP keeps a message body confidential from intermediaries and authenticates a response body as the server's answer. It does not protect the method, URL, headers or status, does not detect truncation at a chunk boundary or a request delivered twice, hides no message sizes, and has no forward secrecy. See [ehbp/SPEC.md, Section 7.5](ehbp/SPEC.md#75-limitations) before relying on it for more than that.
-
-## Reporting vulnerabilities
+## Security
 
 See [SECURITY.md](SECURITY.md).
