@@ -6,9 +6,7 @@
 // end to end with its synthetic Sigstore root. Expected values were derived
 // with Python (`cryptography`, hashlib) and pinned here. The primitives are the
 // reference SHA-256, SHA-384 and ECDSA of sigstore/refcrypto.dfy plus a
-// reference RSASSA-PSS written here, for the tests only. The four drivers over
-// the vectors are run, not verified ({:verify false}): Boogie times out
-// internally on their long expect chains over the parsed datatypes.
+// reference RSASSA-PSS written here, for the tests only.
 include "core.dfy"
 include "../sigstore/refcrypto.dfy"
 
@@ -761,7 +759,7 @@ module VerifierTests {
   }
 
   /** 5.3.10 to 5.3.15: the production VCEK (serial 0, raw 64-byte hwID) chains to the Genoa ARK at the pinned clock, the CRL verifies and revokes only 020001, the report signature verifies. */
-  method {:test} {:verify false} RealFrozenQuoteLayer() {
+  method {:test} {:isolate_assertions} {:timeLimit 300} RealFrozenQuoteLayer() {
     var c := new TestCrypto();
     var vcek := ParseVcek(RealVcek);
     expect vcek.Ok? && vcek.value.serial == [0] && vcek.value.notAfter == 2007526193;
@@ -795,7 +793,7 @@ module VerifierTests {
   // --- sev-happy: the synthetic quote stage ------------------------------------
 
   /** 5.3 whole: the synthetic quote-stage document authenticates at the needs-clock instant and expires outside its window. */
-  method {:test} {:verify false} SevHappyQuote() {
+  method {:test} {:isolate_assertions} {:timeLimit 300} SevHappyQuote() {
     var c := new TestCrypto();
     var env := CheckEnvelope(c, SevDoc, None);
     expect env.Ok? && env.value.doc.cpuFormat == SevFormat && |env.value.doc.entries| == 2;
@@ -815,7 +813,7 @@ module VerifierTests {
   // --- golden-happy: end to end -------------------------------------------------
 
   /** 5.0.1 whole: the golden document verifies under its synthetic root and chain with the fixture's outputs. */
-  method {:test} {:verify false} GoldenHappyVerify() {
+  method {:test} {:isolate_assertions} {:timeLimit 300} GoldenHappyVerify() {
     var c := new TestCrypto();
     expect |GoldenNonce| == 32;
     var trust := Trust(GoldenRoot, [GoldenChain], []);
@@ -837,23 +835,32 @@ module VerifierTests {
     expect short.Failure? && CodeString(short.error.code) == "INVALID_INPUT";
   }
 
-  /** 5.5: the golden policy cases on the assembled state, one rule per mutation. */
-  method {:test} {:verify false} GoldenPolicyCases() {
+  /** The golden document's assembled state: the quote, the expected state, the endorsements, the code values and the report data. */
+  method GoldenState() returns (q: Quote, e: Expected, ends: Endorsements, code: CodeValues, rd: bytes, p: Prov, doc: Doc)
+  {
     var c := new TestCrypto();
     expect |GoldenNonce| == 32;
     var env := CheckEnvelope(c, GoldenDoc, Some(GoldenNonce));
     expect env.Ok? && env.value.reportData.Some?;
-    var doc := env.value.doc;
+    doc := env.value.doc;
     var prov := AuthenticateProvenance(c, doc, GoldenPolicy, GoldenRoot, GoldenNow);
     expect prov.Ok? && prov.value.witnessed == [1735689601, 1735689601];
     expect doc.cpuFormat == SevFormat;
     var qR := AuthenticateSev(c, doc, Trust(GoldenRoot, [GoldenChain], []), GoldenNow);
     expect qR.Ok?;
-    var q := qR.value;
-    var ends := prov.value.platform.endorsements;
-    var exp := AssembleSev(ends, q, prov.value.code.values, None, env.value.reportData.value);
+    q := qR.value;
+    p := prov.value;
+    ends := p.platform.endorsements;
+    code := p.code.values;
+    rd := env.value.reportData.value;
+    var exp := AssembleSev(ends, q, code, None, rd);
     expect exp.Ok? && ValidateSev(q, exp.value).Ok?;
-    var e := exp.value;
+    e := exp.value;
+  }
+
+  /** 5.5.12 to 5.5.23: the golden policy cases on the report, one rule per mutation. */
+  method {:test} {:isolate_assertions} {:timeLimit 300} GoldenReportCases() {
+    var q, e, ends, code, rd, p, doc := GoldenState();
     var rp := q.report;
     expect CodeOf(ValidateSev(q.(report := rp.(guestSvn := 0)), e.(sev := e.sev.(minGuestSvn := 1)))) == "POLICY_FLOOR";                // s2
     expect CodeOf(ValidateSev(q.(report := rp.(policy := rp.policy + 0x80000)), e)) == "POLICY_FIELD_MISMATCH";                       // s3 (DEBUG)
@@ -861,18 +868,23 @@ module VerifierTests {
     expect CodeOf(ValidateSev(q.(report := rp.(measurement := Zeros(48))), e)) == "POLICY_MEASUREMENT_MISMATCH";                      // s14
     expect CodeOf(ValidateSev(q.(report := rp.(hostData := seq(32, _ => 1 as uint8))), e)) == "POLICY_FIELD_MISMATCH";                 // s15
     expect CodeOf(ValidateSev(q.(report := rp.(idKeyDigest := seq(48, _ => 1 as uint8))), e)) == "POLICY_SIGNER";                      // s16
+    expect CodeOf(ValidateSev(q.(report := rp.(platformInfo := 0x100)), e)) == "POLICY_FIELD_MISMATCH";                                // s10
+    expect CodeOf(ValidateSev(q.(report := rp.(vmpl := 1)), e)) == "POLICY_FIELD_MISMATCH";                                            // s7
+    expect CodeOf(ValidateSev(q.(report := rp.(signerInfo := 1)), e)) == "POLICY_SIGNER";                                              // 5.5.23
+  }
+
+  /** 5.5.2 to 5.5.22: the golden policy cases on the floors, the pins, the machines and the channel keys. */
+  method {:test} {:isolate_assertions} {:timeLimit 300} GoldenPolicyCases() {
+    var q, e, ends, code, rd, p, doc := GoldenState();
     expect CodeOf(ValidateSev(q, e.(sev := e.sev.(minTcb := TcbSpec(None, 0, 0, 0, 255))))) == "POLICY_FLOOR";                          // s19
     expect CodeOf(ValidateSev(q.(vcekTcb := Tcb(0, 1, 0, 0, 0, 0, 0, 0, 0)), e)) == "POLICY_FLOOR";                                     // s19 (VCEK TCB)
-    expect CodeOf(ValidateSev(q.(report := rp.(platformInfo := 0x100)), e)) == "POLICY_FIELD_MISMATCH";                                // s10
     expect CodeOf(ValidateSev(q, e.(sev := e.sev.(minLaunchMit := 1)))) == "POLICY_FLOOR";                                             // s24
-    expect CodeOf(ValidateSev(q.(report := rp.(vmpl := 1)), e)) == "POLICY_FIELD_MISMATCH";                                            // s7
     expect CodeOf(ValidateSev(q.(hwid := Zeros(64)), e)) == "POLICY_SIGNER";                                                           // 5.5.22
-    expect CodeOf(ValidateSev(q.(report := rp.(signerInfo := 1)), e)) == "POLICY_SIGNER";                                              // 5.5.23
-    expect CodeOf(AssembleSev(ends.(machines := []), q, prov.value.code.values, None, env.value.reportData.value)) == "POLICY_NOT_ENDORSED";          // i5
-    expect CodeOf(AssembleSev(ends, q, prov.value.code.values, Some(Zeros(48)), env.value.reportData.value)) == "POLICY_PIN_CONFLICT";                // 5.5.6
-    expect CodeOf(AssembleSev(ends, q.(product := Turin), prov.value.code.values, None, env.value.reportData.value)) == "POLICY_UNRESOLVED";          // 5.5.3
+    expect CodeOf(AssembleSev(ends.(machines := []), q, code, None, rd)) == "POLICY_NOT_ENDORSED";                                      // i5
+    expect CodeOf(AssembleSev(ends, q, code, Some(Zeros(48)), rd)) == "POLICY_PIN_CONFLICT";                                            // 5.5.6
+    expect CodeOf(AssembleSev(ends, q.(product := Turin), code, None, rd)) == "POLICY_UNRESOLVED";                                      // 5.5.3
     expect CodeOf(BindChannel(doc.items)) == "ok" && CodeOf(BindChannel([])) == "ENVELOPE_KEY_MISSING" && CodeOf(BindChannel([doc.items[0]])) == "ENVELOPE_KEY_INVALID";
-    expect FreshnessDeadline(prov.value, 604800) == 1736294401;
+    expect FreshnessDeadline(p, 604800) == 1736294401;
   }
 
   // --- Pure helpers pin the specification --------------------------------------
