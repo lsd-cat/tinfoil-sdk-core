@@ -1,5 +1,4 @@
-import type BigNumber from 'bignumber.js';
-import { type Bytes, type Datatype, type SessionStore, type Token as CoreToken, SessionAction, Token, ev } from '../bundle.js';
+import { type BigNumber, type Bytes, type Datatype, type SessionStore, type Token as CoreToken, SessionAction, Token, ev } from '../bundle.js';
 import { bytes, seq } from './pump.js';
 
 // session: one SessionStore value; every rule is SessionApply. JS is

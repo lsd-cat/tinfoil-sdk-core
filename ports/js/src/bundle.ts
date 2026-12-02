@@ -1,10 +1,10 @@
-// Typed view of the Dafny-generated event core (ports/js/generated/ehbp.js,
-// copied to ./gen by the build, runtime patches included): the pure module
-// `core` (EHBP), the event-driven module `ev` (EHBPEvents) and the kit modules
-// `kit` (Kit_Bytes), `kitHex` (Kit_Hex) and `hkdf` (Kit_Hkdf). Every protocol
-// decision is made there; the conversions between JS and Dafny values live in
-// native/pump.ts.
-import type BigNumber from 'bignumber.js';
+// Typed view of the Dafny-generated bundle (ports/js/generated/ehbp.js, one
+// program of both cores, copied to ./gen by the build, runtime patches
+// included): the pure module `core` (EHBP), the event-driven module `ev`
+// (EHBPEvents), the Sigstore verifier (`Sigstore`, driven by sigstore.ts) and
+// the kit modules `kit` (Kit_Bytes), `kitHex` (Kit_Hex) and `hkdf` (Kit_Hkdf).
+// Every protocol decision is made there; the conversions between JS and Dafny
+// values live in native/pump.ts.
 // @ts-expect-error the generated CommonJS module has no declarations; the parts used are typed below.
 import gen from './gen/ehbp.cjs';
 
@@ -129,7 +129,8 @@ export const { Option } = Std_Wrappers;
 export const { Token } = EHBP;
 export const { Event, SessionAction, Stream } = EHBPEvents;
 export const { Seq, Tuple } = _dafny;
-// The same BigNumber copy the generated module loaded, whatever this module's loader resolves.
+/** The core's integer: the bigint-backed BigNumber that build/patch-runtime.py inlines into the generated module; the port only converts it with int() and num(). */
+export interface BigNumber { toNumber(): number; toString(): string }
 const Big = (core.NonceLength as BigNumber).constructor as new (v: number | string) => BigNumber;
 
 export const EMPTY: Uint8Array = new Uint8Array(0);

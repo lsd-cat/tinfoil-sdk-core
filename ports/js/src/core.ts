@@ -3,8 +3,7 @@
 // hex, nonce, key derivation, and decrypting a response from a token. Not
 // public API; nothing an application needs lives here. The pure members are
 // rendered by conformance/tools/gen_core.py.
-import type BigNumber from 'bignumber.js';
-import { type Job, EHBP, Token, core as pure, ev, hkdf, int, kit, kitHex } from './bundle.js';
+import { type BigNumber, type Job, EHBP, Token, core as pure, ev, hkdf, int, kit, kitHex } from './bundle.js';
 import { hmacSha256 } from './native/crypto.js';
 import { bytes, error, seq, str, string, unwrap } from './native/pump.js';
 import { InvalidInputError } from './errors.js';

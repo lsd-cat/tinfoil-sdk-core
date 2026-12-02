@@ -16,7 +16,7 @@ npm install ehbp
 - **Bun** 1.x+
 - **Browsers** with ES2020 support
 
-The X25519 key encapsulation uses [`@noble/curves`](https://github.com/paulmillr/noble-curves) instead of WebCrypto, so X25519 support in the runtime's `crypto.subtle` is **not** required. HMAC-SHA256 (HKDF), AES-256-GCM and randomness use WebCrypto (`crypto.subtle`, `getRandomValues`), which browsers only expose in secure contexts (HTTPS or localhost); request sealing and response decryption run at native speed even where the JavaScript JIT is disabled. Everything else (HPKE, HKDF, framing, JSON) is the verified core.
+The X25519 key encapsulation uses [`@noble/curves`](https://github.com/paulmillr/noble-curves) instead of WebCrypto, so X25519 support in the runtime's `crypto.subtle` is **not** required. HMAC-SHA256 (HKDF), AES-256-GCM and randomness use WebCrypto (`crypto.subtle`, `getRandomValues`), which browsers only expose in secure contexts (HTTPS or localhost); request sealing and response decryption run at native speed even where the JavaScript JIT is disabled. Everything else (HPKE, HKDF, framing, JSON) is the verified core, whose integers run on native `bigint` (`build/bigint-shim.js`, no bignumber.js).
 
 ## Quick Start
 

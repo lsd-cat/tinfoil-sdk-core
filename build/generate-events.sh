@@ -39,10 +39,7 @@ cat > "$OUT/js/generated/package.json" <<'JSON'
 {
   "name": "ehbp-dafny-gen",
   "private": true,
-  "description": "Dafny-generated EHBP and Sigstore cores for JavaScript; regenerate with build/generate-events.sh",
-  "dependencies": {
-    "bignumber.js": "^9.3.0"
-  }
+  "description": "Dafny-generated EHBP and Sigstore cores for JavaScript (integers over the native bigint shim of build/bigint-shim.js); regenerate with build/generate-events.sh"
 }
 JSON
 

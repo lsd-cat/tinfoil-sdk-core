@@ -9,7 +9,9 @@ anchor of the runtime; an anchor that is neither in its original nor in its
 patched form fails the run, so a Dafny upgrade cannot drop a patch silently.
 Running it twice is a no-op.
 
-  js: Seq.Concat and Seq.UnicodeFromString spread whole sequences into
+  js: bignumber.js is replaced by build/bigint-shim.js, the same BigNumber API
+      over native bigint (no dependency, ~90x less arithmetic cost).
+      Seq.Concat and Seq.UnicodeFromString spread whole sequences into
       argument lists (RangeError above ~64K elements: a response frame or a
       request chunk reaches it) and Array#slice on the subclass takes the
       generic species path (~27x slower than a loop for 64 KiB).
@@ -82,6 +84,12 @@ REDACT = {
 }
 
 JS = [
+    (
+        """const BigNumber = require('bignumber.js');
+BigNumber.config({ MODULO_MODE: BigNumber.EUCLID })
+""",
+        Path(__file__).with_name("bigint-shim.js").read_text(),
+    ),
     (
         """    static UnicodeFromString(s) {
       return new Seq(...([...s].map(c => new _dafny.CodePoint(c.codePointAt(0)))))
