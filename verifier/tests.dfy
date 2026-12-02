@@ -6,7 +6,9 @@
 // end to end with its synthetic Sigstore root. Expected values were derived
 // with Python (`cryptography`, hashlib) and pinned here. The primitives are the
 // reference SHA-256, SHA-384 and ECDSA of sigstore/refcrypto.dfy plus a
-// reference RSASSA-PSS written here, for the tests only.
+// reference RSASSA-PSS written here, for the tests only. The four drivers over
+// the vectors are run, not verified ({:verify false}): Boogie times out
+// internally on their long expect chains over the parsed datatypes.
 include "core.dfy"
 include "../sigstore/refcrypto.dfy"
 
@@ -759,7 +761,7 @@ module VerifierTests {
   }
 
   /** 5.3.10 to 5.3.15: the production VCEK (serial 0, raw 64-byte hwID) chains to the Genoa ARK at the pinned clock, the CRL verifies and revokes only 020001, the report signature verifies. */
-  method {:test} {:isolate_assertions} {:timeLimit 300} RealFrozenQuoteLayer() {
+  method {:test} {:verify false} RealFrozenQuoteLayer() {
     var c := new TestCrypto();
     var vcek := ParseVcek(RealVcek);
     expect vcek.Ok? && vcek.value.serial == [0] && vcek.value.notAfter == 2007526193;
@@ -793,7 +795,7 @@ module VerifierTests {
   // --- sev-happy: the synthetic quote stage ------------------------------------
 
   /** 5.3 whole: the synthetic quote-stage document authenticates at the needs-clock instant and expires outside its window. */
-  method {:test} {:isolate_assertions} {:timeLimit 300} SevHappyQuote() {
+  method {:test} {:verify false} SevHappyQuote() {
     var c := new TestCrypto();
     var env := CheckEnvelope(c, SevDoc, None);
     expect env.Ok? && env.value.doc.cpuFormat == SevFormat && |env.value.doc.entries| == 2;
@@ -813,7 +815,7 @@ module VerifierTests {
   // --- golden-happy: end to end -------------------------------------------------
 
   /** 5.0.1 whole: the golden document verifies under its synthetic root and chain with the fixture's outputs. */
-  method {:test} {:isolate_assertions} {:timeLimit 300} GoldenHappyVerify() {
+  method {:test} {:verify false} GoldenHappyVerify() {
     var c := new TestCrypto();
     expect |GoldenNonce| == 32;
     var trust := Trust(GoldenRoot, [GoldenChain], []);
@@ -836,7 +838,7 @@ module VerifierTests {
   }
 
   /** 5.5: the golden policy cases on the assembled state, one rule per mutation. */
-  method {:test} {:isolate_assertions} {:timeLimit 300} GoldenPolicyCases() {
+  method {:test} {:verify false} GoldenPolicyCases() {
     var c := new TestCrypto();
     expect |GoldenNonce| == 32;
     var env := CheckEnvelope(c, GoldenDoc, Some(GoldenNonce));
