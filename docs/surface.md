@@ -1,0 +1,87 @@
+# The standard surface
+
+What an SDK takes from this repository, and what it writes itself. One page.
+The long forms are [ports.md](ports.md) for the glue and the API,
+[generated.md](generated.md) for what is rendered, and [errors.md](errors.md)
+for the codes.
+
+## 1. What an SDK reuses
+
+| Piece | Source | How it reaches the port |
+| --- | --- | --- |
+| the verified client core | `ehbp/core.dfy`, `ehbp/events.dfy` | translated into `ports/<lang>/generated/` by `build/generate.sh` and `build/generate-events.sh` |
+| the verified server core (Go only) | `ehbp/server.dfy` | translated with the client core |
+| the kit | `shared/kit/` | translated with the core; the modules a core includes |
+| the error codes and constants | the core's code list and constants | rendered into the port's `errors` and `protocol` files by `conformance/tools/gen.py` |
+| the `core` accessor region | the core's byte and string operations | rendered into the port's `core` file by `conformance/tools/gen.py` |
+| the Swift C ABI | `ports/rust/ffi/` | the coders are rendered; the xcframework is built by `ports/swift/build-core.sh` ([swift-ffi.md](swift-ffi.md)) |
+
+Nothing generated is committed. After a checkout run
+`./build/generate.sh && ./build/generate-events.sh`.
+
+## 2. What an SDK writes
+
+Four native files, one shim, and the hand-written helpers of the `core` file.
+The line budgets and the declaration order are in [ports.md](ports.md) section 1.
+
+| File | Implements | One rule |
+| --- | --- | --- |
+| `crypto` | the `Crypto` trait | one native call per method, bytes in, bytes out |
+| `http` | the `Http` trait | the only native state: one object per request or discovery |
+| `session` | the `Session` trait | a mutex around one `SessionStore`; every decision is `SessionApply` |
+| `pump` | the loop | runs `Step` and `Perform`; the conversions at the runtime boundary only |
+| `client` | the five entry points | idiomatic types, the language's casing, nothing else at the top level |
+
+## 3. The native traits
+
+The three traits are declared in `ehbp/events.dfy`. `Perform` dispatches every action to one of them.
+
+| Trait | Methods | Performs |
+| --- | --- | --- |
+| `Crypto` | `X25519`, `HmacSha256`, `AeadSeal`, `AeadOpen`, `RandomBytes` | the primitives, each a pure call |
+| `Http` | `Send`, `Write`, `Read`, `Close`, `EmitPlaintext` | the request, the upload lane, the response stream, the plaintext to the caller |
+| `Session` | `BeginSession`, `PublishToken`, `ClearToken` | the session recovery token's lifecycle |
+
+Go, Python and Kotlin implement the traits. JavaScript, Rust and Swift await
+in their HTTP bindings, so they keep a hand-written `perform` for those cases
+([ports.md](ports.md) section 2).
+
+## 4. The five entry points
+
+| Entry point | Does |
+| --- | --- |
+| constructor `Client(server, keys)` | binds an origin to a key source: discover, a key configuration, or a public key |
+| `request(method, path, headers, body)` | one exchange; the body is absent, bytes or a native stream; returns the native response with the decrypted body |
+| `discover(server)` | fetches the key configuration and returns the 32-byte public key |
+| `sessionRecoveryToken()` | the token of the exchange in flight, or none |
+| `selfCheck()` | the core's self-check through this language's bindings; the failed checks, empty on pass |
+
+The spelling of every member per language is the `| Member |` table of
+[ports.md](ports.md) section 3. `check.py api` holds each port to it.
+
+## 5. The error codes
+
+Sixteen codes, listed in [errors.md](errors.md). Every SDK attaches the code to
+its native error and the message is `<CODE>: <detail>`. The conformance suite
+asserts the code, never the detail. How each SDK exposes the code is the
+`| SDK |` table of errors.md.
+
+## 6. Where each port keeps the surface
+
+| Port | Native directory | `client` | `core` | `errors` | `protocol` |
+| --- | --- | --- | --- | --- | --- |
+| Go | `ports/go/internal/native/` | `ports/go/client/client.go` | `ports/go/client/core.go` | `ports/go/protocol/errors.go` | `ports/go/protocol/protocol.go` |
+| Python | `ports/python/src/ehbp/native/` | `ports/python/src/ehbp/client.py` | `ports/python/src/ehbp/core.py` | `ports/python/src/ehbp/errors.py` | `ports/python/src/ehbp/protocol.py` |
+| JavaScript | `ports/js/src/native/` | `ports/js/src/client.ts` | `ports/js/src/core.ts` | `ports/js/src/errors.ts` | `ports/js/src/protocol.ts` |
+| Rust | `ports/rust/src/native/` | `ports/rust/src/client.rs` | `ports/rust/src/core.rs` | `ports/rust/src/error.rs` | `ports/rust/src/protocol.rs` |
+| Kotlin | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/` | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/client/Client.kt` | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Core.kt` | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/protocol/Errors.kt` | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/protocol/Protocol.kt` |
+| Swift | `ports/swift/Sources/EHBP/Native/` | `ports/swift/Sources/EHBP/Client.swift` | `ports/swift/Sources/EHBP/Core.swift` | `ports/swift/Sources/EHBP/Errors.swift` | `ports/swift/Sources/EHBP/Protocol.swift` |
+
+Go adds the server: `ports/go/identity/` and `ports/go/internal/native/server.go`.
+`NATIVE` and `ROLES` in `conformance/tools/check.py` are these lists; `check.py layout` fails on a missing file.
+
+## 7. Adding a language
+
+Write the four native files and the shim of [ports.md](ports.md). Add a profile
+and templates for `conformance/tools/gen.py`, described in [generated.md](generated.md).
+Add an adapter for the harness, described in [conformance.md](conformance.md).

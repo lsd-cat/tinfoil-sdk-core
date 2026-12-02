@@ -18,9 +18,16 @@ def cells(row: str) -> list[str]:
 
 def parse(text: str) -> dict[str, list[str]]:
     """operation -> input names."""
-    rows = [cells(line) for line in text.splitlines() if line.startswith("|")]
-    if not rows or [c.lower() for c in rows[0][:2]] != ["operation", "inputs"]:
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.startswith("|")
+                  and [c.lower() for c in cells(line)[:2]] == ["operation", "inputs"]), None)
+    if start is None:
         raise ParseError("no table with `operation` and `inputs` as its first columns")
+    rows = []
+    for line in lines[start:]:  # that table only; the document has others
+        if not line.startswith("|"):
+            break
+        rows.append(cells(line))
     out: dict[str, list[str]] = {}
     for row in rows[1:]:
         if len(row) < 2 or set(row[0]) <= set("-: "):

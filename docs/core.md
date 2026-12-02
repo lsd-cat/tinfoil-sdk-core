@@ -1,40 +1,57 @@
 # The verified core
 
-Everything the protocol decides is Dafny: `ehbp/core.dfy` (module `EHBP`),
-`ehbp/events.dfy` (module `EHBPEvents`) and `ehbp/server.dfy`
-(module `EHBPServer`, Go only), over the protocol-independent kit under
-`shared/kit` (`Kit.Bytes`, `Kit.Hex`, `Kit.Utf8`, `Kit.Json`, `Kit.Hkdf`;
-`shared/kit/README.md`); `ehbp/rules.dfy` holds the rule lemmas
-and `ehbp/tests.dfy` the tests, and neither is translated. The kit
-also holds the protocol-independent modules the Sigstore core builds on
-(`Kit.Base64`, `Kit.Utf8Strict`, `Kit.Jcs`, `Kit.Der`, `Kit.Merkle`,
-`Kit.Time`, `Kit.Pattern`; tests in `shared/kit/tests.dfy`), which `EHBP`
-does not include, so no EHBP bundle carries them. Each SDK
-keeps its *native glue*: three objects the core drives through events and
-actions (`Crypto`, `Http`, `Session`), a pump loop, and an API shim
-([ports.md](ports.md); older text called the glue a residue). What is derived
-from a machine-readable source is rendered by `conformance/tools/gen.py`
-([generated.md](generated.md)); everything else is committed code that
-`conformance/tools/check.py` holds to the shape described in these documents.
-Every sentence names the file it can be checked against.
+Everything the protocol decides is Dafny. The files are listed below, one
+role each, in reading order. `ehbp/rules.dfy` holds the rule lemmas and
+`ehbp/tests.dfy` the tests. Neither is translated.
 
-The core builds on six modules of the Dafny standard library, vendored
-under `shared/std` pruned to what the sources reach (`shared/std/README.md`
-names the tag and the keep list, `shared/std/sync.sh` re-copies and re-prunes
-them, [generated.md](generated.md) section 5): `Std.Wrappers` (`Option`, `Result`),
-`Std.BoundedInts` (`uint8` .. `uint64`, `bytes`), `Std.Math` (`Min`, `Max`),
-`Std.Collections.Seq` (`Repeat`, `Last`, `Flatten`), `Std.Relations` (what
-`Seq` imports) and `Std.Base64` (`Kit.Base64` only; not in the EHBP bundles). Every failing `Result` carries `EHBP.Fault(code, message)`:
-`Result<T, Fault>` is `Success(value)` or `Failure(Fault(code, message))`.
-The files are `include`d, so every translation compiles them into its
-bundle; `dafny verify` leaves them alone (included files are not verified
-unless `--verify-included-files` is passed).
+The cores sit over the protocol-independent kit under `shared/kit`
+(`shared/kit/README.md`). One module per concern:
+
+| Module | Holds | Used by |
+| --- | --- | --- |
+| `Kit.Bytes` | big-endian integers, ASCII, `Iota`, `ByteAt` | `EHBP` |
+| `Kit.Hex` | strict hex | `EHBP` |
+| `Kit.Utf8` | lenient UTF-8, U+FFFD | `EHBP` |
+| `Kit.Json` | bounded RFC 8259 parser, `Escape` | `EHBP` |
+| `Kit.Hkdf` | HKDF-SHA256 as a job over HMAC results | `EHBP` |
+| `Kit.Base64`, `Kit.Utf8Strict`, `Kit.Jcs`, `Kit.Der`, `Kit.Merkle`, `Kit.Time`, `Kit.Pattern` | the modules the Sigstore core builds on | the Sigstore core |
+
+`EHBP` does not include the Sigstore seven, so no EHBP bundle carries them.
+The kit's tests are in `shared/kit/tests.dfy`. Proofs travel with the code.
+
+Each SDK keeps its *native glue*: three objects, a pump loop and an API shim
+([ports.md](ports.md)). The core drives the three objects (`Crypto`, `Http`,
+`Session`) through events and actions. Older text called the glue a residue.
+What is derived from a machine-readable source is rendered by
+`conformance/tools/gen.py` ([generated.md](generated.md)). Everything else is
+committed code. `conformance/tools/check.py` holds it to the shape described
+in these documents. Every sentence names the file it can be checked against.
+
+The core builds on six modules of the Dafny standard library, vendored under
+`shared/std` and pruned to what the sources reach. `shared/std/README.md`
+names the tag and the keep list. `shared/std/sync.sh` re-copies and re-prunes
+them ([generated.md](generated.md) section 5).
+
+| Module | Used for |
+| --- | --- |
+| `Std.Wrappers` | `Option`, `Result` |
+| `Std.BoundedInts` | `uint8` .. `uint64`, `bytes` |
+| `Std.Math` | `Min`, `Max` |
+| `Std.Collections.Seq` | `Repeat`, `Last`, `Flatten` |
+| `Std.Relations` | what `Seq` imports |
+| `Std.Base64` | `Kit.Base64` only; not in the EHBP bundles |
+
+Every failing `Result` carries `EHBP.Fault(code, message)`. `Result<T, Fault>`
+is `Success(value)` or `Failure(Fault(code, message))`. The files are
+`include`d, so every translation compiles them into its bundle. `dafny verify`
+leaves them alone: included files are not verified unless
+`--verify-included-files` is passed.
 
 Six Dafny files and the kit, one role each, in reading order:
 
 | File | Role | Translated into |
 |---|---|---|
-| `shared/kit/*.dfy` | The protocol-independent kit, one module per concern: `Kit.Bytes` (big-endian integers, ASCII, `Iota`, `ByteAt`), `Kit.Hex` (strict hex), `Kit.Utf8` (lenient UTF-8, U+FFFD), `Kit.Json` (bounded RFC 8259 parser, `Escape`), `Kit.Hkdf` (HKDF-SHA256 as a job over HMAC results); for the Sigstore core, `Kit.Base64`, `Kit.Utf8Strict`, `Kit.Jcs`, `Kit.Der`, `Kit.Merkle`, `Kit.Time`, `Kit.Pattern`. Proofs travel with the code (`shared/kit/README.md`). | every port (the EHBP five); none yet (the Sigstore seven) |
+| `shared/kit/*.dfy` | The protocol-independent kit, one module per concern (the table above). Proofs travel with the code (`shared/kit/README.md`). | every port (the EHBP five); none yet (the Sigstore seven) |
 | `ehbp/core.dfy` | Module `EHBP`: pure protocol functions. Key configuration (SPEC 3), headers and nonce (SPEC 4.1–4.2), framing (4.3), nonce computation (4.4.1), response classification (5.1, 5.3, 5.4.2), origin and request validation (5.1). | every port |
 | `ehbp/events.dfy` | Module `EHBPEvents`: the client as a pure state machine. Events, actions, HPKE (RFC 9180) over the kit's HKDF, the two JSON documents over the kit's parser, the frame decoder, session-recovery rules (SPEC 6), `Step`, the self-check vectors, then the ghost proofs. | every port |
 | `ehbp/server.dfy` | Module `EHBPServer`: the server as a state machine over the same primitives (SPEC 5.2, 7.4), and its proofs. | Go only |
@@ -43,78 +60,70 @@ Six Dafny files and the kit, one role each, in reading order:
 | `ehbp/fixtures.dfy` | Emits the non-crypto conformance fixtures; run through two backends and diffed by `conformance/tools/fixture_check.py`. | Go and Python, at check time |
 | `sigstore/core.dfy`, `sigstore/rules.dfy`, `sigstore/tests.dfy`, `sigstore/fixtures.dfy` | The Sigstore bundle verifier of `sigstore/SPEC.md` in the same shape, over the kit's seven Sigstore modules: [sigstore.md](sigstore.md). | none yet (the Python fixture run only) |
 
-`dafny verify --verification-time-limit 120 kit/*.dfy *.dfy` is the proof; `dafny test
-ehbp/tests.dfy` runs the drivers and `dafny test shared/kit/tests.dfy` the kit's vectors. `build/generate.sh` and
-`build/generate-events.sh` translate into `ports/<lang>/generated/` and patch the runtimes
+`dafny verify --verification-time-limit 120 shared/kit/*.dfy ehbp/*.dfy sigstore/*.dfy` is the proof.
+`dafny test ehbp/tests.dfy` runs the drivers. `dafny test shared/kit/tests.dfy`
+runs the kit's vectors. `build/generate.sh` and `build/generate-events.sh`
+translate into `ports/<lang>/generated/` and patch the runtimes
 (`build/patch-runtime.py`, [generated.md](generated.md) section 2).
 
 ## 1. Purpose and trust boundary
 
-Verified (`dafny verify`, run by the `check-generated` job of
-`.github/workflows/test.yml`):
+Verified (`dafny verify`, run by the `verify` job of
+`.github/workflows/ci.yml`):
 
-- `shared/kit/*.dfy`: hex (`Kit.Hex.DecodeHex`, `EncodeHex`), the
-  big-endian and ASCII helpers (`Kit.Bytes`), lenient UTF-8
-  (`Kit.Utf8.Decode`), the JSON parser (`Kit.Json.ParseJson`, `Escape`) and
-  HKDF as a job over HMAC results (`Kit.Hkdf.Job`, `JobStep`).
-- `ehbp/core.dfy`: the error codes (`Code`, `CodeString`, `Codes`), the
-  protocol constants (`KemX25519` .. `MaxEmptyReads`), the nonce (`ComputeNonce`, `NonceFor`), the
-  key configuration (`ParseConfig`, `MarshalConfig`, `CheckPublicKey`), the
-  token (`Token`, `ValidateTokenFields`), the response classifier
-  (`Classify`, `ClassifyProblem`, `ClassifyDiscovery`), the origin and
-  request guards (`MakeOrigin`, `ValidateRequest`, `DropFraming`).
-- `ehbp/events.dfy`, module `EHBPEvents`: the client exchange as a
-  pure step function (`Step`), the kit's HKDF job as an action
-  (`JobAction`), HPKE base mode over `RandomBytes`, `X25519` and
-  `HmacSha256` (`Hpke`, `HpkeStep`), the frame decoder (`Dec`, `Push`,
-  `Finish`), the two JSON documents (`ParseProblem`, `ParseToken`,
-  `FormatToken`), the session rules
-  (`SessionStore`, `SessionApply`) and the self-check vectors
-  (`SelfCheckActions`, `SelfCheckJudge`).
-- `ehbp/server.dfy`, module `EHBPServer`: the server exchange
-  (`ServerInitial`, `ServerStep`), used by the Go middleware only
-  (`ports/go/internal/native/server.go`, `ports/go/identity/middleware.go`).
-- `ehbp/rules.dfy`, module `SpecRules`: the normative rules of
-  `ehbp/SPEC.md` as lemmas over the two machines and the pure functions (section
-  3); verified, never translated.
+| File | Module | Verified content |
+| --- | --- | --- |
+| `shared/kit/*.dfy` | the kit | hex (`Kit.Hex.DecodeHex`, `EncodeHex`), the big-endian and ASCII helpers (`Kit.Bytes`), lenient UTF-8 (`Kit.Utf8.Decode`), the JSON parser (`Kit.Json.ParseJson`, `Escape`) and HKDF as a job over HMAC results (`Kit.Hkdf.Job`, `JobStep`) |
+| `ehbp/core.dfy` | `EHBP` | the error codes (`Code`, `CodeString`, `Codes`), the protocol constants (`KemX25519` .. `MaxEmptyReads`), the nonce (`ComputeNonce`, `NonceFor`), the key configuration (`ParseConfig`, `MarshalConfig`, `CheckPublicKey`), the token (`Token`, `ValidateTokenFields`), the response classifier (`Classify`, `ClassifyProblem`, `ClassifyDiscovery`), the origin and request guards (`MakeOrigin`, `ValidateRequest`, `DropFraming`) |
+| `ehbp/events.dfy` | `EHBPEvents` | the client exchange as a pure step function (`Step`), the kit's HKDF job as an action (`JobAction`), HPKE base mode over `RandomBytes`, `X25519` and `HmacSha256` (`Hpke`, `HpkeStep`), the frame decoder (`Dec`, `Push`, `Finish`), the two JSON documents (`ParseProblem`, `ParseToken`, `FormatToken`), the session rules (`SessionStore`, `SessionApply`) and the self-check vectors (`SelfCheckActions`, `SelfCheckJudge`) |
+| `ehbp/server.dfy` | `EHBPServer` | the server exchange (`ServerInitial`, `ServerStep`), used by the Go middleware only (`ports/go/internal/native/server.go`, `ports/go/identity/middleware.go`) |
+| `ehbp/rules.dfy` | `SpecRules` | the normative rules of `ehbp/SPEC.md` as lemmas over the two machines and the pure functions (section 3); verified, never translated |
 
 Native and trusted, per language:
 
-- Five crypto primitives, one per `Action` constructor: `RandomBytes`,
-  `X25519`, `HmacSha256`, `AeadSeal` (AES-256-GCM, empty AAD), `AeadOpen`.
-- One HTTP transaction: `send`, `write`, `read`, `close`, and `emitPlaintext` for its caller ([ports.md](ports.md) section 1).
-- A mutex around one `SessionStore` value.
-- The Dafny backends and their runtimes (`generated/{go,js,python,rust,java}`) and the runtime patches of
-  `build/patch-runtime.py` ([generated.md](generated.md) section 2).
-- For Swift, the Rust bundle behind the C ABI of `ports/rust/ffi` and the coders
-  on both sides of it ([swift-ffi.md](swift-ffi.md)).
+| Trusted | Detail |
+| --- | --- |
+| Five crypto primitives | one per `Action` constructor: `RandomBytes`, `X25519`, `HmacSha256`, `AeadSeal` (AES-256-GCM, empty AAD), `AeadOpen` |
+| One HTTP transaction | `send`, `write`, `read`, `close`, and `emitPlaintext` for its caller ([ports.md](ports.md) section 1) |
+| A mutex | around one `SessionStore` value |
+| The Dafny backends and their runtimes | `generated/{go,js,python,rust,java}` and the runtime patches of `build/patch-runtime.py` ([generated.md](generated.md) section 2) |
+| For Swift, the Rust bundle | behind the C ABI of `ports/rust/ffi`, and the coders on both sides of it ([swift-ffi.md](swift-ffi.md)) |
 
-Nothing in a port's native files inspects a status code, a header value, a nonce, a
-frame length, a JSON member or a crypto result: it hands them to the core as events.
-The core checks every result's length and refuses an all-zero X25519 output, the
-mark of a low-order point (RFC 9180 section 7.1.1, `HpkeStep`, `WellFormed`), so
-no port carries that check itself.
+A port's native files inspect no status code, header value, nonce, frame
+length, JSON member or crypto result. They hand them to the core as events. The core checks every result's length. It refuses an all-zero
+X25519 output, the mark of a low-order point (RFC 9180 section 7.1.1,
+`HpkeStep`, `WellFormed`). So no port carries that check itself.
 
-Every backend generates a string rendering for each datatype (Go `String`,
-JS `toString`, Python `__dafnystr__` and `__repr__`, Rust `Debug` and
-`DafnyPrint`, Java `toString`). The patch step (`SECRET_TYPES` in
-`build/patch-runtime.py`) rewrites the generated printer of every constructor
-that holds key material to `<Module>.<Datatype>.<Ctor>(<redacted>)`:
-`EHBP.Token`; in `EHBPEvents` the `Event` results `RandomResult`,
-`X25519Result`, `HmacResult`, the `Action`s `PublishToken`, `X25519`,
-`HmacSha256`, `AeadSeal`, `AeadOpen`, `Ctx`, `Hpke.HEnc`, `Hpke.HSchedule`
-and `RespKdf` (the response key derivation both machines run); in `Kit.Hkdf`
-both `Job` constructors and `JobOut.Output`; in `EHBPServer` the same crypto
-events and actions, `Phase.AwaitNonce` (the exported secret) and `SState`.
+Every backend generates a string rendering for each datatype:
+
+| Backend | Printer |
+| --- | --- |
+| Go | `String` |
+| JS | `toString` |
+| Python | `__dafnystr__` and `__repr__` |
+| Rust | `Debug` and `DafnyPrint` |
+| Java | `toString` |
+
+The patch step (`SECRET_TYPES` in `build/patch-runtime.py`) rewrites the
+generated printer of every constructor that holds key material to
+`<Module>.<Datatype>.<Ctor>(<redacted>)`:
+
+| Module | Redacted constructors |
+| --- | --- |
+| `EHBP` | `EHBP.Token` |
+| `EHBPEvents` | the `Event` results `RandomResult`, `X25519Result`, `HmacResult`; the `Action`s `PublishToken`, `X25519`, `HmacSha256`, `AeadSeal`, `AeadOpen`; `Ctx`, `Hpke.HEnc`, `Hpke.HSchedule` and `RespKdf` (the response key derivation both machines run) |
+| `Kit.Hkdf` | both `Job` constructors and `JobOut.Output` |
+| `EHBPServer` | the same crypto events and actions, `Phase.AwaitNonce` (the exported secret) and `SState` |
+
 Containers (`State`, `SessionStore`, `HpkeOut`, the `Response` body phases)
-print those fields through the constructor's own printer, so logging any core
+print those fields through the constructor's own printer. So logging any core
 value cannot expose a secret. Equality and hashing are unchanged.
 
 
 ## 2. The event model
 
-The declarations of `ehbp/events.dfy`, verbatim in constructor order
-(the order is the wire tag of the C ABI, `docs/swift-ffi.md`):
+The declarations of `ehbp/events.dfy`, verbatim in constructor order. The
+order is the wire tag of the C ABI (`docs/swift-ffi.md`):
 
 ```
 datatype Stream  = RequestBody | ResponseBody
@@ -140,236 +149,241 @@ datatype Action =
   | Discovered(publicKey) | Fail(code, message)
 ```
 
-Every field is a tag, integer, boolean, byte sequence, string or
-`Headers` (`seq<(string, string)>`), so the same `Step` is driven over a C
-interface. The result of a crypto or I/O action is the event of the same
-name; `Send` answers with `ResponseHead` or `StreamFailed(ResponseBody)`,
-`Read(stream)` with `Chunk(stream, ..)` or `StreamFailed(stream)`;
-`BeginSession` answers with `SessionBegun`; `PublishToken`, `ClearToken`,
-`Write` and `Close` produce no event. `Write`'s `end` is `More`, `Last`
-(the upload ends after this data) or `Aborted(code)` (the upload fails with
-that code). The caller's reads of a decrypted body are `CallerRead` events
-and its close is `CallerClose`.
+Every field is a tag, integer, boolean, byte sequence, string or `Headers`
+(`seq<(string, string)>`). So the same `Step` is driven over a C interface.
+The result of a crypto or I/O action is the event of the same name. The other
+actions answer as follows:
 
-Entry points: `Initial(origin, publicKey)` is the state of a client; a
-request starts with `Start(..)` and discovery with `DiscoverStart`.
-`ResponseOnly(origin, token)` is a state that only decrypts: `DecryptStart`
-and `DeriveStart` step it with a `ResponseHead`, and `KeysOf` reads the
-derived key and nonce base once `Done` was emitted (the two token helpers
-every SDK exposes, [ports.md](ports.md) section 3). The server has its own `SEvent` and
-`SAction` (`RequestStart`, `HandlerRead`, `HandlerHead`, `HandlerChunk`,
-`HandlerDone`; `PassRequest`, `Respond`, `Dispatch`, `StartResponse`, ..)
-with the crypto events and actions mapped one to one (`ToEvent`,
-`ToAction`).
+| Action | Answered by |
+| --- | --- |
+| `Send` | `ResponseHead` or `StreamFailed(ResponseBody)` |
+| `Read(stream)` | `Chunk(stream, ..)` or `StreamFailed(stream)` |
+| `BeginSession` | `SessionBegun` |
+| `PublishToken`, `ClearToken`, `Write`, `Close` | no event |
+
+`Write`'s `end` is `More`, `Last` or `Aborted(code)`. `Last` means the upload
+ends after this data. `Aborted(code)` means the upload fails with that code.
+The caller's reads of a decrypted body are `CallerRead` events. Its close is
+`CallerClose`.
+
+Entry points:
+
+| Entry point | What it is |
+| --- | --- |
+| `Initial(origin, publicKey)` | the state of a client; a request starts with `Start(..)` and discovery with `DiscoverStart` |
+| `ResponseOnly(origin, token)` | a state that only decrypts; `DecryptStart` and `DeriveStart` step it with a `ResponseHead` |
+| `KeysOf` | reads the derived key and nonce base once `Done` was emitted |
+
+That is what the two token helpers every SDK exposes rest on
+([ports.md](ports.md) section 3).
+
+The server has its own `SEvent` and `SAction`. The crypto events and actions
+are mapped one to one (`ToEvent`, `ToAction`).
+
+| Kind | Constructors |
+| --- | --- |
+| `SEvent` | `RequestStart`, `HandlerRead`, `HandlerHead`, `HandlerChunk`, `HandlerDone` |
+| `SAction` | `PassRequest`, `Respond`, `Dispatch`, `StartResponse`, .. |
 
 
 ## 3. Proven properties
 
 Predicates of `ehbp/events.dfy`, each stated in one sentence:
 
-- `EndsExchange(a)`: `Fail`, `Finished`, `Passthrough`, `Discovered` and
-  `Close` are the actions that end the exchange. This is not the pump's
-  terminal set ([ports.md](ports.md) section 2: `Passthrough`, `Done`,
-  `Finished`, `Discovered`, `Fail`): `Done` starts the decrypted body and
-  does not end the exchange, and `Close(ResponseBody)`, the last action of
-  a `CallerClose` step, does.
-- `Ends(acts)`: the list contains an action that ends the exchange.
-  `NoClear(acts)`: no `ClearToken`. `ClearsOnce(acts, g)`: exactly one
-  `ClearToken`, and it carries generation `g`. `NoEmit(acts)`: no
-  `EmitPlaintext`.
-- `Contract(s, e, r)`, which `Step` ensures: a list that ends leaves the
-  token unpublished and clears it exactly once if it was published and
-  never otherwise; a list that does not end never clears it; plaintext is
-  emitted only by the step whose event is a successful `AeadOpenResult` in
-  the `Opening` response state, and every emitted chunk is that open's
-  plaintext or a chunk `Opening` already held (`EmitsOpened`); the chunks
-  `Opening` holds are empty when a body chunk starts and otherwise grow only
-  by the plaintext of the successful open the step consumed
-  (`ChunksFromOpens`), so by induction every released byte came out of an
-  `AeadOpen` that succeeded.
-- `Ending(s, r)`, which `End`, `Abort` and `Unexpected` ensure: the last
-  action ends the exchange, a published token is cleared exactly once by the
-  action just before it (so the pump has performed the clear when it returns
-  on the last action), the token is unpublished, and nothing is emitted.
-- `Kit.Hkdf.JobStep` ensures an `Output` has the requested length
-  (`HashLength` for extract); `Piece` ensures it is the slice it stands for.
-- Server (`EHBPServer`): `Inv(s)`, an `Exporting`, `AwaitNonce`, `Deriving`
-  or `Running` phase has seen an authenticated plaintext byte;
-  `TerminalLast(acts)`, a terminal server action (`PassRequest`, `Respond`,
-  `Dispatch`, `Close(ResponseBody)`, `Write(_, Aborted)`) is the last of its
-  list; `Contract(s, e, r)`, which `ServerStep` ensures: plaintext only on a
-  successful `AeadOpenResult` and only that open's plaintext; the payload
-  flag is first set only by a successful open of a non-empty plaintext
-  (`PayloadOnlyFromPlaintext`, SPEC 5.2's "at least one byte"); `Dispatch`
-  only in `Running` with a payload, `TerminalLast`, and `Inv`.
+| Predicate | States |
+| --- | --- |
+| `EndsExchange(a)` | `Fail`, `Finished`, `Passthrough`, `Discovered` and `Close` are the actions that end the exchange. This is not the pump's terminal set ([ports.md](ports.md) section 2: `Passthrough`, `Done`, `Finished`, `Discovered`, `Fail`). `Done` starts the decrypted body and does not end the exchange. `Close(ResponseBody)`, the last action of a `CallerClose` step, does. |
+| `Ends(acts)` | the list contains an action that ends the exchange |
+| `NoClear(acts)` | no `ClearToken` |
+| `ClearsOnce(acts, g)` | exactly one `ClearToken`, and it carries generation `g` |
+| `NoEmit(acts)` | no `EmitPlaintext` |
+| `Contract(s, e, r)` | what `Step` ensures. A list that ends leaves the token unpublished. It clears the token exactly once if it was published, and never otherwise. A list that does not end never clears it. Plaintext is emitted only by the step whose event is a successful `AeadOpenResult` in the `Opening` response state. Every emitted chunk is that open's plaintext or a chunk `Opening` already held (`EmitsOpened`). The chunks `Opening` holds are empty when a body chunk starts. Otherwise they grow only by the plaintext of the successful open the step consumed (`ChunksFromOpens`). So by induction every released byte came out of an `AeadOpen` that succeeded. |
+| `Ending(s, r)` | what `End`, `Abort` and `Unexpected` ensure. The last action ends the exchange. A published token is cleared exactly once by the action just before it. So the pump has performed the clear when it returns on the last action. The token is unpublished, and nothing is emitted. |
+| `Kit.Hkdf.JobStep` | ensures an `Output` has the requested length (`HashLength` for extract); `Piece` ensures it is the slice it stands for |
 
-Lemmas of `ehbp/core.dfy`: `CodeStringsAreDistinct`,
-`MarshalParseRoundTrip`; and, ghost only, at the end of the file:
-`ComputeNonceInjective` (`ComputeNonce(base, a) != ComputeNonce(base,
-b)` for `a != b`, through `Kit.Bytes.ByteAtDetermines`: the eight low bytes
-determine a `uint64`), `ComputeNonceZero` (`ComputeNonce(base, 0) == base`),
-`NonceByte` (byte `j >= 4` of the nonce is `base[j] XOR` byte `11 - j` of the
-sequence number), `ValidateHeadersOk` / `ValidateHeadersFromReserved` (a
-request validates iff no header is reserved), `DropFramingKeeps` /
-`DropFramingComplete` (`DropFraming` removes exactly the framing headers),
-`NoHeaderValues`. Lemmas of the kit: `Kit.Hex.DecodeEncodeHex`
-(`DecodeHex(EncodeHex(b)) == Some(b)`), `EncodeHexLowercase`;
-`Kit.Bytes.U32BE32`, `U16BE16`, `U32Slice`, `ByteAtDetermines`;
-`Kit.Json.EscapePlain`; `Kit.Hkdf.JobStepContinues`.
+Predicates of the server (`EHBPServer`):
 
-Ghost proofs at the end of `EHBPEvents` (nothing compiled; the bundles are
-unchanged apart from `expect` positions):
+| Predicate | States |
+| --- | --- |
+| `Inv(s)` | an `Exporting`, `AwaitNonce`, `Deriving` or `Running` phase has seen an authenticated plaintext byte |
+| `TerminalLast(acts)` | a terminal server action (`PassRequest`, `Respond`, `Dispatch`, `Close(ResponseBody)`, `Write(_, Aborted)`) is the last of its list |
+| `Contract(s, e, r)` | what `ServerStep` ensures. Plaintext only on a successful `AeadOpenResult`, and only that open's plaintext. The payload flag is first set only by a successful open of a non-empty plaintext (`PayloadOnlyFromPlaintext`, SPEC 5.2's "at least one byte"). `Dispatch` only in `Running` with a payload. `TerminalLast`, and `Inv`. |
 
-- The decoder as a stream: `Consecutive(fs, acc, from, upto)` (`fs` extends
-  `acc` by frames numbered `from .. upto-1`); `FramesConsecutive`,
-  `PushConsecutive` (`Push` numbers the frames it yields consecutively from
-  `d.next`); `WFPending` (what is left pending is never a complete, empty
-  or oversized frame), `FramesPendingWF`; `FramesShift`, `FramesAppend`,
-  `FramesPendingIrrelevant`, `FramesAcc`, `PushIsOneShot`, `PushAllIsOneShot`
-  (`Push` over any chunking yields the frames, decoder and error of
-  `Frames` over the concatenation); `Wire`, `Numbered`, `FramesOneFrame`,
-  `WireFrames`, `FramingRoundTrip` (the concatenation of `Frame(ct_i)`,
-  split however, decodes to `Framed(d.next + i, ct_i)` in order with no
-  error). The sequence number is not on the wire (SPEC 4.3): the decoder
-  assigns it, so a replayed or reordered frame is caught by the AEAD nonce,
-  not the framing (`decrypt-response-replayed-frame`,
-  `decrypt-response-reordered-frames`).
-- `Inv(s)`, preserved by `Step` (`StepInv`) and true of `Initial` and
-  `ResponseOnly`: encryption is committed to only with a plaintext byte in
-  hand; `AwaitExport` runs the export job of this exchange's context
-  (`Continues(job, ExportJob(s.ctx, "ehbp response", 32))`); `AwaitKeys`
-  runs the response key derivation `RespKdf` (`RespKdfStart`,
-  `RespKdfStep`: `Extract(enc + nonce, secret)` then `Expand(prk, "key",
-  32)` then `Expand(prk, "nonce", 12)`, the one machine both the client and
-  the server drive, `RespKdfInv` preserved by `RespKdfStepInv`) over
-  `token.requestEnc`, the head's nonce and `token.exportedSecret`
-  (`AwaitKeysInv`); the frames of `Opening` are consecutive and end just
-  before `dec.next` (`FramesEndAt`) and its chunks are non-empty; the kept
-  request headers are never reserved.
-- Nonce uniqueness. A lane (`View`: live, dead, outstanding call, mark,
-  key, base) is what one direction's AEAD calls look like from the state:
-  `SealView` (the request lane: mark `ctx.seqNo`, outstanding while
-  `Sealing`) and `OpenView` (the response lane: mark the frame being
-  opened, else `dec.next`). `ViewStep(v, w, issued)` is what one step may
-  do to a lane; `StepSealView` (`SealFacts`, proved per phase by
-  `SealFactsExport`, `SealFactsUpload`, `SealFactsElsewhere`) and
-  `StepOpenView` prove `Step` does only that, and that every `AeadSeal` / `AeadOpen` it issues uses the lane's key
-  and `ComputeNonce(base, mark)`. `MarksIncrease`: along any run of views
-  the marks of the issuing steps strictly increase under one key and base.
-  `IsRun(states, events)`, `Acts`, `RunInv`; `RequestNoncesDistinct` and
-  `ResponseNoncesDistinct`: two seals (two opens) of one run use the same
-  key and different nonces.
-- Result validation: `WellFormed(s, e)` (a `RandomResult` of 32 bytes, an
-  `X25519Result` of 32 bytes that are not all zero, an `HmacResult` of 32,
-  an `AeadSealResult` of the outstanding plaintext plus the tag, an
-  `AeadOpenResult` that is `ok` and the outstanding ciphertext minus the
-  tag); `MalformedResultRefused`: any other result ends the exchange or
-  aborts the upload (`Refused`), issues no crypto (`NoCrypto`), emits
-  nothing, and leaves `ctx` and the response keys (`RespKeys`) unchanged.
-- Key binding, five named predicates proved by `StepKeyFacts` (per phase:
-  `KeyFactsSetup`, `KeyFactsExport`, `KeyFactsUpload`, `KeyFactsResponse`,
-  `KeyFactsElsewhere`) and each restated by its own lemma (`StepCtxSetOnce`
-  ..), which `ehbp/rules.dfy` cites clause by clause: `CtxSetOnce`, `ctx` is
-  set once, by `HReady` of this exchange's HPKE setup with `seqNo` 0, and
-  afterwards only `Bump`ed; `TokenSetOnce`, the token is set once, when
-  published, and is constant while `Exchanging`; `PublishShape`,
-  `PublishToken(g, secret, enc)` is action 0 of the step that completes the
-  export job, with `g` the current generation, `enc` the setup's `enc`,
-  `secret` the job's output, and `Send` (carrying
-  `Ehbp-Encapsulated-Key: hex(enc)`) action 1; `RespDerivationStart`, the
-  response derivation starts from the token in flight and the nonce
-  `Classify` returned for this head; `RespCtxOnce`, the response context is
-  created once, from the two expansions. `StepInv` and `StepOpenView`
-  (`OpenFacts`) are split the same way (`InvStart`, `InvExport`,
-  `InvResponse`, `InvElsewhere`; `OpenFactsResponse`, `OpenFactsElsewhere`).
+Lemmas of `ehbp/core.dfy`. `CodeStringsAreDistinct` and
+`MarshalParseRoundTrip` come first. The rest are ghost only, at the end of the
+file:
 
-Ghost proofs at the end of `EHBPServer`, the same shape: `ReqOf`, `SInv`
-(`Inv` plus: `Opening` frames consecutive before `dec.next` and, once a
-payload byte authenticated, all at sequence number 1 or more; a
-`ReqFailed(422)` lane and `Idle` / `Decap` have no payload; `Exporting`
-runs the export job of `s.ctx`; `DerivingInv`: `Deriving` runs `RespKdf`
-(`RespKdfInv`) over `s.enc` and a 32-byte nonce; `Running` carries a
-32-byte nonce), `LaneStepInv`,
-`ServerStepInv`; `SealView` (the response lane), `OpenView` (the request
-lane), `StepSealView`, `StepOpenView`, `IsRun`, `Acts`, `RunInv`,
-`ResponseNoncesDistinct`, `RequestNoncesDistinct`; `WellFormed`,
-`MalformedResultRefused` (a malformed result ends the exchange or fails the
-request lane for good, issues no AEAD, emits nothing, never dispatches, and
-leaves `ctx` and the response keys unchanged); `StepKeyFacts`, per phase as
-on the client, over `CtxSetOnce` (`ctx` is set once by decapsulating this
-request's `enc`), `RespCtxOnce` (the response context is created once from
-the last expansion, then is only `Bump`ed) and `HeadCarriesNonce`
-(`StartResponse` sends the nonce the keys were derived from); `SealFacts`
-and `OpenFacts` likewise (`SealFactsResponse`, `SealFactsElsewhere`,
-`OpenFactsLane`, `OpenFactsElsewhere`), and `ServerStepInv` over
-`SInvPeek`, `SInvDerive`, `SInvRunning`, `SInvElsewhere`.
+| Lemma | States |
+| --- | --- |
+| `CodeStringsAreDistinct` | – |
+| `MarshalParseRoundTrip` | – |
+| `ComputeNonceInjective` | `ComputeNonce(base, a) != ComputeNonce(base, b)` for `a != b`, through `Kit.Bytes.ByteAtDetermines` (the eight low bytes determine a `uint64`) |
+| `ComputeNonceZero` | `ComputeNonce(base, 0) == base` |
+| `NonceByte` | byte `j >= 4` of the nonce is `base[j] XOR` byte `11 - j` of the sequence number |
+| `ValidateHeadersOk` / `ValidateHeadersFromReserved` | a request validates iff no header is reserved |
+| `DropFramingKeeps` / `DropFramingComplete` | `DropFraming` removes exactly the framing headers |
+| `NoHeaderValues` | – |
+
+Lemmas of the kit:
+
+| Module | Lemmas |
+| --- | --- |
+| `Kit.Hex` | `DecodeEncodeHex` (`DecodeHex(EncodeHex(b)) == Some(b)`), `EncodeHexLowercase` |
+| `Kit.Bytes` | `U32BE32`, `U16BE16`, `U32Slice`, `ByteAtDetermines` |
+| `Kit.Json` | `EscapePlain` |
+| `Kit.Hkdf` | `JobStepContinues` |
+
+Ghost proofs at the end of `EHBPEvents` follow. Nothing is compiled. The
+bundles are unchanged apart from `expect` positions.
+
+The decoder as a stream:
+
+| Name | States |
+| --- | --- |
+| `Consecutive(fs, acc, from, upto)` | `fs` extends `acc` by frames numbered `from .. upto-1` |
+| `FramesConsecutive`, `PushConsecutive` | `Push` numbers the frames it yields consecutively from `d.next` |
+| `WFPending`, `FramesPendingWF` | what is left pending is never a complete, empty or oversized frame |
+| `FramesShift`, `FramesAppend`, `FramesPendingIrrelevant`, `FramesAcc`, `PushIsOneShot`, `PushAllIsOneShot` | `Push` over any chunking yields the frames, decoder and error of `Frames` over the concatenation |
+| `Wire`, `Numbered`, `FramesOneFrame`, `WireFrames`, `FramingRoundTrip` | the concatenation of `Frame(ct_i)`, split however, decodes to `Framed(d.next + i, ct_i)` in order with no error |
+
+The sequence number is not on the wire (SPEC 4.3). The decoder assigns it. So
+a replayed or reordered frame is caught by the AEAD nonce, not the framing
+(`decrypt-response-replayed-frame`, `decrypt-response-reordered-frames`).
+
+The invariant `Inv(s)` is preserved by `Step` (`StepInv`). It is true of
+`Initial` and `ResponseOnly`. Its clauses:
+
+| Clause | States |
+| --- | --- |
+| commitment | encryption is committed to only with a plaintext byte in hand |
+| `AwaitExport` | runs the export job of this exchange's context (`Continues(job, ExportJob(s.ctx, "ehbp response", 32))`) |
+| `AwaitKeys` | runs the response key derivation `RespKdf` over `token.requestEnc`, the head's nonce and `token.exportedSecret` (`AwaitKeysInv`). `RespKdfStart`, `RespKdfStep`: `Extract(enc + nonce, secret)`, then `Expand(prk, "key", 32)`, then `Expand(prk, "nonce", 12)`. It is the one machine both the client and the server drive. `RespKdfInv` is preserved by `RespKdfStepInv`. |
+| `Opening` | its frames are consecutive and end just before `dec.next` (`FramesEndAt`); its chunks are non-empty |
+| request headers | the kept request headers are never reserved |
+
+Nonce uniqueness. A lane (`View`: live, dead, outstanding call, mark, key,
+base) is what one direction's AEAD calls look like from the state.
+
+| Name | States |
+| --- | --- |
+| `SealView` | the request lane: mark `ctx.seqNo`, outstanding while `Sealing` |
+| `OpenView` | the response lane: mark the frame being opened, else `dec.next` |
+| `ViewStep(v, w, issued)` | what one step may do to a lane |
+| `StepSealView`, `StepOpenView` | `Step` does only that, and every `AeadSeal` / `AeadOpen` it issues uses the lane's key and `ComputeNonce(base, mark)` |
+| `MarksIncrease` | along any run of views the marks of the issuing steps strictly increase under one key and base |
+| `IsRun(states, events)`, `Acts`, `RunInv` | – |
+| `RequestNoncesDistinct`, `ResponseNoncesDistinct` | two seals (two opens) of one run use the same key and different nonces |
+
+Result validation:
+
+| Name | States |
+| --- | --- |
+| `WellFormed(s, e)` | a `RandomResult` of 32 bytes; an `X25519Result` of 32 bytes that are not all zero; an `HmacResult` of 32; an `AeadSealResult` of the outstanding plaintext plus the tag; an `AeadOpenResult` that is `ok` and the outstanding ciphertext minus the tag |
+| `MalformedResultRefused` | any other result ends the exchange or aborts the upload (`Refused`), issues no crypto (`NoCrypto`), emits nothing, and leaves `ctx` and the response keys (`RespKeys`) unchanged |
+
+Key binding: five named predicates, proved by `StepKeyFacts`. Each is restated
+by its own lemma (`StepCtxSetOnce` ..), which `ehbp/rules.dfy` cites clause by
+clause.
+
+| Predicate | States |
+| --- | --- |
+| `CtxSetOnce` | `ctx` is set once, by `HReady` of this exchange's HPKE setup with `seqNo` 0, and afterwards only `Bump`ed |
+| `TokenSetOnce` | the token is set once, when published, and is constant while `Exchanging` |
+| `PublishShape` | `PublishToken(g, secret, enc)` is action 0 of the step that completes the export job, with `g` the current generation, `enc` the setup's `enc` and `secret` the job's output; `Send` (carrying `Ehbp-Encapsulated-Key: hex(enc)`) is action 1 |
+| `RespDerivationStart` | the response derivation starts from the token in flight and the nonce `Classify` returned for this head |
+| `RespCtxOnce` | the response context is created once, from the two expansions |
+
+The step lemmas are proved per phase, split the same way:
+
+| Lemma | Per-phase helpers |
+| --- | --- |
+| `StepKeyFacts` | `KeyFactsSetup`, `KeyFactsExport`, `KeyFactsUpload`, `KeyFactsResponse`, `KeyFactsElsewhere` |
+| `StepSealView` (`SealFacts`) | `SealFactsExport`, `SealFactsUpload`, `SealFactsElsewhere` |
+| `StepInv` | `InvStart`, `InvExport`, `InvResponse`, `InvElsewhere` |
+| `StepOpenView` (`OpenFacts`) | `OpenFactsResponse`, `OpenFactsElsewhere` |
+
+Ghost proofs at the end of `EHBPServer`, the same shape:
+
+| Name | States |
+| --- | --- |
+| `ReqOf` | – |
+| `SInv` | `Inv` plus: `Opening` frames consecutive before `dec.next` and, once a payload byte authenticated, all at sequence number 1 or more; a `ReqFailed(422)` lane and `Idle` / `Decap` have no payload; `Exporting` runs the export job of `s.ctx`; `DerivingInv`: `Deriving` runs `RespKdf` (`RespKdfInv`) over `s.enc` and a 32-byte nonce; `Running` carries a 32-byte nonce |
+| `LaneStepInv`, `ServerStepInv` | `ServerStepInv` is split over `SInvPeek`, `SInvDerive`, `SInvRunning`, `SInvElsewhere` |
+| `SealView` | the response lane |
+| `OpenView` | the request lane |
+| `StepSealView`, `StepOpenView` | `SealFacts` and `OpenFacts` likewise, split over `SealFactsResponse`, `SealFactsElsewhere`, `OpenFactsLane`, `OpenFactsElsewhere` |
+| `IsRun`, `Acts`, `RunInv` | – |
+| `ResponseNoncesDistinct`, `RequestNoncesDistinct` | – |
+| `WellFormed`, `MalformedResultRefused` | a malformed result ends the exchange or fails the request lane for good, issues no AEAD, emits nothing, never dispatches, and leaves `ctx` and the response keys unchanged |
+| `StepKeyFacts` | per phase as on the client, over `CtxSetOnce` (`ctx` is set once by decapsulating this request's `enc`), `RespCtxOnce` (the response context is created once from the last expansion, then is only `Bump`ed) and `HeadCarriesNonce` (`StartResponse` sends the nonce the keys were derived from) |
 
 ### The ten properties, in plain words
 
-Every `Step` carries `ensures Contract(s, e, r)` ([`ehbp/events.dfy#L628`](../ehbp/events.dfy#L825)); every `ServerStep` likewise ([`ehbp/server.dfy#L269`](../ehbp/server.dfy#L434)). The predicates it is built from (`Terminal`, `Ends`, `NoClear`, `ClearsOnce`, `NoEmit`) are at [`ehbp/events.dfy#L95`](../ehbp/events.dfy#L114). Each property below is stated once, then the lemmas that prove it, then what it means to a reader who does not read Dafny.
+Every `Step` carries `ensures Contract(s, e, r)` ([`ehbp/events.dfy#L628`](../ehbp/events.dfy#L825)). Every `ServerStep` likewise ([`ehbp/server.dfy#L269`](../ehbp/server.dfy#L434)). The predicates it is built from (`Terminal`, `Ends`, `NoClear`, `ClearsOnce`, `NoEmit`) are at [`ehbp/events.dfy#L95`](../ehbp/events.dfy#L114). Each property below is stated once. Then come the lemmas that prove it. Then what it means to a reader who does not read Dafny.
 
 **1. Plaintext only after authentication** (SPEC 5.4.1, 4.3)
-- **Property:** a step releases plaintext only when the event it consumed is a successful AEAD open of a response frame in the `Opening` state, and what it releases is that open's plaintext or a chunk `Opening` already held, which in turn came from an earlier successful open (`EmitsOpened`, `ChunksFromOpens`); the server's `Contract` says the same of its request frames (each `EmitPlaintext` carries `e.plaintext` of the successful open) and sets its payload flag only on a non-empty authenticated plaintext (`PayloadOnlyFromPlaintext`).
+- **Property:** a step releases plaintext only on one event: a successful AEAD open of a response frame in the `Opening` state. What it releases is that open's plaintext or a chunk `Opening` already held. That chunk in turn came from an earlier successful open (`EmitsOpened`, `ChunksFromOpens`). The server's `Contract` says the same of its request frames: each `EmitPlaintext` carries `e.plaintext` of the successful open. It sets its payload flag only on a non-empty authenticated plaintext (`PayloadOnlyFromPlaintext`).
 - **Lemma(s):** `Contract` (client, server), `Spec_5_4_1_FailClosed`, `Spec_4_3_NoPlaintextAfterFailure`.
-- **Means:** the application never sees a byte that did not come out of a frame that authenticated, and nothing after the first frame that fails.
+- **Means:** the application never sees a byte that did not come out of a frame that authenticated. It sees nothing after the first frame that fails.
 
 **2. The recovery token is cleared exactly once, and only when the exchange ends** (SPEC 6.3)
-- **Property:** a terminal action list clears a published token once, under the generation it was published with, and a non-terminal step never clears it (`Ends(r.1) ==> !r.0.published && (if s.published then ClearsOnce(r.1, s.generation) else NoClear(r.1))`, `!Ends(r.1) ==> NoClear(r.1)`).
+- **Property:** a terminal action list clears a published token once, under the generation it was published with. A non-terminal step never clears it. In Dafny: `Ends(r.1) ==> !r.0.published && (if s.published then ClearsOnce(r.1, s.generation) else NoClear(r.1))` and `!Ends(r.1) ==> NoClear(r.1)`.
 - **Lemma(s):** `Contract`, `Ending`, `SessionApply`, `Spec_6_3_TokenClearedExactlyOnceWhenExchangeEnds`, `Spec_6_3_NewRequestSupersedesToken`, `Spec_6_3_TokenSetOncePerExchange`, `Spec_6_TokenPublishedBeforeSend`.
-- **Means:** every port consumes the token the same way on pass-through, early close, failure and completion, and a stale exchange cannot clear a newer one's token.
+- **Means:** every port consumes the token the same way on pass-through, early close, failure and completion. A stale exchange cannot clear a newer one's token.
 
 **3. Nonces never repeat under a key** (SPEC 4.4.1)
 - **Property:** two `AeadSeal` actions (or two `AeadOpen`) in one run under the same key carry different nonces.
-- **Lemma(s):** [`RequestNoncesDistinct` `#L1615`](../ehbp/events.dfy#L1748), [`ResponseNoncesDistinct` `#L1632`](../ehbp/events.dfy#L1765), server [`#L754`](../ehbp/server.dfy#L817), [`#L772`](../ehbp/server.dfy#L817); built from `ComputeNonceInjective` ([`ehbp/core.dfy#L586`](../ehbp/core.dfy#L583), the nonce is injective in the sequence number for a fixed base), `SealView`/`OpenView` ([`#L1526`](../ehbp/events.dfy#L1683), each step projected onto the key, base and sequence number it issued), `MarksIncrease` ([`#L1495`](../ehbp/events.dfy#L1606), the sequence number strictly increases per direction) and `StepInv` ([`#L1421`](../ehbp/events.dfy#L1550), the invariant `Step` preserves); `Spec_4_4_1_NoncesNeverRepeat`, `Spec_4_4_1_NoncesNeverRepeatOnTheServer`, `Spec_4_4_1_NonceIsBaseXorSequence`, `Spec_4_4_1_SequenceStartsAtZero`, `Spec_6_2_1_SequenceFromZeroPerNonEmptyFrame`.
-- **Means:** AES-GCM is only safe while no nonce is reused under a key, and the core cannot issue a repeat in either direction on either side.
+- **Lemma(s):** [`RequestNoncesDistinct` `#L1615`](../ehbp/events.dfy#L1748) on the client. [`ResponseNoncesDistinct` `#L1632`](../ehbp/events.dfy#L1765) likewise. The server has the same two lemmas. The first is at [`#L754`](../ehbp/server.dfy#L817). The second is at [`#L772`](../ehbp/server.dfy#L817). They are built from `ComputeNonceInjective` ([`ehbp/core.dfy#L586`](../ehbp/core.dfy#L583)): the nonce is injective in the sequence number for a fixed base. `SealView`/`OpenView` ([`#L1526`](../ehbp/events.dfy#L1683)) project each step onto the key, base and sequence number it issued. `MarksIncrease` ([`#L1495`](../ehbp/events.dfy#L1606)) says the sequence number strictly increases per direction. `StepInv` ([`#L1421`](../ehbp/events.dfy#L1550)) is the invariant `Step` preserves. Then `Spec_4_4_1_NoncesNeverRepeat`, `Spec_4_4_1_NoncesNeverRepeatOnTheServer`, `Spec_4_4_1_NonceIsBaseXorSequence`, `Spec_4_4_1_SequenceStartsAtZero`, `Spec_6_2_1_SequenceFromZeroPerNonEmptyFrame`.
+- **Means:** AES-GCM is only safe while no nonce is reused under a key. The core cannot issue a repeat in either direction on either side.
 
 **4. The two directions use different keys** (SPEC 4.4.1)
-- **Property:** the request and response keys come from distinct HKDF invocations of the exporter secret, with the labels and lengths the SPEC fixes.
+- **Property:** the request and response keys come from distinct HKDF invocations of the exporter secret. The labels and lengths are the ones the SPEC fixes.
 - **Lemma(s):** `Spec_4_4_1_DirectionsUseDistinctDerivations`, `Spec_4_4_1_ResponseKeyDerivation`, `Spec_4_4_1_ExportLabelAndLength`.
-- **Means:** a response can never be decrypted with the request key or the other way round, so the two streams cannot be confused or swapped.
+- **Means:** a response can never be decrypted with the request key or the other way round. So the two streams cannot be confused or swapped.
 
 **5. Wrong-length or all-zero results are refused**
-- **Property:** a crypto result event of the wrong length (shared secret, HMAC, AEAD output, random bytes), or an all-zero X25519 output (a low-order point, RFC 9180 section 7.1.1), ends the exchange or aborts the upload without issuing further crypto, emitting plaintext, or changing the context or response keys.
-- **Lemma(s):** [`MalformedResultRefused` `#L1693`](../ehbp/events.dfy#L1825), server [`#L829`](../ehbp/server.dfy#L892), over `WellFormed` ([`#L1665`](../ehbp/events.dfy#L1798)).
-- **Means:** a buggy or hostile native binding can make the exchange fail, but cannot feed the key schedule a result of the wrong shape; a result of the right shape but the wrong value (a MAC of 32 bytes that is not the HMAC) is what the native primitives are trusted for (section 1).
+- **Property:** a crypto result event of the wrong length (shared secret, HMAC, AEAD output, random bytes) is refused. So is an all-zero X25519 output (a low-order point, RFC 9180 section 7.1.1). Refusing ends the exchange or aborts the upload without issuing further crypto, emitting plaintext, or changing the context or response keys.
+- **Lemma(s):** [`MalformedResultRefused` `#L1693`](../ehbp/events.dfy#L1825) on the client. The server's `MalformedResultRefused` is at [`#L829`](../ehbp/server.dfy#L892). Both are over `WellFormed` ([`#L1665`](../ehbp/events.dfy#L1798)).
+- **Means:** a buggy or hostile native binding can make the exchange fail. It cannot feed the key schedule a result of the wrong shape. A result of the right shape but the wrong value is another matter: a MAC of 32 bytes that is not the HMAC, say. That is what the native primitives are trusted for (section 1).
 
 **6. Key binding across the exchange**
-- **Property:** the request context is created once by the HPKE setup with sequence number 0 and afterwards only advanced; the published token equals this exchange's `(exporterSecret, requestEnc)`; `PublishToken` is the first action of its step and precedes `Send`; the response context is derived once, from the in-flight token and this response's nonce.
-- **Lemma(s):** [`StepKeyFacts` `#L1705`](../ehbp/events.dfy#L1924), server [`#L843`](../ehbp/server.dfy#L960), `Spec_7_2_FreshHpkePerExchange`, `Spec_6_1_TokenIsExportAndEnc`, `Spec_6_2_DecryptWithToken`.
-- **Means:** the keys of a response are tied to the very request that produced them, so a response cannot be replayed against or mixed with another exchange.
+- **Property:** the request context is created once by the HPKE setup with sequence number 0 and afterwards only advanced. The published token equals this exchange's `(exporterSecret, requestEnc)`. `PublishToken` is the first action of its step and precedes `Send`. The response context is derived once, from the in-flight token and this response's nonce.
+- **Lemma(s):** [`StepKeyFacts` `#L1705`](../ehbp/events.dfy#L1924) on the client. The server's `StepKeyFacts` is at [`#L843`](../ehbp/server.dfy#L960). Then `Spec_7_2_FreshHpkePerExchange`, `Spec_6_1_TokenIsExportAndEnc`, `Spec_6_2_DecryptWithToken`.
+- **Means:** the keys of a response are tied to the very request that produced them. So a response cannot be replayed against or mixed with another exchange.
 
 **7. Framing is lossless and bounded** (SPEC 4.3)
-- **Property:** the concatenation of encoded frames, split at any chunk boundaries, decodes to exactly those frames in order; a length prefix above the cap is rejected on the prefix; a frame shorter than the tag fails; EOF inside a frame is `FRAMING_TRUNCATED`.
+- **Property:** the concatenation of encoded frames, split at any chunk boundaries, decodes to exactly those frames in order. A length prefix above the cap is rejected on the prefix. A frame shorter than the tag fails. EOF inside a frame is `FRAMING_TRUNCATED`.
 - **Lemma(s):** [`FramingRoundTrip` `#L1362`](../ehbp/events.dfy#L1446), `PushAllIsOneShot`, `PushConsecutive`, `Spec_4_3_FramingRoundTrip`, `Spec_4_3_ChunkTooLargeRejectedOnThePrefix`, `Spec_4_3_SenderFramesBounded`, `Spec_6_2_1_PartialFrameRejectedAtEof`, `Spec_4_3_ZeroLengthFrameSkipped`.
-- **Means:** however the network chops the body, the receiver sees the frames the sender wrote, memory stays bounded by one frame, and a cut-off body is reported rather than silently accepted.
+- **Means:** however the network chops the body, the receiver sees the frames the sender wrote. Memory stays bounded by one frame. A cut-off body is reported rather than silently accepted.
 
 **8. The server dispatches only after authenticated plaintext** (SPEC 5.2, 7.4)
-- **Property:** `Inv` (keys derived and the handler running imply a payload byte authenticated), `Dispatches(r.1) ==> r.0.phase.Running? && r.0.payload`, and `TerminalLast` (a terminal action ends its list, which the pump relies on).
+- **Property:** `Inv` (keys derived and the handler running imply a payload byte authenticated). `Dispatches(r.1) ==> r.0.phase.Running? && r.0.payload`. `TerminalLast` (a terminal action ends its list, which the pump relies on).
 - **Lemma(s):** `Inv` and `Contract` ([`ehbp/server.dfy#L134`](../ehbp/server.dfy#L282)), `Spec_7_4_ServerDispatchAfterAuth`, `Spec_5_2_PlaintextBeforeDispatch`, `Spec_5_2_MalformedKeyRejectedBeforeDispatch`, `Spec_5_4_2_422OnlyBeforePlaintext`.
-- **Means:** an application handler never runs on a request whose first byte did not authenticate, so forged ciphertext cannot trigger it.
+- **Means:** an application handler never runs on a request whose first byte did not authenticate. So forged ciphertext cannot trigger it.
 
 **9. Error responses do not leak the cause** (SPEC 5.4.4)
 - **Property:** a 422 body and headers do not depend on which step failed.
 - **Lemma(s):** `Spec_5_4_4_StableProblemTitle`.
-- **Means:** a client that sees a 422 learns only that its key configuration is stale, not whether decapsulation or a frame failed (a finding: the Go reference titled the two differently).
+- **Means:** a client that sees a 422 learns only that its key configuration is stale. It does not learn whether decapsulation or a frame failed. (A finding: the Go reference titled the two differently.)
 
 **10. Fail closed on the wire** (SPEC 5.1, 5.3, 4.2)
-- **Property:** any 3xx or redirected head (including a browser's opaque redirect reported as status 0), a missing, repeated, coalesced or invalid nonce, a bodyless success, a reserved header, or a cross-origin or credentialed target is refused, and only error statuses pass through.
+- **Property:** any 3xx or redirected head is refused, including a browser's opaque redirect reported as status 0. So is a missing, repeated, coalesced or invalid nonce, a bodyless success, a reserved header, or a cross-origin or credentialed target. Only error statuses pass through.
 - **Lemma(s):** `Spec_5_3_RedirectFailsClosed`, `Spec_5_3_PassthroughOnlyOnErrors`, `Spec_5_1_InvalidOrMissingNonceFails`, `Spec_4_2_RepeatedHeaderRefused`, `Spec_4_2_CoalescedNonceIsInvalid`, `Spec_5_3_BodylessSuccessFails`, `Spec_5_1_ReservedHeadersRefused`, `Spec_5_1_CrossOriginAndCredentialsRefused`.
-- **Means:** when the wire is not exactly what the protocol expects, the client stops rather than guesses, so a downgrade or redirect trick cannot expose plaintext.
+- **Means:** when the wire is not exactly what the protocol expects, the client stops rather than guesses. So a downgrade or redirect trick cannot expose plaintext.
 
 ### What is not proven
 
-The Dafny backends and runtimes, the runtime patches of `build/patch-runtime.py`, the native crypto, the HTTP stacks and the hand-written native files are trusted. `conformance/tools/fixture_check.py` diffs two backends against each other and the harness runs every fixture through every port against the Go oracle; section 1 states the boundary.
+The Dafny backends and runtimes, the runtime patches of `build/patch-runtime.py`, the native crypto, the HTTP stacks and the hand-written native files are trusted. `conformance/tools/fixture_check.py` diffs two backends against each other. The harness runs every fixture through every port against the Go oracle. Section 1 states the boundary.
 
 ### SPEC rule to lemma or fixture
 
 Every normative rule of `ehbp/SPEC.md` that the core decides is a lemma of
-`ehbp/rules.dfy`, named `Spec_<section>_<slug>` and documented by the
-sentence it pins; a rule about the native glue or the HTTP stack names the
-fixture of `conformance/vectors/conformance` or the Dafny test that checks it.
-`conformance/tools/tests/test_spec_rules.py` checks that every lemma, fixture
-and test named here exists and that every `Spec_*` lemma is listed.
+`ehbp/rules.dfy`. The lemma is named `Spec_<section>_<slug>` and documented
+by the sentence it pins. A rule about the native glue or the HTTP stack names
+the fixture of `conformance/vectors/conformance` or the Dafny test that checks
+it. `conformance/tools/tests/test_spec_rules.py` checks that every lemma,
+fixture and test named here exists. It also checks that every `Spec_*` lemma
+is listed.
 
 | SPEC | Rule | Proof |
 | --- | --- | --- |
@@ -453,41 +467,43 @@ and test named here exists and that every `Spec_*` lemma is listed.
 | 7.4 | a bodyless request is sent plain and answered plain | `Spec_7_4_BodylessRequestIsPlain` |
 | 7.4 | a server holding a key dispatches only after a plaintext byte | `Spec_7_4_ServerDispatchAfterAuth` |
 
-Finding (5.4.4), fixed on this branch: the Go reference titled a 422 after a
-failed decapsulation `failed to decrypt request` and after a first-frame
-authentication failure `failed to read decrypted request body`, which
-disclosed the cause. `EHBPServer.Answer` now uses one title for every 422;
-`Spec_5_4_4_StableProblemTitle` proves the body and headers do not depend
-on the failure.
+Finding (5.4.4), fixed on this branch. The Go reference titled a 422 after a
+failed decapsulation `failed to decrypt request`. After a first-frame
+authentication failure it used `failed to read decrypted request body`. That
+disclosed the cause. `EHBPServer.Answer` now uses one title for every 422.
+`Spec_5_4_4_StableProblemTitle` proves the body and headers do not depend on
+the failure.
 
-Tests (`dafny test ehbp/tests.dfy`, same CI job; all in `ehbp/tests.dfy`,
-so no bundle carries test code): `ConfigRoundTrip`,
-`HexAndMediaType`, `ClassifierPinsTheSpec` (over `ehbp/core.dfy`);
-`DeriveAndDecryptEntries`, `JsonStringsAreBoundedAndLinear`,
-`ReferencePrimitivesMatchKnownAnswers`, `HpkeMatchesRfc9180Vector`,
-`JsonParsesTheProtocolDocuments`, `DecoderSplitsAtAnyBoundary`,
-`DriverHappyPath`, `DriverBodylessAndGuards`, `SessionRulesPinTheSpec`,
-`DriverFailurePaths`, `LowOrderPointRefused`, `DriverUploadLaneAndDiscovery`, `ServerHappyPath`,
-`ServerRefusesBadKeys`, `ServerDecapsulationFailureIs422`,
-`ServerTruncatedRequests`, `ServerEmptyResponseCarriesAFrame`. The RFC
-9180 vector is driven through `HpkeStep` with reference HMAC and X25519
-written in Dafny for the tests only, over the reference SHA-256 of
-`shared/kit/tests.dfy` (`KitTests.Sha256`, the one copy; `ehbp/tests.dfy`
-includes that file, so `dafny test ehbp/tests.dfy` runs the kit's vectors
-as well).
+Tests (`dafny test ehbp/tests.dfy`, the same `verify` job). All are in
+`ehbp/tests.dfy`, so no bundle carries test code:
+
+| Over | Tests |
+| --- | --- |
+| `ehbp/core.dfy` | `ConfigRoundTrip`, `HexAndMediaType`, `ClassifierPinsTheSpec` |
+| the machines | `DeriveAndDecryptEntries`, `JsonStringsAreBoundedAndLinear`, `ReferencePrimitivesMatchKnownAnswers`, `HpkeMatchesRfc9180Vector`, `JsonParsesTheProtocolDocuments`, `DecoderSplitsAtAnyBoundary`, `DriverHappyPath`, `DriverBodylessAndGuards`, `SessionRulesPinTheSpec`, `DriverFailurePaths`, `LowOrderPointRefused`, `DriverUploadLaneAndDiscovery`, `ServerHappyPath`, `ServerRefusesBadKeys`, `ServerDecapsulationFailureIs422`, `ServerTruncatedRequests`, `ServerEmptyResponseCarriesAFrame` |
+
+The RFC 9180 vector is driven through `HpkeStep`. Its reference HMAC and
+X25519 are written in Dafny for the tests only. They run over the reference
+SHA-256 of `shared/kit/tests.dfy` (`KitTests.Sha256`, the one copy).
+`ehbp/tests.dfy` includes that file, so `dafny test ehbp/tests.dfy` runs the
+kit's vectors as well.
 
 
 ## 4. JSON in the core
 
-The core parses the two JSON documents itself (`ParseJson` in
-`shared/kit/Json.dfy`, RFC 8259, nesting depth `MaxJsonDepth` = 64; bodies are
-decoded by `Kit.Utf8.Decode`, an invalid byte becoming U+FFFD). Member names are exact
-and case-sensitive; the last duplicate wins (`MemberFrom` searches from the
-end); an invalid `\u` escape fails the document, a lone surrogate decodes to
-U+FFFD (`ParseString`). Decoded strings are kept to `MaxJsonStringChars` =
-1,024 characters (`Keep`): the protocol reads only a URN, a title and two
-hex fields, and the bound keeps parsing linear whatever a server sends
-(`JsonStringsAreBoundedAndLinear`). `ParseProblem`, `ParseToken` and
-`FormatToken` (`ehbp/events.dfy`) are the three functions over it. A port does no JSON work
-and keeps no JSON dependency.
+The core parses the two JSON documents itself: `ParseJson` in
+`shared/kit/Json.dfy`, RFC 8259. The rules:
 
+| Rule | Where |
+| --- | --- |
+| nesting depth | `MaxJsonDepth` = 64 |
+| bodies | decoded by `Kit.Utf8.Decode`, an invalid byte becoming U+FFFD |
+| member names | exact and case-sensitive; the last duplicate wins (`MemberFrom` searches from the end) |
+| escapes | an invalid `\u` escape fails the document; a lone surrogate decodes to U+FFFD (`ParseString`) |
+| string bound | decoded strings are kept to `MaxJsonStringChars` = 1,024 characters (`Keep`) |
+
+The protocol reads only a URN, a title and two hex fields. The bound keeps
+parsing linear whatever a server sends (`JsonStringsAreBoundedAndLinear`).
+`ParseProblem`, `ParseToken` and `FormatToken` (`ehbp/events.dfy`) are the
+three functions over it. A port does no JSON work and keeps no JSON
+dependency.

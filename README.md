@@ -1,23 +1,42 @@
 # Encrypted HTTP Body Protocol (EHBP)
 
-EHBP encrypts the HTTP message body and leaves the rest of the message unmodified, so proxies can inspect and route on request metadata without seeing the body. Start with [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md): it reads the repository top to bottom, from the protocol ([ehbp/SPEC.md](ehbp/SPEC.md)) through the verified Dafny core and its proofs to the six ports and how they are checked. The same material as a static site, browsable by component with every rule's spec → code → lemma → residual path: published at `https://<owner>.github.io/<repo>/` by `.github/workflows/pages.yml`, or locally with `python3 docs/site/build.py --serve`.
+EHBP encrypts the HTTP message body and leaves the rest of the message unmodified. Proxies route on the request metadata without seeing the body.
 
-One verified core (`dafny/`, [docs/core.md](docs/core.md)) drives every implementation: a Go reference (server middleware and client transport) and JavaScript/TypeScript, Python, Rust, Swift and Kotlin (JVM and Android) clients ([docs/ports.md](docs/ports.md)). Translated code lives under `generated/` ([docs/generated.md](docs/generated.md)); one fixture set runs on every client ([docs/conformance.md](docs/conformance.md)).
+Start with [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). It reads the repository top to bottom: the protocol, the verified core and its proofs, the six ports and how they are checked. The same material is a static site built from the tree by `.github/workflows/pages.yml`, or locally with `python3 docs/site/build.py --serve`.
+
+| Part | Where | Document |
+| --- | --- | --- |
+| the protocol | `ehbp/SPEC.md` | [ehbp/SPEC.md](ehbp/SPEC.md) |
+| the verified core | `ehbp/`, `shared/kit/` | [docs/core.md](docs/core.md) |
+| the ports: a Go reference (server and client) and JavaScript, Python, Rust, Swift and Kotlin clients | `ports/<lang>/` | [docs/ports.md](docs/ports.md), [docs/surface.md](docs/surface.md) |
+| the Dafny output, gitignored and built in CI | `ports/<lang>/generated/` | [docs/generated.md](docs/generated.md) |
+| one fixture set, run on every client | `conformance/` | [docs/conformance.md](docs/conformance.md) |
+
+## Build
+
+The translated core is not committed. After a checkout:
+
+```sh
+./build/generate.sh && ./build/generate-events.sh
+```
+
+Then each port builds with one command ([docs/generated.md](docs/generated.md) section 2). CI does the same (`.github/workflows/ci.yml`).
 
 ## Install
 
 | Language | Install | Notes |
 | --- | --- | --- |
-| Go | `go get github.com/lsd-cat/tinfoil-sdk-core` | packages `client`, `identity`, `protocol`; Go 1.26+ |
+| Go | `go get github.com/lsd-cat/tinfoil-sdk-core/ports/go` | packages `client`, `identity`, `protocol`; Go 1.26+ |
 | JavaScript | `npm install ehbp` | [ports/js/README.md](ports/js/README.md) |
-| Python | `pip install tinfoil-ehbp` | package `ehbp`; [python/](python/) |
-| Rust | `cargo add tinfoil-ehbp` | [rust/](rust/) |
-| Swift | add this repository as a package dependency, product `EHBP` | [swift/](swift/); the core is an xcframework built by `ports/swift/build-core.sh` ([docs/swift-ffi.md](docs/swift-ffi.md)) |
+| Python | `pip install tinfoil-ehbp` | package `ehbp`; [ports/python/](ports/python/) |
+| Rust | `cargo add tinfoil-ehbp` | [ports/rust/](ports/rust/) |
+| Swift | add this repository as a package dependency, product `EHBP` | [ports/swift/](ports/swift/); the core is an xcframework built by `ports/swift/build-core.sh` ([docs/swift-ffi.md](docs/swift-ffi.md)) |
 | Kotlin | `implementation("com.github.lsd-cat:tinfoil-sdk-core:v<version>")` via JitPack | [ports/kotlin/README.md](ports/kotlin/README.md) |
 
 ## Quickstart (Go)
 
 ```sh
+cd ports/go
 go run ./cmd/example/server -l :8080 -i server_identity.json -v   # writes server_identity.json on first run
 go run ./cmd/example/client -s http://localhost:8080 -v
 go run ./cmd/fetch -X POST -d 'hello' http://localhost:8080/secure   # curl-like: encrypts the request, decrypts the response

@@ -238,7 +238,7 @@ def generated() -> bool:
     return ok
 
 
-DOCS = ["WALKTHROUGH.md", "core.md", "ports.md", "generated.md", "swift-ffi.md", "conformance.md", "errors.md", "sigstore.md"]
+DOCS = ["WALKTHROUGH.md", "core.md", "ports.md", "surface.md", "generated.md", "swift-ffi.md", "conformance.md", "errors.md", "sigstore.md"]
 BASES = ["", "conformance/tools", "conformance", "docs", "build", "shared", "ehbp", "sigstore", "ports"]
 EXT = re.compile(r"\.(dfy|py|go|rs|swift|kt|ts|j2|sh|yml|md|json|js|mjs|h|toml)$")
 SKIP = {"ports/swift/EHBPCore.xcframework", "ports/js/dist", "conformance/.venv/bin/python", "application/problem+json"}
@@ -253,7 +253,7 @@ def missing_paths(doc: str, files: set[str]) -> list[str]:
     basenames = {p.rsplit("/", 1)[-1] for p in files}
 
     def pathlike(token: str) -> bool:
-        if token in SKIP or any(c in token for c in " <>{}*") or "..." in token or token.startswith(("/", ".")) or re.search(r"ports/\w+/generated", token):
+        if token in SKIP or any(c in token for c in " <>{}*") or "..." in token or token.startswith(("/", ".", "github.com/")) or re.search(r"ports/\w+/generated", token):  # github.com/: a module path
             return False
         return "/" in token or bool(EXT.search(token))
 
