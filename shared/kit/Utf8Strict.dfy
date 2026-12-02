@@ -44,12 +44,13 @@ module Kit.Utf8Strict {
     else (b[i] as int - 0xF0) * 0x40000 + (b[i + 1] as int - 0x80) * 0x1000 + (b[i + 2] as int - 0x80) * 0x40 + (b[i + 3] as int - 0x80)
   }
 
-  /** Holds when b from i on is a run of well-formed sequences. */
+  /** Holds when b from i on is a run of well-formed sequences; an if-chain so every backend compiles the
+      recursion as a loop (under `&&` the JavaScript backend does not, and overflowed on a 10 KiB input). */
   predicate ValidFrom(b: bytes, i: nat)
     requires i <= |b|
     decreases |b| - i
   {
-    i == |b| || (SeqLen(b, i) > 0 && ValidFrom(b, i + SeqLen(b, i)))
+    if i == |b| then true else if SeqLen(b, i) == 0 then false else ValidFrom(b, i + SeqLen(b, i))
   }
 
   /** Holds when b is well-formed UTF-8: no overlong form, no surrogate, nothing past U+10FFFF, no truncation. */
