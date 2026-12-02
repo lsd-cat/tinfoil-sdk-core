@@ -6,10 +6,12 @@
 # Std_Wrappers/Std_BoundedInts modules and the runtime are not copied again:
 # the imports are rewritten to them),
 # and the client core alone (ehbp/events.dfy: EHBP, EHBPEvents and the kit
-# and Std modules they include, no server, no tests) for JavaScript
-# (ports/js/generated), Python (ports/python/generated), Rust (ports/rust/generated, crate
-# ehbp-events-core) and Java (ports/kotlin/generated). Tests live in ehbp/tests.dfy and
-# are never translated. Pass --no-verify to skip verification.
+# and Std modules they include, no server, no tests) for Python
+# (ports/python/generated), Rust (ports/rust/generated, crate ehbp-events-core)
+# and Java (ports/kotlin/generated). JavaScript (ports/js/generated) gets
+# build/program.dfy: the client core and the Sigstore core (sigstore/core.dfy)
+# in one bundle. Tests live in ehbp/tests.dfy and are never translated. Pass
+# --no-verify to skip verification.
 set -eu
 cd "$(dirname "$0")/.."
 export PATH="$PATH:$(go env GOPATH)/bin"
@@ -30,14 +32,14 @@ for m in EHBPEvents EHBPServer $(cd "$TMP/ehbp_server-go" && ls -d Kit_* Std_* |
   gofmt -w "$OUT/go/generated/$m"
 done
 
-dafny translate js --no-verify --include-runtime --output "$TMP/ehbp_events" ehbp/events.dfy
+dafny translate js --no-verify --include-runtime --output "$TMP/program" build/program.dfy
 mkdir -p "$OUT/js/generated"
-{ cat "$TMP/ehbp_events.js"; echo 'module.exports = { EHBP, EHBPEvents, Kit_Bytes, Kit_Hex, Kit_Hkdf, Std_Wrappers, _dafny };'; } > "$OUT/js/generated/ehbp.js"
+{ cat "$TMP/program.js"; echo 'module.exports = { EHBP, EHBPEvents, Sigstore, Kit_Bytes, Kit_Hex, Kit_Hkdf, Std_Wrappers, _dafny };'; } > "$OUT/js/generated/ehbp.js"
 cat > "$OUT/js/generated/package.json" <<'JSON'
 {
   "name": "ehbp-dafny-gen",
   "private": true,
-  "description": "Dafny-generated EHBP event core for JavaScript; regenerate with build/generate-events.sh",
+  "description": "Dafny-generated EHBP and Sigstore cores for JavaScript; regenerate with build/generate-events.sh",
   "dependencies": {
     "bignumber.js": "^9.3.0"
   }
