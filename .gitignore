@@ -32,6 +32,10 @@ sigstore/tests
 sigstore/tests.*
 !sigstore/tests.dfy
 sigstore/fixtures-py/
+verifier/tests
+verifier/tests.*
+!verifier/tests.dfy
+verifier/fixtures-py/
 shared/kit/tests
 shared/kit/tests.*
 !shared/kit/tests.dfy
