@@ -1,8 +1,8 @@
 [
   {
     "expect": {
-      "error_code": null,
-      "note": "tinfoil-conformance expects rejection PROVENANCE_REJECTED at verify-attestation-v3; error_code to be pinned by the verifier spec; the source supplies no anchor: the production roots tinfoil-go embeds are named under trust/",
+      "error_code": "PROVENANCE_ARTIFACT_MISMATCH",
+      "note": "tinfoil-conformance expects rejection PROVENANCE_REJECTED at verify-attestation-v3; the source supplies no anchor: the production roots tinfoil-go embeds are named under trust/",
       "outcome": "error",
       "tinfoil_code": "PROVENANCE_REJECTED"
     },

@@ -19,8 +19,9 @@ a substitution. The adapter must not special-case ids.
 
 `expect` carries `outcome`, the layer code tinfoil-conformance expects as
 `tinfoil_code` (`ENVELOPE_REJECTED`, `PROVENANCE_REJECTED`, `QUOTE_REJECTED`,
-`POLICY_REJECTED`; null on acceptance), `error_code` null for every fixture
-(to be pinned by verifier/SPEC.md, whose codes are being written), and on
+`POLICY_REJECTED`; null on acceptance), `error_code` the fine code of
+verifier/SPEC.md that NOTES section 6 reproduces for the case (with `cause`,
+the nested Sigstore code, under `PROVENANCE_BUNDLE`), null on acceptance, and on
 acceptance the verified facts the source pins under `outputs` (`code_digest`,
 `code_measurement`, `enclave_measurement`, `tls_public_key_fp`,
 `hpke_public_key`; 15 end-to-end accepts pin the channel keys, 13 of them the
@@ -33,8 +34,15 @@ layer-level citation.
 
 Sources (`verifier/fixtures.py` records the commits):
 
-- `tinfoil-conformance` at `81d1b81b501ebd2fbd4fd6772677735302e13052`,
-  vectors/v3: 192 cases in 11 directories, all materialized, none skipped.
+- `tinfoil-conformance` at `81d1b81b501ebd2fbd4fd6772677735302e13052` plus
+  one generator fix on the local branch `fix/jcs-rekor-body` (`1df06a65`, to
+  be upstreamed): `fixturegen/v3/sigstore_synth.py` now emits Rekor dsse
+  bodies in JCS form (sorted keys), as Rekor canonicalizes them, which
+  `sigstore/SPEC.md` 5.3.5 requires and the Sigstore core enforces; the
+  vectors were regenerated with it (fresh synthetic keys), so every synthetic
+  document differs from 81d1b81's byte for byte while the case set, ids and
+  expectations are the same. vectors/v3: 192 cases in 11 directories, all
+  materialized, none skipped.
   Every case is self-contained: all collateral (VCEK, AMD CRL, Intel PCS
   responses, Sigstore bundles, freshness witnesses) is inside the document
   and no case needs the network.
@@ -47,7 +55,10 @@ Sources (`verifier/fixtures.py` records the commits):
   trusted_root.json, byte-identical to `conformance/vectors/sigstore/roots/
   sigstore-production.json`, SHA-256 `6494e21e...`).
 
-Regenerate (and `--check` for drift) with the clones at hand:
+`conformance/tools/verifier_run.py` runs every fixture of a stage the Dafny
+core covers through its Python translation and compares the code, the cause
+and the outputs. Regenerate (and `--check` for drift) with the clones at hand
+(the tinfoil-conformance clone on the `fix/jcs-rekor-body` branch):
 
 ```
 conformance/.venv/bin/pip install jsonschema
@@ -84,12 +95,11 @@ the real-frozen document, 93 KB; none approaches 2 MiB, so no fixture is
 stored under `large/`.
 
 Trust material: the synthetic anchors are generated per case (fresh keys each
-run of the tinfoil generators), so there is little to deduplicate: 64 AMD
-chains, 37 Intel roots and 131 Sigstore roots are inline, and only three
+run of the tinfoil generators), so there is little to deduplicate: only three
 synthetic anchors are shared, each by a pair of cases that differ in the clock
-or the nonce alone (`trust/amd-8b214c2fa82b.json` and
-`trust/sigstore-f8862cf91474.json` for `fr1-nonce-fresh`/`fr1-nonce-stale`,
-`trust/amd-e51450ca33b0.json` for the two `frozen-time` cases). The four
+or the nonce alone (`trust/amd-477566243a97.json` and
+`trust/sigstore-7fcdd8a14ca7.json` for `fr1-nonce-fresh`/`fr1-nonce-stale`,
+`trust/amd-680f238454ea.json` for the two `frozen-time` cases). The four
 production roots are referenced by the four `embedded-roots` cases.
 
 What could not be captured as-is:

@@ -10,7 +10,8 @@ instead; those roots are read from tinfoil-go, which embeds them.
 
 Anchors used by several fixtures (and every production root) live once under
 trust/<name>.json; the rest are inline. `tinfoil_code` is the layer code the
-source expects; `error_code` stays null until verifier/SPEC.md pins its codes.
+source expects; `error_code` (and `cause` under PROVENANCE_BUNDLE) is the fine
+code verifier/NOTES.md section 6 reproduces for the case.
 
     conformance/.venv/bin/python verifier/fixtures.py \
         --tinfoil-conformance ~/tinfoil/tinfoil-conformance \
@@ -61,6 +62,18 @@ ID_REF = {  # cases whose id names no rule but whose generator comment does (fix
     "pos-iommu-false-present": "S11", "pl-iommu-required": "S11", "pos-collateral-reordered": "E13", "pos-extra-collateral": "E13",
     "tdx-pos-tcb-eval-above": "T23",
 }
+
+
+NOTES = ROOT / "verifier" / "NOTES.md"
+
+
+def notes_codes() -> dict[str, tuple[str, str | None]]:
+    """fixture id -> (code, cause) from the per-stage tables of NOTES section 6."""
+    out = {}
+    for fid, code in re.findall(r"^\| `([a-z0-9-]+)` \| `[A-Z_]+`(?: \(needs-clock\))? \| [0-9.]+ \| `([A-Z_/]+)` \|$", NOTES.read_text(), re.M):
+        main, _, cause = code.partition("/")
+        out[fid] = (main, cause or None)
+    return out
 
 
 def b64(b: bytes) -> str:
@@ -131,7 +144,7 @@ def production_roots(go: Path, ref: str, trust: Trust) -> dict:
     return {"amd": amd, "intel": intel, "sigstore": sigstore}
 
 
-def convert(path: Path, family: str, rules: dict[str, str], trust: Trust, embedded: dict) -> dict:
+def convert(path: Path, family: str, rules: dict[str, str], trust: Trust, embedded: dict, codes: dict) -> dict:
     src = json.loads(path.read_text())
     inp, exp, stage = src["input"], src["expected"], src["stage"]
     raw = base64.b64decode(inp["document_b64"])
@@ -152,8 +165,7 @@ def convert(path: Path, family: str, rules: dict[str, str], trust: Trust, embedd
     tags = [STAGE_TAG[stage], platform, "real-frozen" if family == "real-frozen" else "synthetic", family,
             "tinfoil-reject" if "code" in exp else "tinfoil-accept"]
     tags += [t for marker, t in COLLATERAL_TAGS.items() if marker in raw]
-    notes = ["tinfoil-conformance expects " + (f"rejection {exp['code']}" if "code" in exp else "acceptance") + f" at {stage}",
-             "error_code to be pinned by the verifier spec"]
+    notes = ["tinfoil-conformance expects " + (f"rejection {exp['code']}" if "code" in exp else "acceptance") + f" at {stage}"]
     if uses_embedded:
         tags.append("embedded-roots")
         notes.append("the source supplies no anchor: the production roots tinfoil-go embeds are named under trust/")
@@ -167,6 +179,14 @@ def convert(path: Path, family: str, rules: dict[str, str], trust: Trust, embedd
     if "verification_time_unix" in inp:
         inputs["verification_time_unix"] = inp["verification_time_unix"]
     expect = {"outcome": "error" if "code" in exp else "ok", "error_code": None, "tinfoil_code": exp.get("code"), "note": "; ".join(notes)}
+    if "code" in exp:
+        code, cause = codes.get(src["id"], (None, None))
+        expect["error_code"] = code
+        if cause:
+            expect["cause"] = cause
+        if code is None:
+            notes.append("error_code: no row in verifier/NOTES.md section 6")
+            expect["note"] = "; ".join(notes)
     outputs = {k: v for k, v in exp.items() if k not in ("accepted", "code")}
     if outputs:
         expect["outputs"] = outputs
@@ -202,7 +222,8 @@ def main() -> int:
     trust = Trust()
     embedded = production_roots(a.tinfoil_go, a.tinfoil_go_ref, trust)
     base = a.tinfoil_conformance / "vectors" / "v3"
-    families = {d.name: [convert(p, d.name, rules, trust, embedded) for p in sorted(d.glob("*.json"))] for d in sorted(base.iterdir()) if d.is_dir()}
+    codes = notes_codes()
+    families = {d.name: [convert(p, d.name, rules, trust, embedded, codes) for p in sorted(d.glob("*.json"))] for d in sorted(base.iterdir()) if d.is_dir()}
     for fxs in families.values():
         for fx in fxs:
             t = fx["inputs"]["trust"]

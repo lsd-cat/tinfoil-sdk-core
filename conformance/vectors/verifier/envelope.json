@@ -1,8 +1,8 @@
 [
   {
     "expect": {
-      "error_code": null,
-      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "error_code": "ENVELOPE_INVALID",
+      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope",
       "outcome": "error",
       "tinfoil_code": "ENVELOPE_REJECTED"
     },
@@ -25,8 +25,8 @@
   },
   {
     "expect": {
-      "error_code": null,
-      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "error_code": "ENVELOPE_INVALID",
+      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope",
       "outcome": "error",
       "tinfoil_code": "ENVELOPE_REJECTED"
     },
@@ -49,8 +49,8 @@
   },
   {
     "expect": {
-      "error_code": null,
-      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "error_code": "ENVELOPE_UNSUPPORTED_FORMAT",
+      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope",
       "outcome": "error",
       "tinfoil_code": "ENVELOPE_REJECTED"
     },
@@ -73,8 +73,8 @@
   },
   {
     "expect": {
-      "error_code": null,
-      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "error_code": "ENVELOPE_INVALID",
+      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope",
       "outcome": "error",
       "tinfoil_code": "ENVELOPE_REJECTED"
     },
@@ -97,8 +97,8 @@
   },
   {
     "expect": {
-      "error_code": null,
-      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "error_code": "COLLATERAL_INVALID",
+      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope",
       "outcome": "error",
       "tinfoil_code": "ENVELOPE_REJECTED"
     },
@@ -122,8 +122,8 @@
   },
   {
     "expect": {
-      "error_code": null,
-      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "error_code": "ENVELOPE_NONCE_MISMATCH",
+      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope",
       "outcome": "error",
       "tinfoil_code": "ENVELOPE_REJECTED"
     },
@@ -146,8 +146,8 @@
   },
   {
     "expect": {
-      "error_code": null,
-      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "error_code": "ENVELOPE_HASH_MISMATCH",
+      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope",
       "outcome": "error",
       "tinfoil_code": "ENVELOPE_REJECTED"
     },
@@ -170,8 +170,8 @@
   },
   {
     "expect": {
-      "error_code": null,
-      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "error_code": "ENVELOPE_HASH_MISMATCH",
+      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope",
       "outcome": "error",
       "tinfoil_code": "ENVELOPE_REJECTED"
     },
@@ -194,8 +194,8 @@
   },
   {
     "expect": {
-      "error_code": null,
-      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "error_code": "ENVELOPE_REPORT_DATA_MISMATCH",
+      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope",
       "outcome": "error",
       "tinfoil_code": "ENVELOPE_REJECTED"
     },
@@ -218,8 +218,8 @@
   },
   {
     "expect": {
-      "error_code": null,
-      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "error_code": "ENVELOPE_INVALID",
+      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope",
       "outcome": "error",
       "tinfoil_code": "ENVELOPE_REJECTED"
     },
@@ -242,8 +242,8 @@
   },
   {
     "expect": {
-      "error_code": null,
-      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "error_code": "ENVELOPE_INVALID",
+      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope",
       "outcome": "error",
       "tinfoil_code": "ENVELOPE_REJECTED"
     },
@@ -266,8 +266,8 @@
   },
   {
     "expect": {
-      "error_code": null,
-      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "error_code": "ENVELOPE_INVALID",
+      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope",
       "outcome": "error",
       "tinfoil_code": "ENVELOPE_REJECTED"
     },
@@ -290,8 +290,8 @@
   },
   {
     "expect": {
-      "error_code": null,
-      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "error_code": "ENVELOPE_INVALID",
+      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope",
       "outcome": "error",
       "tinfoil_code": "ENVELOPE_REJECTED"
     },
@@ -314,8 +314,8 @@
   },
   {
     "expect": {
-      "error_code": null,
-      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "error_code": "ENVELOPE_INVALID",
+      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope",
       "outcome": "error",
       "tinfoil_code": "ENVELOPE_REJECTED"
     },
@@ -338,8 +338,8 @@
   },
   {
     "expect": {
-      "error_code": null,
-      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "error_code": "ENVELOPE_INVALID",
+      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope",
       "outcome": "error",
       "tinfoil_code": "ENVELOPE_REJECTED"
     },
@@ -362,8 +362,8 @@
   },
   {
     "expect": {
-      "error_code": null,
-      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "error_code": "ENVELOPE_UNSUPPORTED_FORMAT",
+      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope",
       "outcome": "error",
       "tinfoil_code": "ENVELOPE_REJECTED"
     },
@@ -386,8 +386,8 @@
   },
   {
     "expect": {
-      "error_code": null,
-      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "error_code": "ENVELOPE_INVALID",
+      "note": "tinfoil-conformance expects rejection ENVELOPE_REJECTED at v3-check-envelope",
       "outcome": "error",
       "tinfoil_code": "ENVELOPE_REJECTED"
     },
@@ -411,7 +411,7 @@
   {
     "expect": {
       "error_code": null,
-      "note": "tinfoil-conformance expects acceptance at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "note": "tinfoil-conformance expects acceptance at v3-check-envelope",
       "outcome": "ok",
       "tinfoil_code": null
     },
@@ -435,7 +435,7 @@
   {
     "expect": {
       "error_code": null,
-      "note": "tinfoil-conformance expects acceptance at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "note": "tinfoil-conformance expects acceptance at v3-check-envelope",
       "outcome": "ok",
       "tinfoil_code": null
     },
@@ -460,7 +460,7 @@
   {
     "expect": {
       "error_code": null,
-      "note": "tinfoil-conformance expects acceptance at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "note": "tinfoil-conformance expects acceptance at v3-check-envelope",
       "outcome": "ok",
       "tinfoil_code": null
     },
@@ -484,7 +484,7 @@
   {
     "expect": {
       "error_code": null,
-      "note": "tinfoil-conformance expects acceptance at v3-check-envelope; error_code to be pinned by the verifier spec",
+      "note": "tinfoil-conformance expects acceptance at v3-check-envelope",
       "outcome": "ok",
       "tinfoil_code": null
     },

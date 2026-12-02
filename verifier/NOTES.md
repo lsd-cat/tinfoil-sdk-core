@@ -326,6 +326,17 @@ cases use), satisfies all 27: `sev-happy` and `tdx-happy` accept,
 (PCK CRL window 2023-01-01 to 2023-02-01) reject. Fixtures whose expected
 Tinfoil coarse code the SPEC's layer assignment would not reproduce: none.
 
+Two rows were corrected by the Dafny core's run (`conformance/tools/verifier_run.py`):
+the nine `p13-*` leaves carry no Fulcio `.1.13` / `.1.14` extension, so
+5.2.5.1 (read by 5.2.9) fails before 5.2.10 and the code is
+`PROVENANCE_IDENTITY`; `embedded-sigstore-rejects-synthetic` fails inside
+the Sigstore core at its 5.3 step (an entry's log is not in the production
+root) before the chain step, so the nested cause is `LOG_NOT_TRUSTED`. The
+synthetic bundles of tinfoil-conformance 81d1b81 also carried Rekor bodies
+that were not in JCS form (`sigstore/SPEC.md` 5.3.5); the fixtures here
+come from a regeneration with that one-line generator fix
+(`verifier/FIXTURES.md`).
+
 #### `v3-check-envelope` (21 fixtures: 4 accept, 17 reject)
 
 | Fixture | Expected | Rule | Code |
@@ -360,7 +371,7 @@ Tinfoil coarse code the SPEC's layer assignment would not reproduce: none.
 | `provenance-pos-multi-subject` | accept | accepts | |
 | `provenance-pos-other-tag` | accept | accepts | |
 | `provenance-pos-wildcard-workflow` | accept | accepts | |
-| `embedded-sigstore-rejects-synthetic` | `PROVENANCE_REJECTED` | 5.2.1 | `PROVENANCE_BUNDLE/CERTIFICATE_INVALID` |
+| `embedded-sigstore-rejects-synthetic` | `PROVENANCE_REJECTED` | 5.2.1 | `PROVENANCE_BUNDLE/LOG_NOT_TRUSTED` |
 | `p-code-bad-commit` | `PROVENANCE_REJECTED` | 5.2.5.1 | `PROVENANCE_IDENTITY` |
 | `p-code-ref-not-tag` | `PROVENANCE_REJECTED` | 5.2.5.1 | `PROVENANCE_IDENTITY` |
 | `p-code-tag-mismatch` | `PROVENANCE_REJECTED` | 5.2.9 | `PROVENANCE_IDENTITY` |
@@ -371,15 +382,15 @@ Tinfoil coarse code the SPEC's layer assignment would not reproduce: none.
 | `p11-runner` | `PROVENANCE_REJECTED` | 5.2.1 | `PROVENANCE_BUNDLE/IDENTITY_MISMATCH` |
 | `p11-san` | `PROVENANCE_REJECTED` | 5.2.1 | `PROVENANCE_BUNDLE/IDENTITY_MISMATCH` |
 | `p12` | `PROVENANCE_REJECTED` | 5.2.1 | `PROVENANCE_BUNDLE/SCT_DUPLICATE_LOG` |
-| `p13-missing-shape` | `PROVENANCE_REJECTED` | 5.2.10 | `PROVENANCE_STATEMENT` |
-| `p13-no-rtmr1` | `PROVENANCE_REJECTED` | 5.2.10 | `PROVENANCE_STATEMENT` |
-| `p13-no-snp` | `PROVENANCE_REJECTED` | 5.2.10 | `PROVENANCE_STATEMENT` |
-| `p13-no-tdx` | `PROVENANCE_REJECTED` | 5.2.10 | `PROVENANCE_STATEMENT` |
-| `p13-predicate-type` | `PROVENANCE_REJECTED` | 5.2.10 | `PROVENANCE_STATEMENT` |
-| `p13-shape-missing-member` | `PROVENANCE_REJECTED` | 5.2.10 | `PROVENANCE_STATEMENT` |
-| `p13-shape-negative` | `PROVENANCE_REJECTED` | 5.2.10 | `PROVENANCE_STATEMENT` |
-| `p13-shape-not-object` | `PROVENANCE_REJECTED` | 5.2.10 | `PROVENANCE_STATEMENT` |
-| `p13-tdx-not-struct` | `PROVENANCE_REJECTED` | 5.2.10 | `PROVENANCE_STATEMENT` |
+| `p13-missing-shape` | `PROVENANCE_REJECTED` | 5.2.5.1 | `PROVENANCE_IDENTITY` |
+| `p13-no-rtmr1` | `PROVENANCE_REJECTED` | 5.2.5.1 | `PROVENANCE_IDENTITY` |
+| `p13-no-snp` | `PROVENANCE_REJECTED` | 5.2.5.1 | `PROVENANCE_IDENTITY` |
+| `p13-no-tdx` | `PROVENANCE_REJECTED` | 5.2.5.1 | `PROVENANCE_IDENTITY` |
+| `p13-predicate-type` | `PROVENANCE_REJECTED` | 5.2.5.1 | `PROVENANCE_IDENTITY` |
+| `p13-shape-missing-member` | `PROVENANCE_REJECTED` | 5.2.5.1 | `PROVENANCE_IDENTITY` |
+| `p13-shape-negative` | `PROVENANCE_REJECTED` | 5.2.5.1 | `PROVENANCE_IDENTITY` |
+| `p13-shape-not-object` | `PROVENANCE_REJECTED` | 5.2.5.1 | `PROVENANCE_IDENTITY` |
+| `p13-tdx-not-struct` | `PROVENANCE_REJECTED` | 5.2.5.1 | `PROVENANCE_IDENTITY` |
 | `p14-path` | `PROVENANCE_REJECTED` | 5.2.1 | `PROVENANCE_BUNDLE/IDENTITY_MISMATCH` |
 | `p14-ref` | `PROVENANCE_REJECTED` | 5.2.1 | `PROVENANCE_BUNDLE/IDENTITY_MISMATCH` |
 | `p3` | `PROVENANCE_REJECTED` | 5.2.1 | `PROVENANCE_BUNDLE/INVALID_BUNDLE` |

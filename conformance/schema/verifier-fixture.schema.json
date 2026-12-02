@@ -50,7 +50,8 @@
       "required": ["outcome", "error_code", "tinfoil_code", "note"],
       "properties": {
         "outcome": {"enum": ["ok", "error"]},
-        "error_code": {"type": "null", "description": "A code of verifier/SPEC.md; null until the specification pins it (see note)."},
+        "error_code": {"type": ["string", "null"], "pattern": "^[A-Z][A-Z_]+$", "description": "The code of verifier/SPEC.md the first failing rule names (NOTES section 6); null on acceptance and where the specification pins none yet."},
+        "cause": {"type": "string", "pattern": "^[A-Z][A-Z_]+$", "description": "Under PROVENANCE_BUNDLE, the nested Sigstore code (verifier/SPEC.md 6.1.3)."},
         "tinfoil_code": {
           "type": ["string", "null"],
           "description": "The layer code tinfoil-conformance expects; null on acceptance.",
