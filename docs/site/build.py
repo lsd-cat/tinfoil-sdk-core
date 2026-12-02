@@ -628,7 +628,7 @@ class Site:
                        f"{sum(map(len, fams.values()))} fixtures in {len(fams)} families; {len(tests_of(s))} Dafny tests"])
         for lang in check.LANGS:
             size = sum(p.stat().st_size for p in (ROOT / BUNDLE_OF[lang]).rglob("*") if p.is_file())
-            rs.append([f"[bundle: {lang}](port-{lang}.html)", "bundle", f"the Dafny backend, `{BUNDLE_OF[lang]}`, {size:,} bytes", "not verified: trusted", "`check-generated` CI job, `fixture_check.py`"])
+            rs.append([f"[bundle: {lang}](port-{lang}.html)", "bundle", f"the Dafny backend, `{BUNDLE_OF[lang]}`, {size:,} bytes", "not verified: trusted", "the `generate` CI job, `fixture_check.py`"])
         for lang in check.LANGS:
             _, budget, _ = check.NATIVE[lang]
             counts = {f: len(lines(check.native_path(lang, f))) for f in check.FILES}

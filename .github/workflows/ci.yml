@@ -1,0 +1,383 @@
+name: CI
+
+# One workflow: verify the Dafny sources, generate every port's bundle once,
+# then build, test and run the conformance harness per port, and finish with
+# the gate and the cross-language matrix on macOS (Swift needs it). Nothing
+# here publishes and no job needs a secret.
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DAFNY_VERSION: "4.11.0"
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "8.0.x"
+      - name: Install Dafny
+        run: |
+          dotnet tool install --global dafny --version "$DAFNY_VERSION"
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+      - name: Verify the cores and the kit
+        run: dafny verify --verification-time-limit 120 shared/kit/*.dfy ehbp/*.dfy sigstore/*.dfy
+      - name: Run the Dafny tests
+        run: |
+          dafny test ehbp/tests.dfy
+          dafny test shared/kit/tests.dfy
+          dafny test sigstore/tests.dfy
+
+  generate:
+    # The bundles are never committed: this job produces them once and every
+    # port job downloads the result.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: ports/go/go.mod
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "8.0.x"
+      - name: Install Dafny, goimports and the generators' dependencies
+        run: |
+          dotnet tool install --global dafny --version "$DAFNY_VERSION"
+          go install golang.org/x/tools/cmd/goimports@latest
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          python3 -m pip install jinja2
+      - name: Generate the bundles
+        # The runtime patches fail the scripts when an anchor is missing.
+        run: |
+          ./build/generate.sh --no-verify
+          ./build/generate-events.sh --no-verify
+      - name: Check the rendered regions
+        run: python3 conformance/tools/gen.py --check
+      - name: Pack the bundles
+        run: tar czf generated.tgz ports/*/generated
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: generated
+          path: generated.tgz
+
+  go:
+    needs: generate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: generated
+      - run: tar xzf generated.tgz
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: ports/go/go.mod
+      - name: Build, vet and test
+        working-directory: ports/go
+        run: |
+          go build ./...
+          go vet ./...
+          go test -race ./...
+      - name: Run the harness
+        run: python3 conformance/harness/run.py --adapter go
+      - name: Pack the module
+        run: tar czf go-module.tgz ports/go
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: go-module
+          path: go-module.tgz
+
+  js:
+    needs: generate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: generated
+      - run: tar xzf generated.tgz
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: ports/go/go.mod
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: Build and test
+        working-directory: ports/js
+        run: |
+          npm ci
+          npm test
+          npm run build:browser
+      - name: Install Playwright Chromium
+        working-directory: conformance/adapters/js-browser
+        run: |
+          npm install
+          npx playwright install --with-deps chromium
+      - name: Run the harness
+        run: python3 conformance/harness/run.py --adapter js --adapter js-chromium
+      - name: Pack the package
+        working-directory: ports/js
+        run: npm pack
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: js-package
+          path: ports/js/*.tgz
+
+  python:
+    needs: generate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: generated
+      - run: tar xzf generated.tgz
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: ports/go/go.mod
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Create the venv with the ehbp package
+        # The harness runs the Python adapter from conformance/.venv.
+        run: |
+          python3 -m venv conformance/.venv
+          conformance/.venv/bin/pip install -e ports/python pytest build httpx cryptography
+      - name: Test
+        run: conformance/.venv/bin/python -m pytest ports/python/tests -q
+      - name: Run the harness
+        run: python3 conformance/harness/run.py --adapter python
+      - name: Build the wheel
+        run: conformance/.venv/bin/python -m build --wheel ports/python
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: python-wheel
+          path: ports/python/dist/*.whl
+
+  rust:
+    needs: generate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: generated
+      - run: tar xzf generated.tgz
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: ports/go/go.mod
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+      - name: Test the crate and the C ABI
+        run: |
+          cargo test --manifest-path ports/rust/Cargo.toml
+          cargo test --manifest-path ports/rust/ffi/Cargo.toml
+      - name: Build release
+        run: |
+          cargo build --release --manifest-path ports/rust/Cargo.toml
+          cargo build --release --manifest-path ports/rust/ffi/Cargo.toml
+      - name: Run the harness
+        run: python3 conformance/harness/run.py --adapter rust
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rust-crate
+          path: |
+            ports/rust/target/release/*.rlib
+            ports/rust/ffi/target/release/libehbp_ffi.a
+
+  kotlin:
+    needs: generate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: generated
+      - run: tar xzf generated.tgz
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: ports/go/go.mod
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Test and assemble
+        working-directory: ports/kotlin
+        run: ./gradlew -PnoAndroid test assemble
+      - name: Reproducible jar
+        # Two clean builds from two directories must be byte-identical, so an
+        # embedded absolute path or timestamp shows.
+        run: |
+          set -euo pipefail
+          (cd ports/kotlin && ./gradlew --no-daemon --no-build-cache -q -PnoAndroid clean jar)
+          sha256sum ports/kotlin/build/libs/*.jar | cut -d' ' -f1 > "$RUNNER_TEMP/first.sha256"
+          second="$RUNNER_TEMP/second-checkout"
+          mkdir -p "$second"
+          git archive HEAD | tar -x -C "$second"
+          tar xzf generated.tgz -C "$second"
+          (cd "$second/ports/kotlin" && ./gradlew --no-daemon --no-build-cache -q -PnoAndroid clean jar)
+          sha256sum "$second"/ports/kotlin/build/libs/*.jar | cut -d' ' -f1 > "$RUNNER_TEMP/second.sha256"
+          diff "$RUNNER_TEMP/first.sha256" "$RUNNER_TEMP/second.sha256" \
+            || { echo "::error::Kotlin jar is not reproducible: the two clean builds differ"; exit 1; }
+      - name: Android compile check (minSdk 21)
+        # The runner image ships an Android SDK; the same sources build as an
+        # Android library and fail on NewApi.
+        working-directory: ports/kotlin
+        run: ./gradlew :android:assembleRelease :android:lintRelease
+      - name: Run the harness
+        run: python3 conformance/harness/run.py --adapter kotlin
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kotlin-jar
+          path: ports/kotlin/build/libs/*.jar
+
+  swift:
+    needs: generate
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: generated
+      - run: tar xzf generated.tgz
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: ports/go/go.mod
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: latest-stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+      - name: Build the core xcframework
+        run: ./ports/swift/build-core.sh
+      - name: Build and test
+        run: |
+          swift build
+          swift test
+      - name: Run the harness
+        run: python3 conformance/harness/run.py --adapter swift
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: swift-xcframework
+          path: ports/swift/EHBPCore.xcframework
+
+  check:
+    # The gate and the cross-language matrix. One machine, so the runners'
+    # results compare in a single process; macOS, because Swift needs it.
+    needs: generate
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: generated
+      - run: tar xzf generated.tgz
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: ports/go/go.mod
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: latest-stable
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "8.0.x"
+      - name: Install Dafny
+        # fixture_check.py and sigstore_run.py translate the fixture programs.
+        run: |
+          dotnet tool install --global dafny --version "$DAFNY_VERSION"
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+      - name: Create the venv with the ehbp package and the tools' dependencies
+        run: |
+          python3 -m venv conformance/.venv
+          conformance/.venv/bin/pip install -e ports/python pytest cryptography jinja2 markdown pygments
+      - name: Build the JS library and the browser bundle
+        working-directory: ports/js
+        run: |
+          npm ci
+          npm run build
+          npm run build:browser
+      - name: Install Playwright browsers
+        working-directory: conformance/adapters/js-browser
+        run: |
+          npm install
+          npx playwright install chromium firefox
+      - name: Run the gate
+        run: |
+          conformance/.venv/bin/python conformance/tools/check.py
+          conformance/.venv/bin/python conformance/tools/fixture_check.py
+          conformance/.venv/bin/python conformance/tools/sigstore_run.py
+          conformance/.venv/bin/python conformance/tools/sigstore_spec_check.py
+          conformance/.venv/bin/python verifier/spec_check.py
+          conformance/.venv/bin/python -m pytest conformance/tools/tests -q
+          conformance/.venv/bin/python -m unittest discover -s conformance/harness -p 'test_*.py'
+      - name: Run the cross-language matrix
+        run: |
+          python3 conformance/harness/run.py \
+            --adapter go --adapter python --adapter js --adapter rust --adapter swift \
+            --adapter kotlin --adapter js-chromium --adapter js-firefox
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: conformance-report
+          path: |
+            conformance/report.md
+            conformance/report.json
+            conformance/report.html

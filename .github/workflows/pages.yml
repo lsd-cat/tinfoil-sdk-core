@@ -6,8 +6,7 @@ name: Pages
 
 on:
   push:
-    branches: ["main", "feat/dafny-core"]
-    paths-ignore: ["generated/**"]
+    branches: ["main"]
   workflow_dispatch:
 
 permissions: {}
