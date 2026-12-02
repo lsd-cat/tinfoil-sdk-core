@@ -94,6 +94,7 @@ async function tokenBeforeResponse(fx, res, oracleUrl) {
   res.token_before_response = transport.sessionRecoveryToken() !== undefined;
   const response = await pending;
   res.status = response.status;
+  res.response_headers = subsetHeaders(response.headers);
   res.body_hex = await drain(response.body, res);
 }
 
