@@ -34,7 +34,7 @@ jobs:
           dotnet-version: "8.0.x"
       - name: Install Dafny
         run: |
-          dotnet tool install --global dafny --version "$DAFNY_VERSION"
+          ./build/install-dafny.sh "$DAFNY_VERSION" "$HOME/dafny-dist" && echo "$HOME/dafny-dist/dafny" >> "$GITHUB_PATH"
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
       - name: Verify the cores and the kit
         run: dafny verify --verification-time-limit 120 shared/kit/*.dfy ehbp/*.dfy sigstore/*.dfy
@@ -61,11 +61,11 @@ jobs:
           dotnet-version: "8.0.x"
       - name: Install Dafny, goimports and the generators' dependencies
         run: |
-          dotnet tool install --global dafny --version "$DAFNY_VERSION"
+          ./build/install-dafny.sh "$DAFNY_VERSION" "$HOME/dafny-dist" && echo "$HOME/dafny-dist/dafny" >> "$GITHUB_PATH"
           go install golang.org/x/tools/cmd/goimports@latest
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          python3 -m pip install jinja2
+          python3 -m pip install jinja2 jsonschema markdown pygments
       - name: Generate the bundles
         # The runtime patches fail the scripts when an anchor is missing.
         run: |
@@ -99,7 +99,7 @@ jobs:
         working-directory: ports/go
         run: |
           go build ./...
-          go vet ./...
+          go list ./... | grep -v /generated/ | xargs go vet
           go test -race ./...
       - name: Run the harness
         run: python3 conformance/harness/run.py --adapter go
@@ -342,7 +342,7 @@ jobs:
       - name: Install Dafny
         # fixture_check.py and sigstore_run.py translate the fixture programs.
         run: |
-          dotnet tool install --global dafny --version "$DAFNY_VERSION"
+          ./build/install-dafny.sh "$DAFNY_VERSION" "$HOME/dafny-dist" && echo "$HOME/dafny-dist/dafny" >> "$GITHUB_PATH"
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
       - name: Create the venv with the ehbp package and the tools' dependencies
         run: |

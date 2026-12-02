@@ -18,11 +18,13 @@ import javax.crypto.spec.SecretKeySpec
 
 // One Cipher per mode and thread, re-initialised per call: Cipher.getInstance is
 // a provider lookup that costs more than sealing a frame until the JIT has warmed up.
-private val ciphers = ThreadLocal.withInitial { arrayOfNulls<Cipher>(Cipher.DECRYPT_MODE + 1) }
+private val ciphers = object : ThreadLocal<Array<Cipher?>>() {
+    override fun initialValue(): Array<Cipher?> = arrayOfNulls(Cipher.DECRYPT_MODE + 1) // withInitial needs API 26
+}
 
 private fun gcm(mode: Int, key: ByteArray, nonce: ByteArray): Cipher {
     require(nonce.size == 12)
-    val slot = ciphers.get()
+    val slot = ciphers.get()!!
     val cipher = slot[mode] ?: Cipher.getInstance("AES/GCM/NoPadding").also { slot[mode] = it }
     return cipher.also { it.init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce)) }
 }
