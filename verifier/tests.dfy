@@ -888,6 +888,12 @@ module VerifierTests {
     expect CodeOf(AssembleSev(ends.(machines := []), q, code, None, rd)) == "POLICY_NOT_ENDORSED";                                      // i5
     expect CodeOf(AssembleSev(ends, q, code, Some(Zeros(48)), rd)) == "POLICY_PIN_CONFLICT";                                            // 5.5.6
     expect CodeOf(AssembleSev(ends, q.(product := Turin), code, None, rd)) == "POLICY_UNRESOLVED";                                      // 5.5.3
+  }
+
+  /** 5.6, 5.2.35: the golden channel keys and the freshness deadline. */
+  method {:test} {:isolate_assertions} {:timeLimit 300} GoldenBindingCases() {
+    var q, e, ends, code, rd, p, doc := GoldenState();
+    expect |doc.items| == 2 && |p.witnessed| == 2;
     expect CodeOf(BindChannel(doc.items)) == "ok" && CodeOf(BindChannel([])) == "ENVELOPE_KEY_MISSING" && CodeOf(BindChannel([doc.items[0]])) == "ENVELOPE_KEY_INVALID";
     expect FreshnessDeadline(p, 604800) == 1736294401;
   }

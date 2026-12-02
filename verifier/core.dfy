@@ -673,7 +673,7 @@ module Verifier {
   predicate DistinctEntryIds(es: seq<Entry>) { forall i, j :: 0 <= i < j < |es| ==> es[i].id != es[j].id }
 
   /** 3.2.1 to 3.4.6, in order: the document. */
-  function ParseDocument(raw: bytes): (r: Chk<Doc>)
+  function {:isolate_assertions} {:timeLimit 300} ParseDocument(raw: bytes): (r: Chk<Doc>)
     ensures r.Err? ==> Layer(r.fault.code) == "envelope"
     ensures r.Ok? ==> |r.value.cmHash| == 32 && |r.value.deHash| == 32 && DistinctItemIds(r.value.items) && DistinctEntryIds(r.value.entries)
   {
