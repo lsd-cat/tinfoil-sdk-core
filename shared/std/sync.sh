@@ -11,7 +11,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 git clone -q --depth 1 --branch "$TAG" --filter=blob:none --sparse https://github.com/dafny-lang/dafny "$TMP"
 git -C "$TMP" sparse-checkout set Source/DafnyStandardLibraries/src/Std
-for f in Wrappers.dfy BoundedInts.dfy Math.dfy Relations.dfy Collections/Seq.dfy Base64.dfy; do
+for f in Wrappers.dfy BoundedInts.dfy Math.dfy Relations.dfy Collections/Seq.dfy; do
   cp "$TMP/Source/DafnyStandardLibraries/src/Std/$f" "$f"
 done
 cp "$TMP/LICENSE.txt" LICENSE.txt

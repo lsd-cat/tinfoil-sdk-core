@@ -1,6 +1,6 @@
 # Vendored Dafny standard library
 
-Six modules of the Dafny standard library at tag `v4.11.0` of
+Five modules of the Dafny standard library at tag `v4.11.0` of
 https://github.com/dafny-lang/dafny (`Source/DafnyStandardLibraries/src/Std`),
 under the upstream `LICENSE.txt` (MIT), pruned to the declarations our sources
 reach. `KEEP` is that list, computed by `../prune.py --keep` (the closure of
@@ -17,7 +17,6 @@ datatype); nothing here is edited by hand.
 | `Math.dfy` | `Std.Math` | `Min`, `Max` |
 | `Collections/Seq.dfy` | `Std.Collections.Seq` | `Repeat`, `Last` (tests), `Flatten` (named by the framing proofs) |
 | `Relations.dfy` | `Std.Relations` | nothing (ghost only; imported by `Seq`) |
-| `Base64.dfy` | `Std.Base64` | `Encode`, `Decode`, `IsBase64String` and what they and their round-trip lemmas reach (`Kit.Base64`); the `export` sets are dropped, the kit imports the module whole |
 
 The core `include`s these files, so every backend compiles them into its
 bundle (the Rust backend has no prebuilt standard library, which rules out
@@ -25,13 +24,8 @@ bundle (the Rust backend has no prebuilt standard library, which rules out
 them is what keeps `Outcome`, `int128`, `MergeSortBy` and the rest out of
 the SDKs. `dafny verify` does not verify included files unless
 `--verify-included-files` is passed, so the gate never re-verifies them.
-Verified once (`Std.Base64` has two lemmas, `EncodeBVIsBase64` and
-`EncodeBVLengthCongruentToZeroMod4`, whose whole-body proofs time out here
-and two `calc` steps that only prove whole, so the file takes two runs):
+Verified once:
 
 ```
-dafny verify --verification-time-limit 300 Wrappers.dfy BoundedInts.dfy Math.dfy Relations.dfy Collections/Seq.dfy Base64.dfy
-Dafny program verifier finished with 306 verified, 0 errors, 2 time outs
-dafny verify --isolate-assertions --verification-time-limit 300 --filter-symbol Std.Base64.EncodeBVIsBase64 --filter-symbol Std.Base64.EncodeBVLengthCongruentToZeroMod4 Wrappers.dfy BoundedInts.dfy Base64.dfy
-Dafny program verifier finished with 9 verified, 0 errors
+dafny verify Wrappers.dfy BoundedInts.dfy Math.dfy Relations.dfy Collections/Seq.dfy
 ```

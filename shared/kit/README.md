@@ -164,18 +164,31 @@ HKDF-SHA256 (RFC 5869) as a job driven by HMAC results, so the HMAC itself stays
 
 ## Kit.Base64 (Base64.dfy)
 
-Strict base64 (RFC 4648 section 4) and unpadded base64url (section 5) over the vendored Std.Base64.
+Strict base64 (RFC 4648 section 4) and unpadded base64url (section 5), four digits to three bytes by the alphabet's arithmetic.
 
 **API**
 
 | Name | Signature | Does |
 | --- | --- | --- |
+| `IsBase64Char` | `(c: char)` | Holds for a character of the standard alphabet. |
+| `Sextet` | `(c: char): nat` | The six-bit value of a standard-alphabet digit. |
+| `Digit` | `(v: nat): char` | The digit of a six-bit value; Sextet inverts it. |
+| `IsBlock` | `(t: string)` | Holds for four standard-alphabet digits. |
+| `EncodeBlock` | `(a: uint8, b: uint8, c: uint8): string` | The four digits of three bytes. |
+| `DecodeBlock` | `(t: string): bytes` | The three bytes of four digits. |
+| `IsBody` | `(s: string)` | Holds for a whole number of digit blocks. |
+| `EncodeBody` | `(b: bytes): string` | The digits of whole blocks of bytes. |
+| `DecodeBody` | `(s: string): bytes` | The bytes of whole blocks of digits. |
+| `EncodeTail` | `(t: bytes): string` | The padded final block of one or two bytes. |
+| `IsTail` | `(t: string)` | Holds for a canonical final block: digits, then '=' over zero bits. |
+| `DecodeTail` | `(t: string): bytes` | The one or two bytes under a canonical final block. |
+| `IsStrict` | `(s: string)` | Holds for canonical padded standard base64. |
+| `Padding` | `(n: nat): nat` | How many '=' Encode appends for n bytes: 0, 2 or 1 by n mod 3. |
 | `Encode` | `(b: bytes): string` | Encodes bytes as padded standard base64 (RFC 4648 section 4). |
 | `DecodeStrict` | `(s: string): Option<bytes>` | Decodes canonical padded standard base64; None for anything else (whitespace, the URL alphabet, missing padding, non-zero bits under the padding). |
 | `IsUrlChar` | `(c: char)` | Holds for a character of the base64url alphabet. |
 | `ToUrl` | `(c: char): char` | Maps a standard-alphabet character to its base64url one ('+' to '-', '/' to '_'). |
 | `FromUrl` | `(c: char): char` | Maps a base64url character back to the standard alphabet. |
-| `Padding` | `(n: nat): nat` | How many '=' Encode appends for n bytes: 0, 2 or 1 by n mod 3. |
 | `EncodeUrl` | `(b: bytes): string` | Encodes bytes as base64url without padding (RFC 4648 section 5), for checkpoint signatures and cache salts. |
 | `DecodeUrlStrict` | `(s: string): Option<bytes>` | Decodes unpadded base64url; None on a '=', a length of 1 mod 4, a character outside the alphabet, or non-canonical bits. |
 
@@ -183,6 +196,11 @@ Strict base64 (RFC 4648 section 4) and unpadded base64url (section 5) over the v
 
 | Lemma | States |
 | --- | --- |
+| `EncodeBodyAppend` | EncodeBody distributes over concatenation at a block boundary. |
+| `DecodeBodyAppend` | DecodeBody distributes over concatenation at a block boundary. |
+| `DecodeEncodeBlock` | A block decodes to the bytes it encoded. |
+| `DecodeEncodeBody` | Whole blocks decode to the bytes they encoded. |
+| `DecodeEncodeTail` | A final block is canonical and decodes to the bytes it encoded. |
 | `DecodeStrictEncode` | Decoding inverts encoding: DecodeStrict(Encode(b)) == Some(b). |
 | `EncodeShape` | Encode(b) is a multiple of four characters: base64 digits, then exactly Padding(\|b\|) '='. |
 | `DecodeUrlStrictEncodeUrl` | Decoding inverts encoding for base64url: DecodeUrlStrict(EncodeUrl(b)) == Some(b). |
@@ -200,7 +218,7 @@ Strict UTF-8 (Unicode 15 table 3-7: no overlong form, no surrogate, nothing past
 | `Cont` | `(b: uint8)` | Holds for a UTF-8 continuation byte (10xxxxxx). |
 | `SeqLen` | `(b: bytes, i: nat): (n: nat)` | The length (1..4) of the well-formed UTF-8 sequence at b[i], or 0 when there is none (Unicode table 3-7). |
 | `CodePoint` | `(b: bytes, i: nat): (cp: int)` | The code point of the well-formed sequence at b[i]; never a surrogate or above U+10FFFF. |
-| `ValidFrom` | `(b: bytes, i: nat)` | Holds when b from i on is a run of well-formed sequences. |
+| `ValidFrom` | `(b: bytes, i: nat)` | Holds when b from i on is a run of well-formed sequences; an if-chain so every backend compiles the recursion as a loop (under `&&` the JavaScript backend does not, and overflowed on a 10 KiB input). |
 | `IsValidUtf8` | `(b: bytes)` | Holds when b is well-formed UTF-8: no overlong form, no surrogate, nothing past U+10FFFF, no truncation. |
 | `DecodeFrom` | `(b: bytes, i: nat): string` | The recursive spec of DecodeStrict from offset i. |
 | `DecodeStrict` | `(b: bytes): Option<string>` | Decodes well-formed UTF-8, else None; compiled as a loop over a preallocated array, proved equal to DecodeFrom. |

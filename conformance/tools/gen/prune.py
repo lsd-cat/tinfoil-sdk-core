@@ -32,7 +32,7 @@ KIT = ["shared/kit/Bytes.dfy", "shared/kit/Hex.dfy", "shared/kit/Utf8.dfy", "sha
 OURS = KIT + ["ehbp/core.dfy", "ehbp/events.dfy", "ehbp/server.dfy", "sigstore/core.dfy"]
 PROGRAMS = ["ehbp/tests.dfy", "shared/kit/tests.dfy", "ehbp/fixtures.dfy", "ehbp/rules.dfy",
             "sigstore/tests.dfy", "sigstore/rules.dfy", "sigstore/fixtures.dfy"]
-STD = ["shared/std/Wrappers.dfy", "shared/std/BoundedInts.dfy", "shared/std/Math.dfy", "shared/std/Relations.dfy", "shared/std/Collections/Seq.dfy", "shared/std/Base64.dfy"]
+STD = ["shared/std/Wrappers.dfy", "shared/std/BoundedInts.dfy", "shared/std/Math.dfy", "shared/std/Relations.dfy", "shared/std/Collections/Seq.dfy"]
 KEEP = ROOT / "shared/std/KEEP"
 
 # What the ports call on the bundles besides the C ABI ops (ffi.OPS) and the

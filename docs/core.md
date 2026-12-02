@@ -39,7 +39,6 @@ them ([generated.md](generated.md) section 5).
 | `Std.Math` | `Min`, `Max` |
 | `Std.Collections.Seq` | `Repeat`, `Last`, `Flatten` |
 | `Std.Relations` | what `Seq` imports |
-| `Std.Base64` | `Kit.Base64` only; not in the EHBP bundles |
 
 Every failing `Result` carries `EHBP.Fault(code, message)`. `Result<T, Fault>`
 is `Success(value)` or `Failure(Fault(code, message))`. The files are
