@@ -16,6 +16,7 @@ require the oracle server; the harness starts it and passes ORACLE_URL.
 from __future__ import annotations
 
 import argparse
+import base64
 import copy
 import html
 import json
@@ -38,6 +39,14 @@ BATCH_ADAPTERS = {"js-chromium", "js-firefox"}
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_DIR = ROOT / "conformance/vectors" / "conformance"
+# Fixture families: --family picks the directory under conformance/vectors.
+# The sigstore family (conformance/schema/sigstore-fixture.schema.json) is
+# loaded through load_sigstore(): its cases become crypto-category fixtures of
+# the one operation sigstore_verify, runnable by the JavaScript adapters only
+# (SIGSTORE_RUNNERS), so every other adapter sees them as not applicable.
+FAMILIES = {"conformance": "conformance", "sigstore": "sigstore"}
+SIGSTORE_RUNNERS = ["js", "js-chromium", "js-firefox"]
+SIGSTORE_SCHEMA = ROOT / "conformance/schema/sigstore-fixture.schema.json"
 # The oracle binds 127.0.0.1:0 for its three listeners and prints their
 # addresses; start_oracle() fills these in. No port is chosen by the harness.
 ORACLE_URL = ""
@@ -74,6 +83,8 @@ CANONICAL_ERROR_CODES = {
     "FRAMING_TRUNCATED", "CHUNK_TOO_LARGE", "AEAD_DECRYPT_FAILED",
     "SEQUENCE_OVERFLOW", "INVALID_TOKEN", "INVALID_INPUT",
 }
+# The Sigstore codes (sigstore/SPEC.md section 6) are the schema's enum.
+CANONICAL_ERROR_CODES |= {c for c in json.loads(SIGSTORE_SCHEMA.read_text())["properties"]["expect"]["properties"]["error_code"]["enum"] if c}
 
 RESULT_FIELDS = {
     "fixture_id", "outcome", "error_code", "status", "response_headers",
@@ -89,7 +100,7 @@ FIXTURE_OPERATIONS = {
     "marshal_config", "request", "discover", "reject_reserved_header",
     "reject_cross_origin", "reject_url_credentials", "decrypt_request",
     "middleware_request", "large_body", "token_before_response", "request_stream", "close_response_early",
-    "token_after_exchange", "residue_selfcheck",
+    "token_after_exchange", "residue_selfcheck", "sigstore_verify",
 }
 
 FIXTURE_FIELDS = {
@@ -282,11 +293,25 @@ def run_batch(argv, fixtures, timeout=BATCH_TIMEOUT_SECONDS):
     return results
 
 
-def load_fixtures():
+def load_sigstore(fixture):
+    """A sigstore fixture in the harness shape: the inputs with the trusted root
+    inlined (base64, as trusted_root_json) so a browser page needs no file."""
+    inputs = dict(fixture["inputs"])
+    if "trusted_root_ref" in inputs:
+        root = FIXTURE_DIR / "roots" / f"{inputs.pop('trusted_root_ref')}.json"
+        inputs["trusted_root_json"] = base64.b64encode(root.read_bytes()).decode()
+    expect = {k: v for k, v in fixture["expect"].items() if k in ("outcome", "error_code")}
+    return {"id": fixture["id"], "category": "crypto", "operation": "sigstore_verify", "inputs": inputs,
+            "expect": expect, "runners": fixture.get("runners", SIGSTORE_RUNNERS)}
+
+
+def load_fixtures(family="conformance"):
     fixtures = []
     ids = set()
     for f in sorted(FIXTURE_DIR.glob("*.json")):
         loaded = json.loads(f.read_text())
+        if family == "sigstore":
+            loaded = [load_sigstore(fx) for fx in loaded]
         if not isinstance(loaded, list):
             raise ValueError(f"{f}: fixture file must contain a JSON array")
         for index, fixture in enumerate(loaded):
@@ -648,8 +673,12 @@ def main():
     ap.add_argument("--adapter", action="append", dest="adapters", default=None)
     ap.add_argument("--heavy", action="store_true",
                     help="also run heavy fixtures (multi-GiB streaming bodies)")
+    ap.add_argument("--family", choices=sorted(FAMILIES), default="conformance",
+                    help="the fixture family under conformance/vectors (default: conformance, the EHBP families)")
     args = ap.parse_args()
     names = args.adapters or ["go"]
+    global FIXTURE_DIR
+    FIXTURE_DIR = ROOT / "conformance/vectors" / FAMILIES[args.family]
 
     adapters = build_adapters(names)
     missing = [n for n in names if n not in adapters]
@@ -657,7 +686,7 @@ def main():
         print(f"requested adapters unavailable: {', '.join(missing)}", file=sys.stderr)
         sys.exit(2)
 
-    fixtures = load_fixtures()
+    fixtures = load_fixtures(args.family)
     not_run = []
     if not args.heavy:
         not_run = [fx["id"] for fx in fixtures if fx.get("heavy")]
@@ -676,7 +705,8 @@ def main():
                         if fx["category"] in ("crypto", "config", "e2e")
                         and (not fx.get("runners") or n in fx["runners"])
                         and fx.get("browser", {}).get("runnable", True)]
-            timeout = HEAVY_TIMEOUT_SECONDS if any(fx.get("heavy") for fx in runnable) else BATCH_TIMEOUT_SECONDS
+            # Five seconds per fixture on top: a Sigstore case takes up to four in the browser.
+            timeout = HEAVY_TIMEOUT_SECONDS if any(fx.get("heavy") for fx in runnable) else BATCH_TIMEOUT_SECONDS + 5 * len(runnable)
             batch_results[n] = run_batch(adapters[n], runnable, timeout)
 
     total = cells = cross_fails = skipped = 0

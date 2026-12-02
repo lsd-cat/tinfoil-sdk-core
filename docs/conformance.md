@@ -226,6 +226,15 @@ Each case is one `sigstore_verify` operation with these fields.
 
 The adapter resolves the reference and must not special-case ids.
 
+`python3 conformance/harness/run.py --family sigstore --adapter js --adapter js-chromium`
+runs the family through the JavaScript port (`verifyBundle`, Node and
+Chromium) with the expected outcome and code per fixture and the cross-diff
+of the EHBP families. The harness inlines a referenced root as
+`trusted_root_json`, so a browser page needs no file. The cases name the
+JavaScript runners only (`runners`), so every other adapter reports them as
+not applicable; `sigstore_verify` is therefore not in the operations table
+above, which `check.py operations` holds every adapter to.
+
 ### Sources
 
 `conformance/tools/sigstore_fixtures.py` records the commits.

@@ -3,7 +3,7 @@
 // Reads one fixture on stdin, runs it through the public ehbp API, prints one
 // normalized result. All native-error translation lives in mapError.
 
-import { Transport, core, discover, codeOf, selfCheck } from '../../../ports/js/dist/esm/index.js';
+import { SigstoreError, Transport, core, discover, codeOf, selfCheck, verifyBundle } from '../../../ports/js/dist/esm/index.js';
 import { spawnSync } from 'node:child_process';
 
 // Node caps response headers at 16 KiB; the oracle sends larger ones to probe
@@ -33,9 +33,9 @@ async function main() {
   process.stdout.write(JSON.stringify(res));
 }
 
-// The canonical code the library attached (codeOf); anything uncoded is a caller/adapter input error.
+// The canonical code the library attached (codeOf, or a SigstoreError's); anything uncoded is a caller/adapter input error.
 function mapError(err) {
-  return codeOf(err) ?? 'INVALID_INPUT';
+  return codeOf(err) ?? (err instanceof SigstoreError ? err.code : 'INVALID_INPUT');
 }
 
 async function run(fx, res) {
@@ -104,6 +104,13 @@ async function run(fx, res) {
     }
     case 'token_after_exchange': {
       return exchange(fx, res, 'bytes', false, false, true, false);
+    }
+    case 'sigstore_verify': {
+      // The sigstore family (conformance/schema/sigstore-fixture.schema.json; the harness inlines the root).
+      const ins = fx.inputs;
+      const artifact = ins.artifact_hex != null ? { bytes: hexIn(fx, 'artifact_hex') } : { digest: hexIn(fx, 'digest_hex') };
+      verifyBundle(b64In(fx, 'bundle_json'), b64In(fx, 'trusted_root_json'), ins.policy, artifact, ins.policy.now);
+      return;
     }
     default:
       throw new Error(`unknown operation ${fx.operation}`);
@@ -263,6 +270,7 @@ function subsetHeaders(headers) {
 }
 
 function hb(hex) { return new Uint8Array(Buffer.from(hex, 'hex')); }
+function b64In(fx, key) { return new Uint8Array(Buffer.from(strIn(fx, key), 'base64')); }
 function bytesToHex(bytes) { return Buffer.from(bytes).toString('hex'); }
 
 // Fixture inputs are repository-controlled; a missing field is a broken fixture, so fail loudly (ADAPTER_CRASH).

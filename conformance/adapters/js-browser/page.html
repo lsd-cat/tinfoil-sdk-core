@@ -8,12 +8,13 @@
 // one normalized result object.
 import * as EHBP from '/browser.js';
 
-const { Transport, core, codeOf } = EHBP;
+const { SigstoreError, Transport, core, codeOf, verifyBundle } = EHBP;
 
 const HEADER_SUBSET = ['ehbp-response-nonce', 'content-length', 'transfer-encoding', 'content-type'];
 const RESPONSE_NONCE_HEADER = 'Ehbp-Response-Nonce';
 const hb = (h) => { const b = core.decodeHex(h); if (b === undefined) throw new Error(`invalid hex: ${h}`); return b; };
 const bytesToHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 window.runFixture = async (fx, oracleUrl) => {
   const res = {
@@ -67,6 +68,12 @@ async function run(fx, res, oracleUrl) {
     case 'request_stream':
     case 'request':
       return doRequest(fx, res, oracleUrl);
+    case 'sigstore_verify': {
+      // The sigstore family (conformance/schema/sigstore-fixture.schema.json; the harness inlines the root).
+      const artifact = ins.artifact_hex != null ? { bytes: hb(ins.artifact_hex) } : { digest: hb(ins.digest_hex) };
+      verifyBundle(b64(ins.bundle_json), b64(ins.trusted_root_json), ins.policy, artifact, ins.policy.now);
+      return;
+    }
     default:
       throw new Error(`unknown operation ${fx.operation}`);
   }
@@ -161,9 +168,9 @@ async function doRequest(fx, res, oracleUrl) {
 }
 
 function mapError(op, err) {
-  // Reads the canonical code the library attached (codeOf); anything uncoded is
-  // a caller/adapter input error.
-  return codeOf(err) ?? 'INVALID_INPUT';
+  // Reads the canonical code the library attached (codeOf, or a SigstoreError's);
+  // anything uncoded is a caller/adapter input error.
+  return codeOf(err) ?? (err instanceof SigstoreError ? err.code : 'INVALID_INPUT');
 }
 
 async function drain(body, res) {
