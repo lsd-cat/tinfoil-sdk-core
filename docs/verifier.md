@@ -21,7 +21,7 @@ project pin without touching the stage 1 layers.
 |---|---|
 | `verifier/core.dfy` | Module `Verifier`: the 44 codes (`VerCode`, `CodeString`, `Codes`, `Layer`), `VerFault` with its nested Sigstore cause, the inputs (3.5 to 3.7: `Pin`, `Policy`, `Trust`), the document (3.2 to 3.4: `Doc`, `Entry`, `Item`), the envelope (5.1: `CheckEnvelope`, `EnvelopeBound`), the provenance layer over `Sigstore.Verify` (5.2: `VerifyBundle`, `AuthenticateCode`, `AuthenticatePlatform`, `VerifyWitness`, `AuthenticateProvenance`), the X.509 subset, CRLs and PEM (3.8.4 to 3.8.6: `XCert`, `Crl`, `VerifyChain`), the SEV-SNP quote layer (5.3: `CheckReport`, `ParseVcek`, `ReadVcekExts`, `AuthenticateSev`), policy assembly and validation (5.5: `AssembleSev`, `ValidateSev`), the channel keys (5.6: `BindChannel`) and `Verify` with its ghost postcondition `Proves`. |
 | `verifier/rules.dfy` | One lemma per SPEC rule the core decides, named `Ver_<section>_<slug>`, quoting the rule. |
-| `verifier/tests.dfy` | Nine `{:test}` drivers on real fixture material: the real-frozen production document piece by piece under the production Genoa chain, the synthetic `sev-happy` quote stage, `golden-happy` end to end with its policy mutations; reference RSASSA-PSS written in Dafny for the tests only, over `sigstore/refcrypto.dfy`. |
+| `verifier/tests.dfy` | Twelve `{:test}` drivers on real fixture material: the real-frozen production document piece by piece under the production Genoa chain, the synthetic `sev-happy` quote stage, `golden-happy` end to end with its policy mutations; reference RSASSA-PSS written in Dafny for the tests only, over `sigstore/refcrypto.dfy`. |
 | `verifier/fixtures.dfy` | `RunStage`: one fixture's stage in, `ok` or `<CODE>: <detail>` and the verified facts out; translated to Python by the runner only. |
 
 The gate: `dafny verify --verification-time-limit 120 verifier/*.dfy`,
@@ -148,7 +148,7 @@ annex and TDX, which stage 1 does not implement. `conformance/tools/check.py`
 | 3.2.3.2 | report_data_algorithm MUST equal https://tinfoil.sh/report-data/v1 | `Ver_3_2_3_2_ReportDataAlgorithm`; native: `e8` |
 | 3.2.4 | cpu_evidence is "format": string, "report_base64": base64, "endorsed": "crypto_m... | `Ver_3_2_4_CpuEvidenceShape`; native: `e9` |
 | 3.2.5 | cpu_evidence.format MUST be https://tinfoil.sh/format/sev-snp-report/v1 | `Ver_3_2_5_EvidenceFormat` |
-| 3.2.6 | crypto_material and device_evidence are required, non-empty | `Ver_3_2_6_SectionsNonEmptyBase64`; native: `e4` |
+| 3.2.6 | crypto_material and device_evidence are required, non-empty | not yet proved: TODO `Ver_3_2_6_SectionsNonEmptyBase64` (`ParseDocument` returns the decoded, non-empty `crypto_material` and `device_evidence` members); obstacle: unfolding `ParseDocument` times out, and the fact as its postcondition pushes the function itself past the limit; test: `RealFrozenEnvelope`; native: `e4` |
 | 3.2.7 | collateral, when present, is an array, possibly empty, of entry | `Ver_3_2_7_CollateralAbsentIsEmpty` |
 | 3.2.8 | collateral_format, when present and non-empty, MUST equal | `Ver_3_2_8_CollateralFormat` |
 | 3.2.9 | The *profile* is the config profile when collateral_format equals the | `Ver_3_2_9_ProfileSelection` |

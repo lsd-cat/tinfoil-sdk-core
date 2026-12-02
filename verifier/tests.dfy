@@ -873,13 +873,18 @@ module VerifierTests {
     expect CodeOf(ValidateSev(q.(report := rp.(signerInfo := 1)), e)) == "POLICY_SIGNER";                                              // 5.5.23
   }
 
-  /** 5.5.2 to 5.5.22: the golden policy cases on the floors, the pins, the machines and the channel keys. */
-  method {:test} {:isolate_assertions} {:timeLimit 300} GoldenPolicyCases() {
+  /** 5.5.17, 5.5.20, 5.5.22: the golden policy cases on the floors and the HWID. */
+  method {:test} {:isolate_assertions} {:timeLimit 300} GoldenFloorCases() {
     var q, e, ends, code, rd, p, doc := GoldenState();
     expect CodeOf(ValidateSev(q, e.(sev := e.sev.(minTcb := TcbSpec(None, 0, 0, 0, 255))))) == "POLICY_FLOOR";                          // s19
     expect CodeOf(ValidateSev(q.(vcekTcb := Tcb(0, 1, 0, 0, 0, 0, 0, 0, 0)), e)) == "POLICY_FLOOR";                                     // s19 (VCEK TCB)
     expect CodeOf(ValidateSev(q, e.(sev := e.sev.(minLaunchMit := 1)))) == "POLICY_FLOOR";                                             // s24
     expect CodeOf(ValidateSev(q.(hwid := Zeros(64)), e)) == "POLICY_SIGNER";                                                           // 5.5.22
+  }
+
+  /** 5.5.2, 5.5.3, 5.5.6, 5.6, 5.2.35: the golden policy cases on the machines, the pins, the channel keys and the deadline. */
+  method {:test} {:isolate_assertions} {:timeLimit 300} GoldenAssemblyCases() {
+    var q, e, ends, code, rd, p, doc := GoldenState();
     expect CodeOf(AssembleSev(ends.(machines := []), q, code, None, rd)) == "POLICY_NOT_ENDORSED";                                      // i5
     expect CodeOf(AssembleSev(ends, q, code, Some(Zeros(48)), rd)) == "POLICY_PIN_CONFLICT";                                            // 5.5.6
     expect CodeOf(AssembleSev(ends, q.(product := Turin), code, None, rd)) == "POLICY_UNRESOLVED";                                      // 5.5.3
@@ -889,14 +894,18 @@ module VerifierTests {
 
   // --- Pure helpers pin the specification --------------------------------------
 
-  /** 3.6.1, 6.1: the pin syntax, the code list and the layers. */
-  method {:test} PureHelpersPinTheSpec() {
+  /** 3.6.1: the pin syntax. */
+  method {:test} {:isolate_assertions} {:timeLimit 300} PinSyntax() {
     expect ParsePin("tinfoilsh/confidential-inference-proxy") == Ok(Pin("tinfoilsh/confidential-inference-proxy", None, None));
     expect ParsePin("owner/name@v1.2.3") == Ok(Pin("owner/name", Some("v1.2.3"), None));
     expect ParsePin("owner/name@sha256:" + seq(64, _ => 'a')) == Ok(Pin("owner/name", None, Some(seq(32, _ => 0xAA as uint8))));
     expect ParsePin("owner/name@v1@sha256:" + seq(64, _ => 'a')) == Ok(Pin("owner/name", Some("v1"), Some(seq(32, _ => 0xAA as uint8))));
     expect CodeOf(ParsePin("owner")) == "INVALID_INPUT" && CodeOf(ParsePin("owner/name@")) == "INVALID_INPUT" && CodeOf(ParsePin("owner/name@v1@x")) == "INVALID_INPUT";
     expect CodeOf(ParsePin("owner/na me")) == "INVALID_INPUT" && CodeOf(ParsePin("owner/name@sha256:" + seq(64, _ => 'A'))) == "INVALID_INPUT";
+  }
+
+  /** 6.1, 5.3.17, 5.7: the code list, the layers, the TCB layouts and the freshness windows. */
+  method {:test} {:isolate_assertions} {:timeLimit 300} CodesAndLayouts() {
     expect |Codes| == 44 && forall i, j :: 0 <= i < j < |Codes| ==> CodeString(Codes[i]) != CodeString(Codes[j]);
     expect Layer(EnvelopeInvalid) == "envelope" && Layer(FreshnessStale) == "provenance" && Layer(QuoteRevoked) == "quote" && Layer(PolicyFloor) == "policy" && Layer(Internal) == "";
     expect FaultString(VerFault(ProvenanceBundle, "code: x", Some(Sigstore.DigestMismatch))) == "PROVENANCE_BUNDLE: DIGEST_MISMATCH: code: x";
@@ -904,6 +913,10 @@ module VerifierTests {
     expect Decompose(0x540000000000170A, Genoa) == Some(Tcb(0, 0x0A, 0x17, 0, 0, 0, 0, 0, 0x54));
     expect LE([1, 2, 3, 4], 0, 4) == 0x04030201 && Bits(0x30000, 0, 15) == 0 && Bit(0x30000, 17) && Bit(0x30000, 16);
     expect MaxAgeOf(GoldenPolicy) == 604800 && Skew == 300 && CodeOf(CheckWitnessTime(1000, 1301, 100)) == "FRESHNESS_STALE" && CodeOf(CheckWitnessTime(1301, 1000, 100)) == "FRESHNESS_FUTURE";
+  }
+
+  /** 5.2.10, 3.8.6: integral numbers and PEM blocks. */
+  method {:test} {:isolate_assertions} {:timeLimit 300} NumbersAndPem() {
     expect IntegralNumber(JNumber("8")) == Some(8) && IntegralNumber(JNumber("8.00")) == Some(8) && IntegralNumber(JNumber("8.5")) == None && IntegralNumber(JNumber("-1")) == None;
     expect PemBlocks(AsciiBytes("-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n")) == Some([[0]]);
     expect PemBlocks(AsciiBytes("-----BEGIN CERTIFICATE-----\nx: y\nAA==\n-----END CERTIFICATE-----\n")) == None;

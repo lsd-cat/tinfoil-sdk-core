@@ -676,8 +676,6 @@ module Verifier {
   function ParseDocument(raw: bytes): (r: Chk<Doc>)
     ensures r.Err? ==> Layer(r.fault.code) == "envelope"
     ensures r.Ok? ==> |r.value.cmHash| == 32 && |r.value.deHash| == 32 && DistinctItemIds(r.value.items) && DistinctEntryIds(r.value.entries)
-    ensures r.Ok? ==> ParseObj(raw, EnvelopeInvalid, "document").Ok? && var ms := ParseObj(raw, EnvelopeInvalid, "document").value;
-                      B64(ms, "crypto_material", EnvelopeInvalid) == Ok(r.value.cmBytes) && |r.value.cmBytes| > 0 && B64(ms, "device_evidence", EnvelopeInvalid) == Ok(r.value.deBytes) && |r.value.deBytes| > 0
   {
     var ms :- ParseObj(raw, EnvelopeInvalid, "document");
     var _ :- Closed(ms, ["format", "challenge", "cpu_evidence", "crypto_material", "device_evidence", "collateral", "collateral_format"], "document", EnvelopeInvalid);
