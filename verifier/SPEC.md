@@ -1,6 +1,6 @@
 # Tinfoil v3 Attestation Verification
 
-Status: draft 0.2, 2026-12-02. Companion to `SPEC.md` (EHBP) and
+Status: draft 0.2, 2026-12-02. Companion to `ehbp/SPEC.md` (EHBP) and
 `sigstore/SPEC.md` (Sigstore bundle verification) in the style of those
 documents: numbered sections, MUST rules, one error code per numbered rule,
 every rule later pinned by a Dafny lemma or a fixture (`docs/core.md` section
@@ -1617,7 +1617,7 @@ bit outside `{ 0, 28, 30, 63 }` (`POLICY_FIELD_MISMATCH`).
 5.6.1 There MUST be a `crypto_material` item with `id` `tls` and format
 `https://tinfoil.sh/key/spki-fp-sha256/v1` (`ENVELOPE_KEY_MISSING`). Its
 `data` is the *TLS key fingerprint*: the lowercase hex SHA-256 of the DER
-`SubjectPublicKeyInfo` of the enclave's TLS certificate (EHBP `SPEC.md` binds
+`SubjectPublicKeyInfo` of the enclave's TLS certificate (EHBP `ehbp/SPEC.md` binds
 its session to the same SPKI); comparing it to a presented certificate is the
 caller's (1.1.2). Choice: both keys are required, after the policy layer and
 only in a full verification, under envelope-layer codes.
@@ -1625,7 +1625,7 @@ only in a full verification, under envelope-layer codes.
 5.6.2 There MUST be an item with `id` `hpke` and format
 `https://tinfoil.sh/key/x25519-hpke/v1` (`ENVELOPE_KEY_INVALID`). Its `data`
 is the *HPKE public key*: 32 bytes, the raw X25519 public key of RFC 7748
-used as the EHBP server key (EHBP `SPEC.md` section 3); whether the bytes
+used as the EHBP server key (EHBP `ehbp/SPEC.md` section 3); whether the bytes
 are a valid X25519 point is not checked (every 32-byte string is one).
 
 5.6.3 Both are bound to the hardware only through 5.1.4, 5.1.5 and 5.5.14 or
@@ -1691,7 +1691,7 @@ are the code artifact's; the config profile's are the runtime artifact's.
 the following codes, the one named by the failing rule, with 5.0.1 selecting
 the rule; a numbered rule or sub-rule names exactly one code.
 Implementations MUST expose the code programmatically as a typed value named
-after it in the language's casing (as EHBP `SPEC.md` 5.5 prescribes) and
+after it in the language's casing (as EHBP `ehbp/SPEC.md` 5.5 prescribes) and
 format the message as `<CODE>: <detail>`. The detail is diagnostic and never
 asserted.
 
@@ -1837,7 +1837,7 @@ archived document MUST authenticate the instant it supplies.
 
 8.1.1 As `docs/core.md` section 3 does for EHBP, every numbered rule that
 the Dafny core decides is pinned by a lemma `Att_<section>_<slug>` of
-`verifier/dafny/spec_rules.dfy` (to be written), and every rule about native
+`verifier/ehbp/rules.dfy` (to be written), and every rule about native
 glue (DER parsing beyond the core, the primitives of NOTES section 5) by a
 fixture of `verifier/fixtures/`. A test checks that each rule number names an
 existing lemma or fixture.
@@ -1874,7 +1874,7 @@ of 7.1.3; NOTES section 7 lists what is not yet fixtured.
 - [PCK] Intel, *PCK Certificate and CRL Specification*: the SGX extension `1.2.840.113741.1.13.1` and its PPID, TCB, PCEID, FMSPC entries; the Platform and Processor CA profiles.
 - [PCS] Intel, *Provisioning Certification Service API* v4: `/tdx/certification/v4/tcb`, `/tdx/certification/v4/qe/identity`, `/sgx/certification/v4/pckcrl`, the TCB info v3 and enclave identity v2 JSON, the issuer-chain response headers.
 - [SIGSTORE] `sigstore/SPEC.md` of this repository.
-- [EHBP] `SPEC.md` of this repository (HPKE server key, X25519).
+- [EHBP] `ehbp/SPEC.md` of this repository (HPKE server key, X25519).
 - [DSSE], [IN-TOTO], RFC 3161, RFC 5280, RFC 5652, RFC 7748, RFC 8785 as cited by [SIGSTORE].
 - [GO] tinfoil-go `origin/main`: `verify/document/`, `verify/internal/{endorsement,policy,quote/sev,quote/tdx,crl,runtime}`, `endorsement/{config,freshness}`, `internal/statement`; go-sev-guest `verify/verify.go`, `validate/validate.go`; go-tdx-guest `verify/verify.go`.
 - [JS] tinfoil-js `packages/verifier/src`: `document/`, `internal/{endorsement,policy,quote/sev,quote/tdx,sigstore,x509}`, `trust/`.

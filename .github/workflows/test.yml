@@ -67,10 +67,10 @@ jobs:
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
     - name: Verify the core
-      run: dafny verify --verification-time-limit 120 kit/*.dfy kit_tests.dfy ehbp.dfy ehbp_events.dfy ehbp_server.dfy ehbp_tests.dfy fixtures.dfy spec_rules.dfy && dafny test ehbp_tests.dfy && dafny test kit_tests.dfy
+      run: dafny verify --verification-time-limit 120 kit/*.dfy shared/kit/tests.dfy ehbp/core.dfy ehbp/events.dfy ehbp/server.dfy ehbp/tests.dfy ehbp/fixtures.dfy ehbp/rules.dfy && dafny test ehbp/tests.dfy && dafny test shared/kit/tests.dfy
 
     - name: Verify the Sigstore core
-      run: dafny verify --verification-time-limit 120 sigstore.dfy sigstore_rules.dfy sigstore_tests.dfy sigstore_main.dfy && dafny test sigstore_tests.dfy
+      run: dafny verify --verification-time-limit 120 sigstore/core.dfy sigstore/rules.dfy sigstore/tests.dfy sigstore/fixtures.dfy && dafny test sigstore/tests.dfy
       working-directory: dafny
 
     - name: Run the Sigstore fixtures through the Python backend
@@ -97,7 +97,7 @@ jobs:
         if [ -n "$(git status --porcelain)" ]; then
           git status --porcelain
           git diff | head -200
-          echo "::error::generated output differs from the sources; run dafny/generate.sh, dafny/generate-events.sh and conformance/tools/gen.py and commit the result."
+          echo "::error::generated output differs from the sources; run build/generate.sh, build/generate-events.sh and conformance/tools/gen.py and commit the result."
           exit 1
         fi
 
@@ -114,7 +114,7 @@ jobs:
       with:
         node-version: '22'
         cache: 'npm'
-        cache-dependency-path: js/package-lock.json
+        cache-dependency-path: ports/js/package-lock.json
     
     - name: Install npm dependencies
       run: npm ci

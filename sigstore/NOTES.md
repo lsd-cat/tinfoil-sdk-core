@@ -506,7 +506,7 @@ document, never grounds to relax a fixture (as `docs/conformance.md`).
 
 ## 10. Self-check of revision 0.2
 
-Run with `conformance/tools/sigstore_spec_check.py` over `SPEC.md` (rule =
+Run with `conformance/tools/sigstore_spec_check.py` over `ehbp/SPEC.md` (rule =
 paragraph starting with `N.N.N`, with the unnumbered paragraphs that follow
 it; code = backticked token of the 6.1.2 table; a mention of the form
 `N.N.N: CODE` is a cross-reference, not an assignment). The script exits
@@ -549,9 +549,9 @@ non-zero on any finding; the state after the 4.5 revision:
   decidable by the core (that is the Dafny step), and the "first of"
   entries of section 6 for assets not decoded locally.
 
-## 11. The Dafny core (`dafny/sigstore.dfy`)
+## 11. The Dafny core (`sigstore/core.dfy`)
 
-The core of `docs/sigstore.md` runs every fixture of `test-vectors/sigstore`
+The core of `docs/sigstore.md` runs every fixture of `conformance/vectors/sigstore`
 through the Python backend (`conformance/tools/sigstore_run.py`): 130
 fixtures, no divergence, after three expectations of the fixture tables
 were corrected to what the SPEC decides in the 5.0.1 order:

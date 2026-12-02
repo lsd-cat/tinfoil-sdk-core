@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """Generate the crypto conformance fixtures: the one family whose expected
 values need native crypto (frames sealed with the reference key schedule).
-Every other family is dafny/fixtures.dfy; dafny/gen-fixtures.sh runs both.
+Every other family is ehbp/fixtures.dfy; build/gen-fixtures.sh runs both.
 
-    PYTHONPATH=python/src conformance/.venv/bin/python conformance/tools/gen_fixtures.py
+    PYTHONPATH=ports/python/src conformance/.venv/bin/python conformance/tools/gen_fixtures.py
 
-It reads the three golden vectors under test-vectors/ and writes
-test-vectors/conformance/crypto.json.
+It reads the three golden vectors under conformance/vectors/ and writes
+conformance/vectors/conformance/crypto.json.
 """
 
 import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-VECTORS = ROOT / "test-vectors"
+VECTORS = ROOT / "conformance/vectors"
 OUT = VECTORS / "conformance"
 
 

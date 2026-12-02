@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Materialize the `verifier` fixture family (test-vectors/verifier/).
+"""Materialize the `verifier` fixture family (conformance/vectors/verifier/).
 
 Source: the v3 stages of tinfoil-conformance (vectors/v3), one fixture of
 `conformance/schema/verifier-fixture.schema.json` per case, keeping the
@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "test-vectors" / "verifier"
+OUT = ROOT / "conformance/vectors" / "verifier"
 SCHEMA = ROOT / "conformance" / "schema" / "verifier-fixture.schema.json"
 
 STAGE_TAG = {"v3-check-envelope": "envelope", "v3-authenticate-provenance": "provenance", "v3-assemble-policy": "policy",

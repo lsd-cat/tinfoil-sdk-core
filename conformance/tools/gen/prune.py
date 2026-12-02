@@ -1,5 +1,5 @@
-"""Reachability over the Dafny sources (dafny/*.dfy, the kit under dafny/kit
-and the vendored dafny/std): which compiled declarations the translated
+"""Reachability over the Dafny sources (ehbp/*.dfy, sigstore/*.dfy, the kit under shared/kit
+and the vendored shared/std): which compiled declarations the translated
 bundles need.
 
 Every source is cut into declarations (module, name, kind, ghost or
@@ -10,14 +10,14 @@ name). The closure from the roots (`ROOTS`: what the ports call on the
 bundles, ports.md section 3, plus every `{:test}` method and `Main` for
 the test and fixture programs) through compiled declarations is what a
 translation needs; a compiled declaration outside it is dead code the
-bundles still carry. `dafny/std/KEEP` is the closure through every
+bundles still carry. `shared/std/KEEP` is the closure through every
 declaration (lemmas and ghost functions a kept proof names included) of
 everything our sources reference, and `--std` rewrites the vendored copies
-to that list (dafny/std/sync.sh runs it after copying from the tag).
+to that list (shared/std/sync.sh runs it after copying from the tag).
 
-    dafny/prune.py          the reachability report per file (exit 1 on dead code or a stale KEEP)
-    dafny/prune.py --keep   write dafny/std/KEEP
-    dafny/prune.py --std    prune dafny/std to KEEP (idempotent)"""
+    build/prune.py          the reachability report per file (exit 1 on dead code or a stale KEEP)
+    build/prune.py --keep   write shared/std/KEEP
+    build/prune.py --std    prune shared/std to KEEP (idempotent)"""
 from __future__ import annotations
 
 import re
@@ -27,13 +27,13 @@ from pathlib import Path
 
 from . import ROOT, ffi
 
-KIT = ["dafny/kit/Bytes.dfy", "dafny/kit/Hex.dfy", "dafny/kit/Utf8.dfy", "dafny/kit/Json.dfy", "dafny/kit/Hkdf.dfy",
-       "dafny/kit/Base64.dfy", "dafny/kit/Utf8Strict.dfy", "dafny/kit/Jcs.dfy", "dafny/kit/Der.dfy", "dafny/kit/Merkle.dfy", "dafny/kit/Time.dfy", "dafny/kit/Pattern.dfy"]
-OURS = KIT + ["dafny/ehbp.dfy", "dafny/ehbp_events.dfy", "dafny/ehbp_server.dfy", "dafny/sigstore.dfy"]
-PROGRAMS = ["dafny/ehbp_tests.dfy", "dafny/kit_tests.dfy", "dafny/fixtures.dfy", "dafny/spec_rules.dfy",
-            "dafny/sigstore_tests.dfy", "dafny/sigstore_rules.dfy", "dafny/sigstore_main.dfy"]
-STD = ["dafny/std/Wrappers.dfy", "dafny/std/BoundedInts.dfy", "dafny/std/Math.dfy", "dafny/std/Relations.dfy", "dafny/std/Collections/Seq.dfy", "dafny/std/Base64.dfy"]
-KEEP = ROOT / "dafny/std/KEEP"
+KIT = ["shared/kit/Bytes.dfy", "shared/kit/Hex.dfy", "shared/kit/Utf8.dfy", "shared/kit/Json.dfy", "shared/kit/Hkdf.dfy",
+       "shared/kit/Base64.dfy", "shared/kit/Utf8Strict.dfy", "shared/kit/Jcs.dfy", "shared/kit/Der.dfy", "shared/kit/Merkle.dfy", "shared/kit/Time.dfy", "shared/kit/Pattern.dfy"]
+OURS = KIT + ["ehbp/core.dfy", "ehbp/events.dfy", "ehbp/server.dfy", "sigstore/core.dfy"]
+PROGRAMS = ["ehbp/tests.dfy", "shared/kit/tests.dfy", "ehbp/fixtures.dfy", "ehbp/rules.dfy",
+            "sigstore/tests.dfy", "sigstore/rules.dfy", "sigstore/fixtures.dfy"]
+STD = ["shared/std/Wrappers.dfy", "shared/std/BoundedInts.dfy", "shared/std/Math.dfy", "shared/std/Relations.dfy", "shared/std/Collections/Seq.dfy", "shared/std/Base64.dfy"]
+KEEP = ROOT / "shared/std/KEEP"
 
 # What the ports call on the bundles besides the C ABI ops (ffi.OPS) and the
 # types that cross it (ffi.ROOTS): the entry points of core.md section 2, the
@@ -355,9 +355,9 @@ def report(p: Program, files: list[str]) -> tuple[list[str], list[str]]:
 
 def keep_list(p: Program) -> list[str]:
     """Every Std declaration our sources reach, lemmas and ghost functions a kept proof names included."""
-    ours = [d for d in p.decls if not d.file.startswith("dafny/std/")]
+    ours = [d for d in p.decls if not d.file.startswith("shared/std/")]
     keep = p.closure(ours, through_ghost=True)
-    return sorted(d.key for d in p.decls if d.file.startswith("dafny/std/") and d.key in keep
+    return sorted(d.key for d in p.decls if d.file.startswith("shared/std/") and d.key in keep
                   and (not d.parent or f"{d.module}.{d.parent}" in keep))
 
 
@@ -418,7 +418,7 @@ def main(argv: list[str]) -> int:
     want = keep_list(p)
     have = KEEP.read_text().split() if KEEP.exists() else []
     if want != have:
-        print(f"dafny/std/KEEP is stale: +{sorted(set(want) - set(have))} -{sorted(set(have) - set(want))}; run dafny/prune.py --keep")
+        print(f"shared/std/KEEP is stale: +{sorted(set(want) - set(have))} -{sorted(set(have) - set(want))}; run build/prune.py --keep")
     return 1 if dead or want != have else 0
 
 

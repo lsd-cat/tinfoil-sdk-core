@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Runs every Sigstore fixture (test-vectors/sigstore/*.json) through the Dafny
-core: dafny/sigstore_main.dfy is translated to Python (cached under
-dafny/sigstore_main-py, rebuilt when a source is newer), the Crypto trait is
+"""Runs every Sigstore fixture (conformance/vectors/sigstore/*.json) through the Dafny
+core: sigstore/fixtures.dfy is translated to Python (cached under
+sigstore/fixtures-py, rebuilt when a source is newer), the Crypto trait is
 implemented here with `cryptography` (NOTES section 5: SHA-256/384, ECDSA over
 a digest, Ed25519 over the message), and RunFixture's outcome is compared with
 the fixture's expectation. Exit 1 on any divergence.
@@ -25,18 +25,17 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
 
 ROOT = Path(__file__).resolve().parents[2]
-DAFNY = ROOT / "dafny"
-OUT = DAFNY / "sigstore_main-py"
-VECTORS = ROOT / "test-vectors" / "sigstore"
+OUT = ROOT / "sigstore/fixtures-py"
+VECTORS = ROOT / "conformance/vectors" / "sigstore"
 
 
 def translate() -> None:
-    sources = [DAFNY / "sigstore_main.dfy", DAFNY / "sigstore.dfy", *DAFNY.glob("kit/*.dfy"), *DAFNY.glob("std/**/*.dfy")]
+    sources = [ROOT / "sigstore/fixtures.dfy", ROOT / "sigstore/core.dfy", *ROOT.glob("shared/kit/*.dfy"), *ROOT.glob("shared/std/**/*.dfy")]
     stamp = OUT / "SigstoreMain.py"
     if stamp.exists() and stamp.stat().st_mtime > max(p.stat().st_mtime for p in sources):
         return
-    subprocess.run(["dafny", "translate", "py", "--no-verify", "--include-runtime", "--output", str(DAFNY / "sigstore_main"), str(DAFNY / "sigstore_main.dfy")],
-                   check=True, cwd=DAFNY, stdout=subprocess.DEVNULL)
+    subprocess.run(["dafny", "translate", "py", "--no-verify", "--include-runtime", "--output", str(ROOT / "sigstore/fixtures"), str(ROOT / "sigstore/fixtures.dfy")],
+                   check=True, cwd=ROOT, stdout=subprocess.DEVNULL)
 
 
 def load():

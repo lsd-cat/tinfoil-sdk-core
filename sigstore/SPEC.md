@@ -1,6 +1,6 @@
 # Sigstore Bundle Verification
 
-Status: draft 0.2, 2026-12-02. Companion to `SPEC.md` (EHBP) in the style of
+Status: draft 0.2, 2026-12-02. Companion to `ehbp/SPEC.md` (EHBP) in the style of
 that document: numbered sections, MUST rules, one error code per failure, every
 rule later pinned by a Dafny lemma or a fixture (`docs/core.md` section 3).
 Every normative sentence carries a stable number `S.T.N`; a lemma or fixture
@@ -944,7 +944,7 @@ there).
 6.1.1 Every failure of a rule in sections 3 to 5 is assigned exactly one of
 the following codes, the one named by the failing rule, with 5.0.1 selecting
 the rule. Implementations MUST expose the code programmatically as a typed
-value named after it in the language's casing (as EHBP `SPEC.md` 5.5
+value named after it in the language's casing (as EHBP `ehbp/SPEC.md` 5.5
 prescribes) and format the message as `<CODE>: <detail>`. The detail is
 diagnostic and never asserted.
 
@@ -1036,7 +1036,7 @@ application's.
 
 8.1.1 As `docs/core.md` section 3 does for EHBP, every numbered rule that the
 Dafny core decides is pinned by a lemma `Sig_<section>_<slug>` of
-`sigstore/dafny/spec_rules.dfy` (to be written), and every rule about native
+`sigstore/ehbp/rules.dfy` (to be written), and every rule about native
 glue (DER parsing, the crypto primitives of NOTES section 5) by a fixture of
 `sigstore/fixtures/`. A test checks that each rule number names an existing
 lemma or fixture. The mapping of the sigstore-conformance suite and of

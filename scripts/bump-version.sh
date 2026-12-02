@@ -52,22 +52,22 @@ echo "Bumping EHBP to v$VERSION"
 
 # --- JavaScript: npm owns both package.json and package-lock.json ---
 if command -v npm >/dev/null 2>&1; then
-  (cd "$ROOT/js" && npm version "$VERSION" \
+  (cd "$ROOT/ports/js" && npm version "$VERSION" \
     --no-git-tag-version --allow-same-version --ignore-scripts >/dev/null)
 else
   echo "  warning: npm not found; updating package.json only -- run" \
-    "'npm install --package-lock-only' in js/ to sync the lockfile" >&2
-  replace_in_file "s/(\"version\": \").*(\",)/\1$VERSION\2/" "$ROOT/js/package.json"
+    "'npm install --package-lock-only' in ports/js/ to sync the lockfile" >&2
+  replace_in_file "s/(\"version\": \").*(\",)/\1$VERSION\2/" "$ROOT/ports/js/package.json"
 fi
-echo "  updated js/package.json (+ package-lock.json)"
+echo "  updated ports/js/package.json (+ package-lock.json)"
 
 # --- Python: pyproject.toml [project].version and the package __version__ ---
-replace_in_file "s/^version *=.*/version = \"$VERSION\"/" "$ROOT/python/pyproject.toml"
-replace_in_file "s/^__version__ *=.*/__version__ = \"$VERSION\"/" "$ROOT/python/src/ehbp/__init__.py"
-echo "  updated python/pyproject.toml + src/ehbp/__init__.py"
+replace_in_file "s/^version *=.*/version = \"$VERSION\"/" "$ROOT/ports/python/pyproject.toml"
+replace_in_file "s/^__version__ *=.*/__version__ = \"$VERSION\"/" "$ROOT/ports/python/src/ehbp/__init__.py"
+echo "  updated ports/python/pyproject.toml + src/ehbp/__init__.py"
 
 # --- Rust: Cargo.toml [package].version and the local crate entry in Cargo.lock ---
-replace_in_file "s/^version *=.*/version = \"$VERSION\"/" "$ROOT/rust/Cargo.toml"
+replace_in_file "s/^version *=.*/version = \"$VERSION\"/" "$ROOT/ports/rust/Cargo.toml"
 tmp="$(mktemp)"
 awk -v ver="$VERSION" '
   /^name = "tinfoil-ehbp"$/ {
@@ -79,23 +79,23 @@ awk -v ver="$VERSION" '
     next
   }
   { print }
-' "$ROOT/rust/Cargo.lock" >"$tmp"
-mv "$tmp" "$ROOT/rust/Cargo.lock"
-echo "  updated rust/Cargo.toml + Cargo.lock"
+' "$ROOT/ports/rust/Cargo.lock" >"$tmp"
+mv "$tmp" "$ROOT/ports/rust/Cargo.lock"
+echo "  updated ports/rust/Cargo.toml + Cargo.lock"
 
 # --- Kotlin: the Gradle project version and the JitPack coordinate in the README ---
-replace_in_file "s/^version *=.*/version = \"$VERSION\"/" "$ROOT/kotlin/build.gradle.kts"
-replace_in_file "s/(com[.]github[.]tinfoilsh:encrypted-http-body-protocol:)([0-9a-f]{10}|v[0-9][^\"]*)\"/\1v$VERSION\"/" "$ROOT/kotlin/README.md"
-echo "  updated kotlin/build.gradle.kts + README.md"
+replace_in_file "s/^version *=.*/version = \"$VERSION\"/" "$ROOT/ports/kotlin/build.gradle.kts"
+replace_in_file "s/(com[.]github[.]lsd-cat:tinfoil-sdk-core:)([0-9a-f]{10}|v[0-9][^\"]*)\"/\1v$VERSION\"/" "$ROOT/ports/kotlin/README.md"
+echo "  updated ports/kotlin/build.gradle.kts + README.md"
 
 echo
 echo "Versions now set:"
 grep -E '^[[:space:]]*"version"|^version|^__version__' \
-  "$ROOT/js/package.json" \
-  "$ROOT/python/pyproject.toml" \
-  "$ROOT/python/src/ehbp/__init__.py" \
-  "$ROOT/rust/Cargo.toml" \
-  "$ROOT/kotlin/build.gradle.kts" || true
+  "$ROOT/ports/js/package.json" \
+  "$ROOT/ports/python/pyproject.toml" \
+  "$ROOT/ports/python/src/ehbp/__init__.py" \
+  "$ROOT/ports/rust/Cargo.toml" \
+  "$ROOT/ports/kotlin/build.gradle.kts" || true
 
 echo
 echo "Go and Swift release via the git tag (v$VERSION) -- no files to change."

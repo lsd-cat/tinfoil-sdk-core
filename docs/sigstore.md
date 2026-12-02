@@ -1,26 +1,26 @@
 # The Sigstore core
 
 The Sigstore bundle verifier of `sigstore/SPEC.md` is Dafny, in the shape of
-the EHBP core ([core.md](core.md)): `dafny/sigstore.dfy` (module `Sigstore`)
+the EHBP core ([core.md](core.md)): `sigstore/core.dfy` (module `Sigstore`)
 holds the datatypes, the parsers and the verification machine over the kit
 (`Kit.Json`, `Kit.Jcs`, `Kit.Base64`, `Kit.Utf8Strict`, `Kit.Der`,
-`Kit.Merkle`, `Kit.Time`, `Kit.Pattern`; `dafny/kit/README.md`);
-`dafny/sigstore_rules.dfy` (module `SigstoreRules`) holds one lemma per
-rule the core decides; `dafny/sigstore_tests.dfy` the `{:test}` drivers;
-`dafny/sigstore_main.dfy` the fixture driver that
+`Kit.Merkle`, `Kit.Time`, `Kit.Pattern`; `shared/kit/README.md`);
+`sigstore/rules.dfy` (module `SigstoreRules`) holds one lemma per
+rule the core decides; `sigstore/tests.dfy` the `{:test}` drivers;
+`sigstore/fixtures.dfy` the fixture driver that
 `conformance/tools/sigstore_run.py` translates to Python and runs over
-every fixture of `test-vectors/sigstore`. Rules, tests and the driver are
+every fixture of `conformance/vectors/sigstore`. Rules, tests and the driver are
 never translated into a port.
 
 | File | Role |
 |---|---|
-| `dafny/sigstore.dfy` | Module `Sigstore`: the 26 codes (`SigCode`, `CodeString`, `Codes`), `SigFault`, the strict JSON reader of 3.1, the bundle (3.2), the policy and artifact (3.4, 3.5), the trusted root with its unsupported entries (section 4), X.509 over `Kit.Der`, the Rekor bodies over `Kit.Jcs`, checkpoints, `Kit.Merkle` inclusion, signed entry timestamps, RFC 3161 tokens, SCTs with the precert TBS, DSSE, in-toto statements, the identity match over `Kit.Pattern`, and `Verify` with its ghost postcondition `Proves`. |
-| `dafny/sigstore_rules.dfy` | One lemma per SPEC rule, named `Sig_<section>_<slug>`, quoting the rule. |
-| `dafny/sigstore_tests.dfy` | Nine `{:test}` drivers on real fixture material with reference SHA-256, SHA-384 and ECDSA P-256 / P-384 written in Dafny for the tests only. |
-| `dafny/sigstore_main.dfy` | `RunFixture`: the fixture inputs in, `ok` or `<CODE>: <detail>` out; translated to Python by the runner only. |
+| `sigstore/core.dfy` | Module `Sigstore`: the 26 codes (`SigCode`, `CodeString`, `Codes`), `SigFault`, the strict JSON reader of 3.1, the bundle (3.2), the policy and artifact (3.4, 3.5), the trusted root with its unsupported entries (section 4), X.509 over `Kit.Der`, the Rekor bodies over `Kit.Jcs`, checkpoints, `Kit.Merkle` inclusion, signed entry timestamps, RFC 3161 tokens, SCTs with the precert TBS, DSSE, in-toto statements, the identity match over `Kit.Pattern`, and `Verify` with its ghost postcondition `Proves`. |
+| `sigstore/rules.dfy` | One lemma per SPEC rule, named `Sig_<section>_<slug>`, quoting the rule. |
+| `sigstore/tests.dfy` | Nine `{:test}` drivers on real fixture material with reference SHA-256, SHA-384 and ECDSA P-256 / P-384 written in Dafny for the tests only. |
+| `sigstore/fixtures.dfy` | `RunFixture`: the fixture inputs in, `ok` or `<CODE>: <detail>` out; translated to Python by the runner only. |
 
-The gate: `cd dafny && dafny verify --verification-time-limit 120 sigstore.dfy
-sigstore_rules.dfy sigstore_tests.dfy`, `dafny test sigstore_tests.dfy`,
+The gate: `cd dafny && dafny verify --verification-time-limit 120 sigstore/core.dfy
+sigstore/rules.dfy sigstore/tests.dfy`, `dafny test sigstore/tests.dfy`,
 `python3 conformance/tools/sigstore_run.py` (every fixture matches its
 expected code), `python3 conformance/tools/sigstore_spec_check.py` and
 `conformance/tools/check.py` (`rules` for the table below, `dead` for the
@@ -56,7 +56,7 @@ trusted to agree with them, as EHBP trusts its primitives.
 
 `Verify(c, bundle, root, policy, artifact)` returns `Result<Verified,
 SigFault>` and is total. On `Success`, the ghost predicate `Proves`
-(`dafny/sigstore.dfy`) holds for the trusted keys as `CheckPolicy` resolved
+(`sigstore/core.dfy`) holds for the trusted keys as `CheckPolicy` resolved
 them and the artifact digest (`H(artifact)` or the supplied digest):
 
 - (a) the signature verified under the signing key over the signed message:
@@ -101,14 +101,14 @@ bundle.
 Not proven: the native primitives and the Dafny backends (as for EHBP); that
 the ports agree with the Python run is the harness's job once the ports
 exist. `Kit.Jcs`'s parser inversion and `Kit.Der`'s OID uniqueness are the
-kit's open proofs (`dafny/kit/README.md`).
+kit's open proofs (`shared/kit/README.md`).
 
 ## 3. SPEC rule to lemma, test or fixture
 
 Every numbered rule of `sigstore/SPEC.md`. A lemma is in
-`dafny/sigstore_rules.dfy`; `test:` names a `{:test}` of
-`dafny/sigstore_tests.dfy`; `native:` names a fixture of
-`test-vectors/sigstore` that the Python run decides through the real
+`sigstore/rules.dfy`; `test:` names a `{:test}` of
+`sigstore/tests.dfy`; `native:` names a fixture of
+`conformance/vectors/sigstore` that the Python run decides through the real
 primitives; `informative:` rows define terms or state scope and decide
 nothing. `conformance/tools/check.py` (`rules`) checks every name exists
 and every `Sig_*` lemma is listed. A `not yet proved:` row names a TODO
@@ -124,7 +124,7 @@ parsed vectors; they verify with `{:isolate_assertions}` and a 300 s
 | 1.1.2 | verification only | informative: not checked |
 | 1.1.9 | BCP 14 key words | informative: not checked |
 | 1.1.10 | choices recorded in NOTES; rule numbers stable | informative: `conformance/tools/sigstore_spec_check.py` |
-| 2.1.1 | bundle | informative: `Bundle` in `dafny/sigstore.dfy` |
+| 2.1.1 | bundle | informative: `Bundle` in `sigstore/core.dfy` |
 | 2.1.2 | signer material, trusted key, signing key | informative: `Material`, `Trusted`, `Signer` |
 | 2.1.3 | content and signature bytes | informative: `Content`, `SigOf` |
 | 2.1.4 | signed message | informative: `MessageOf` |
@@ -137,7 +137,7 @@ parsed vectors; they verify with `{:isolate_assertions}` and a 300 s
 | 2.1.11 | SCT | informative: `Sct` |
 | 2.1.12 | PAE | informative: `Pae` |
 | 2.1.13 | instants compared as (seconds, nanoseconds); windows closed | `Sig_4_1_6_WindowsAreClosed` |
-| 2.1.14 | strict DER | informative: `Kit.Der` (`dafny/kit/README.md`) |
+| 2.1.14 | strict DER | informative: `Kit.Der` (`shared/kit/README.md`) |
 | 2.1.15 | canonical base64 | `Sig_3_1_6_BytesAreCanonicalBase64` |
 | 2.1.16 | hex, compared after lowercasing | `Sig_5_10_5_Sha256Subject` |
 | 2.1.17 | H and H384 | informative: `Crypto.Sha256`, `Crypto.Sha384` |
@@ -210,7 +210,7 @@ parsed vectors; they verify with `{:isolate_assertions}` and a 300 s
 | 5.1.3 | DSSE `keyid` names the hint | `Sig_5_1_3_KeyidNamesTheHint` |
 | 5.1.4 | the signed message and its digest | `Sig_5_1_4_SignedMessage` |
 | 5.1.5 | signer material matches the policy's kind | `Sig_5_1_5_MaterialMatchesPolicyKind`; test: `FailurePathsPinTheOrder`; native: `upstream-managed-key-no-key-fail` |
-| 5.2.1 | strict leaf, then its algorithms | not yet proved: TODO `Sig_5_2_1_LeafStrict` (a leaf parses strictly, then its key and algorithm are of 3.7.2 and 3.7.3); obstacle: the serial indexing under `ParseCertStrict`'s postcondition; the facts are `ParseLeaf`'s and `ParseCertStrict`'s postconditions in `dafny/sigstore.dfy`; native: `upstream-bundle-with-sct-with-extensions` |
+| 5.2.1 | strict leaf, then its algorithms | not yet proved: TODO `Sig_5_2_1_LeafStrict` (a leaf parses strictly, then its key and algorithm are of 3.7.2 and 3.7.3); obstacle: the serial indexing under `ParseCertStrict`'s postcondition; the facts are `ParseLeaf`'s and `ParseCertStrict`'s postconditions in `sigstore/core.dfy`; native: `upstream-bundle-with-sct-with-extensions` |
 | 5.2.2 | the leaf is not a CA | `Sig_5_2_2_LeafNotCa` |
 | 5.2.3 | key usage and code signing | `Sig_5_2_3_LeafUsage` |
 | 5.2.4 | critical extensions of the leaf | `Sig_5_2_4_LeafCriticalExtensions` |

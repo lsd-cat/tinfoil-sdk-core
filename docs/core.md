@@ -1,14 +1,14 @@
 # The verified core
 
-Everything the protocol decides is Dafny: `dafny/ehbp.dfy` (module `EHBP`),
-`dafny/ehbp_events.dfy` (module `EHBPEvents`) and `dafny/ehbp_server.dfy`
+Everything the protocol decides is Dafny: `ehbp/core.dfy` (module `EHBP`),
+`ehbp/events.dfy` (module `EHBPEvents`) and `ehbp/server.dfy`
 (module `EHBPServer`, Go only), over the protocol-independent kit under
-`dafny/kit` (`Kit.Bytes`, `Kit.Hex`, `Kit.Utf8`, `Kit.Json`, `Kit.Hkdf`;
-`dafny/kit/README.md`); `dafny/spec_rules.dfy` holds the rule lemmas
-and `dafny/ehbp_tests.dfy` the tests, and neither is translated. The kit
+`shared/kit` (`Kit.Bytes`, `Kit.Hex`, `Kit.Utf8`, `Kit.Json`, `Kit.Hkdf`;
+`shared/kit/README.md`); `ehbp/rules.dfy` holds the rule lemmas
+and `ehbp/tests.dfy` the tests, and neither is translated. The kit
 also holds the protocol-independent modules the Sigstore core builds on
 (`Kit.Base64`, `Kit.Utf8Strict`, `Kit.Jcs`, `Kit.Der`, `Kit.Merkle`,
-`Kit.Time`, `Kit.Pattern`; tests in `dafny/kit_tests.dfy`), which `EHBP`
+`Kit.Time`, `Kit.Pattern`; tests in `shared/kit/tests.dfy`), which `EHBP`
 does not include, so no EHBP bundle carries them. Each SDK
 keeps its *native glue*: three objects the core drives through events and
 actions (`Crypto`, `Http`, `Session`), a pump loop, and an API shim
@@ -19,8 +19,8 @@ from a machine-readable source is rendered by `conformance/tools/gen.py`
 Every sentence names the file it can be checked against.
 
 The core builds on six modules of the Dafny standard library, vendored
-under `dafny/std` pruned to what the sources reach (`dafny/std/README.md`
-names the tag and the keep list, `dafny/std/sync.sh` re-copies and re-prunes
+under `shared/std` pruned to what the sources reach (`shared/std/README.md`
+names the tag and the keep list, `shared/std/sync.sh` re-copies and re-prunes
 them, [generated.md](generated.md) section 5): `Std.Wrappers` (`Option`, `Result`),
 `Std.BoundedInts` (`uint8` .. `uint64`, `bytes`), `Std.Math` (`Min`, `Max`),
 `Std.Collections.Seq` (`Repeat`, `Last`, `Flatten`), `Std.Relations` (what
@@ -34,36 +34,36 @@ Six Dafny files and the kit, one role each, in reading order:
 
 | File | Role | Translated into |
 |---|---|---|
-| `dafny/kit/*.dfy` | The protocol-independent kit, one module per concern: `Kit.Bytes` (big-endian integers, ASCII, `Iota`, `ByteAt`), `Kit.Hex` (strict hex), `Kit.Utf8` (lenient UTF-8, U+FFFD), `Kit.Json` (bounded RFC 8259 parser, `Escape`), `Kit.Hkdf` (HKDF-SHA256 as a job over HMAC results); for the Sigstore core, `Kit.Base64`, `Kit.Utf8Strict`, `Kit.Jcs`, `Kit.Der`, `Kit.Merkle`, `Kit.Time`, `Kit.Pattern`. Proofs travel with the code (`dafny/kit/README.md`). | every port (the EHBP five); none yet (the Sigstore seven) |
-| `dafny/ehbp.dfy` | Module `EHBP`: pure protocol functions. Key configuration (SPEC 3), headers and nonce (SPEC 4.1–4.2), framing (4.3), nonce computation (4.4.1), response classification (5.1, 5.3, 5.4.2), origin and request validation (5.1). | every port |
-| `dafny/ehbp_events.dfy` | Module `EHBPEvents`: the client as a pure state machine. Events, actions, HPKE (RFC 9180) over the kit's HKDF, the two JSON documents over the kit's parser, the frame decoder, session-recovery rules (SPEC 6), `Step`, the self-check vectors, then the ghost proofs. | every port |
-| `dafny/ehbp_server.dfy` | Module `EHBPServer`: the server as a state machine over the same primitives (SPEC 5.2, 7.4), and its proofs. | Go only |
-| `dafny/spec_rules.dfy` | One lemma per normative SPEC rule, named `Spec_<section>_<rule>`, each quoting the rule in its comment. The table in section 3 maps all 79 rules to a lemma or a fixture. | never (ghost) |
-| `dafny/ehbp_tests.dfy` | The 20 `{:test}` drivers: RFC vectors, happy paths, failure paths. | never |
-| `dafny/fixtures.dfy` | Emits the non-crypto conformance fixtures; run through two backends and diffed by `conformance/tools/fixture_check.py`. | Go and Python, at check time |
-| `dafny/sigstore.dfy`, `dafny/sigstore_rules.dfy`, `dafny/sigstore_tests.dfy`, `dafny/sigstore_main.dfy` | The Sigstore bundle verifier of `sigstore/SPEC.md` in the same shape, over the kit's seven Sigstore modules: [sigstore.md](sigstore.md). | none yet (the Python fixture run only) |
+| `shared/kit/*.dfy` | The protocol-independent kit, one module per concern: `Kit.Bytes` (big-endian integers, ASCII, `Iota`, `ByteAt`), `Kit.Hex` (strict hex), `Kit.Utf8` (lenient UTF-8, U+FFFD), `Kit.Json` (bounded RFC 8259 parser, `Escape`), `Kit.Hkdf` (HKDF-SHA256 as a job over HMAC results); for the Sigstore core, `Kit.Base64`, `Kit.Utf8Strict`, `Kit.Jcs`, `Kit.Der`, `Kit.Merkle`, `Kit.Time`, `Kit.Pattern`. Proofs travel with the code (`shared/kit/README.md`). | every port (the EHBP five); none yet (the Sigstore seven) |
+| `ehbp/core.dfy` | Module `EHBP`: pure protocol functions. Key configuration (SPEC 3), headers and nonce (SPEC 4.1–4.2), framing (4.3), nonce computation (4.4.1), response classification (5.1, 5.3, 5.4.2), origin and request validation (5.1). | every port |
+| `ehbp/events.dfy` | Module `EHBPEvents`: the client as a pure state machine. Events, actions, HPKE (RFC 9180) over the kit's HKDF, the two JSON documents over the kit's parser, the frame decoder, session-recovery rules (SPEC 6), `Step`, the self-check vectors, then the ghost proofs. | every port |
+| `ehbp/server.dfy` | Module `EHBPServer`: the server as a state machine over the same primitives (SPEC 5.2, 7.4), and its proofs. | Go only |
+| `ehbp/rules.dfy` | One lemma per normative SPEC rule, named `Spec_<section>_<rule>`, each quoting the rule in its comment. The table in section 3 maps all 79 rules to a lemma or a fixture. | never (ghost) |
+| `ehbp/tests.dfy` | The 20 `{:test}` drivers: RFC vectors, happy paths, failure paths. | never |
+| `ehbp/fixtures.dfy` | Emits the non-crypto conformance fixtures; run through two backends and diffed by `conformance/tools/fixture_check.py`. | Go and Python, at check time |
+| `sigstore/core.dfy`, `sigstore/rules.dfy`, `sigstore/tests.dfy`, `sigstore/fixtures.dfy` | The Sigstore bundle verifier of `sigstore/SPEC.md` in the same shape, over the kit's seven Sigstore modules: [sigstore.md](sigstore.md). | none yet (the Python fixture run only) |
 
 `dafny verify --verification-time-limit 120 kit/*.dfy *.dfy` is the proof; `dafny test
-ehbp_tests.dfy` runs the drivers and `dafny test kit_tests.dfy` the kit's vectors. `dafny/generate.sh` and
-`dafny/generate-events.sh` translate into `generated/` and patch the runtimes
-(`dafny/patch-runtime.py`, [generated.md](generated.md) section 2).
+ehbp/tests.dfy` runs the drivers and `dafny test shared/kit/tests.dfy` the kit's vectors. `build/generate.sh` and
+`build/generate-events.sh` translate into `ports/<lang>/generated/` and patch the runtimes
+(`build/patch-runtime.py`, [generated.md](generated.md) section 2).
 
 ## 1. Purpose and trust boundary
 
 Verified (`dafny verify`, run by the `check-generated` job of
 `.github/workflows/test.yml`):
 
-- `dafny/kit/*.dfy`: hex (`Kit.Hex.DecodeHex`, `EncodeHex`), the
+- `shared/kit/*.dfy`: hex (`Kit.Hex.DecodeHex`, `EncodeHex`), the
   big-endian and ASCII helpers (`Kit.Bytes`), lenient UTF-8
   (`Kit.Utf8.Decode`), the JSON parser (`Kit.Json.ParseJson`, `Escape`) and
   HKDF as a job over HMAC results (`Kit.Hkdf.Job`, `JobStep`).
-- `dafny/ehbp.dfy`: the error codes (`Code`, `CodeString`, `Codes`), the
+- `ehbp/core.dfy`: the error codes (`Code`, `CodeString`, `Codes`), the
   protocol constants (`KemX25519` .. `MaxEmptyReads`), the nonce (`ComputeNonce`, `NonceFor`), the
   key configuration (`ParseConfig`, `MarshalConfig`, `CheckPublicKey`), the
   token (`Token`, `ValidateTokenFields`), the response classifier
   (`Classify`, `ClassifyProblem`, `ClassifyDiscovery`), the origin and
   request guards (`MakeOrigin`, `ValidateRequest`, `DropFraming`).
-- `dafny/ehbp_events.dfy`, module `EHBPEvents`: the client exchange as a
+- `ehbp/events.dfy`, module `EHBPEvents`: the client exchange as a
   pure step function (`Step`), the kit's HKDF job as an action
   (`JobAction`), HPKE base mode over `RandomBytes`, `X25519` and
   `HmacSha256` (`Hpke`, `HpkeStep`), the frame decoder (`Dec`, `Push`,
@@ -71,11 +71,11 @@ Verified (`dafny verify`, run by the `check-generated` job of
   `FormatToken`), the session rules
   (`SessionStore`, `SessionApply`) and the self-check vectors
   (`SelfCheckActions`, `SelfCheckJudge`).
-- `dafny/ehbp_server.dfy`, module `EHBPServer`: the server exchange
+- `ehbp/server.dfy`, module `EHBPServer`: the server exchange
   (`ServerInitial`, `ServerStep`), used by the Go middleware only
-  (`internal/native/server.go`, `identity/middleware.go`).
-- `dafny/spec_rules.dfy`, module `SpecRules`: the normative rules of
-  `SPEC.md` as lemmas over the two machines and the pure functions (section
+  (`ports/go/internal/native/server.go`, `ports/go/identity/middleware.go`).
+- `ehbp/rules.dfy`, module `SpecRules`: the normative rules of
+  `ehbp/SPEC.md` as lemmas over the two machines and the pure functions (section
   3); verified, never translated.
 
 Native and trusted, per language:
@@ -85,8 +85,8 @@ Native and trusted, per language:
 - One HTTP transaction: `send`, `write`, `read`, `close`, and `emitPlaintext` for its caller ([ports.md](ports.md) section 1).
 - A mutex around one `SessionStore` value.
 - The Dafny backends and their runtimes (`generated/{go,js,python,rust,java}`) and the runtime patches of
-  `dafny/patch-runtime.py` ([generated.md](generated.md) section 2).
-- For Swift, the Rust bundle behind the C ABI of `rust/ffi` and the coders
+  `build/patch-runtime.py` ([generated.md](generated.md) section 2).
+- For Swift, the Rust bundle behind the C ABI of `ports/rust/ffi` and the coders
   on both sides of it ([swift-ffi.md](swift-ffi.md)).
 
 Nothing in a port's native files inspects a status code, a header value, a nonce, a
@@ -98,7 +98,7 @@ no port carries that check itself.
 Every backend generates a string rendering for each datatype (Go `String`,
 JS `toString`, Python `__dafnystr__` and `__repr__`, Rust `Debug` and
 `DafnyPrint`, Java `toString`). The patch step (`SECRET_TYPES` in
-`dafny/patch-runtime.py`) rewrites the generated printer of every constructor
+`build/patch-runtime.py`) rewrites the generated printer of every constructor
 that holds key material to `<Module>.<Datatype>.<Ctor>(<redacted>)`:
 `EHBP.Token`; in `EHBPEvents` the `Event` results `RandomResult`,
 `X25519Result`, `HmacResult`, the `Action`s `PublishToken`, `X25519`,
@@ -113,7 +113,7 @@ value cannot expose a secret. Equality and hashing are unchanged.
 
 ## 2. The event model
 
-The declarations of `dafny/ehbp_events.dfy`, verbatim in constructor order
+The declarations of `ehbp/events.dfy`, verbatim in constructor order
 (the order is the wire tag of the C ABI, `docs/swift-ffi.md`):
 
 ```
@@ -165,7 +165,7 @@ with the crypto events and actions mapped one to one (`ToEvent`,
 
 ## 3. Proven properties
 
-Predicates of `dafny/ehbp_events.dfy`, each stated in one sentence:
+Predicates of `ehbp/events.dfy`, each stated in one sentence:
 
 - `EndsExchange(a)`: `Fail`, `Finished`, `Passthrough`, `Discovered` and
   `Close` are the actions that end the exchange. This is not the pump's
@@ -203,7 +203,7 @@ Predicates of `dafny/ehbp_events.dfy`, each stated in one sentence:
   (`PayloadOnlyFromPlaintext`, SPEC 5.2's "at least one byte"); `Dispatch`
   only in `Running` with a payload, `TerminalLast`, and `Inv`.
 
-Lemmas of `dafny/ehbp.dfy`: `CodeStringsAreDistinct`,
+Lemmas of `ehbp/core.dfy`: `CodeStringsAreDistinct`,
 `MarshalParseRoundTrip`; and, ghost only, at the end of the file:
 `ComputeNonceInjective` (`ComputeNonce(base, a) != ComputeNonce(base,
 b)` for `a != b`, through `Kit.Bytes.ByteAtDetermines`: the eight low bytes
@@ -269,7 +269,7 @@ unchanged apart from `expect` positions):
 - Key binding, five named predicates proved by `StepKeyFacts` (per phase:
   `KeyFactsSetup`, `KeyFactsExport`, `KeyFactsUpload`, `KeyFactsResponse`,
   `KeyFactsElsewhere`) and each restated by its own lemma (`StepCtxSetOnce`
-  ..), which `spec_rules.dfy` cites clause by clause: `CtxSetOnce`, `ctx` is
+  ..), which `ehbp/rules.dfy` cites clause by clause: `CtxSetOnce`, `ctx` is
   set once, by `HReady` of this exchange's HPKE setup with `seqNo` 0, and
   afterwards only `Bump`ed; `TokenSetOnce`, the token is set once, when
   published, and is constant while `Exchanging`; `PublishShape`,
@@ -306,7 +306,7 @@ and `OpenFacts` likewise (`SealFactsResponse`, `SealFactsElsewhere`,
 
 ### The ten properties, in plain words
 
-Every `Step` carries `ensures Contract(s, e, r)` ([`ehbp_events.dfy#L628`](../dafny/ehbp_events.dfy#L825)); every `ServerStep` likewise ([`ehbp_server.dfy#L269`](../dafny/ehbp_server.dfy#L434)). The predicates it is built from (`Terminal`, `Ends`, `NoClear`, `ClearsOnce`, `NoEmit`) are at [`ehbp_events.dfy#L95`](../dafny/ehbp_events.dfy#L114). Each property below is stated once, then the lemmas that prove it, then what it means to a reader who does not read Dafny.
+Every `Step` carries `ensures Contract(s, e, r)` ([`ehbp/events.dfy#L628`](../ehbp/events.dfy#L825)); every `ServerStep` likewise ([`ehbp/server.dfy#L269`](../ehbp/server.dfy#L434)). The predicates it is built from (`Terminal`, `Ends`, `NoClear`, `ClearsOnce`, `NoEmit`) are at [`ehbp/events.dfy#L95`](../ehbp/events.dfy#L114). Each property below is stated once, then the lemmas that prove it, then what it means to a reader who does not read Dafny.
 
 **1. Plaintext only after authentication** (SPEC 5.4.1, 4.3)
 - **Property:** a step releases plaintext only when the event it consumed is a successful AEAD open of a response frame in the `Opening` state, and what it releases is that open's plaintext or a chunk `Opening` already held, which in turn came from an earlier successful open (`EmitsOpened`, `ChunksFromOpens`); the server's `Contract` says the same of its request frames (each `EmitPlaintext` carries `e.plaintext` of the successful open) and sets its payload flag only on a non-empty authenticated plaintext (`PayloadOnlyFromPlaintext`).
@@ -320,7 +320,7 @@ Every `Step` carries `ensures Contract(s, e, r)` ([`ehbp_events.dfy#L628`](../da
 
 **3. Nonces never repeat under a key** (SPEC 4.4.1)
 - **Property:** two `AeadSeal` actions (or two `AeadOpen`) in one run under the same key carry different nonces.
-- **Lemma(s):** [`RequestNoncesDistinct` `#L1615`](../dafny/ehbp_events.dfy#L1748), [`ResponseNoncesDistinct` `#L1632`](../dafny/ehbp_events.dfy#L1765), server [`#L754`](../dafny/ehbp_server.dfy#L817), [`#L772`](../dafny/ehbp_server.dfy#L817); built from `ComputeNonceInjective` ([`ehbp.dfy#L586`](../dafny/ehbp.dfy#L583), the nonce is injective in the sequence number for a fixed base), `SealView`/`OpenView` ([`#L1526`](../dafny/ehbp_events.dfy#L1683), each step projected onto the key, base and sequence number it issued), `MarksIncrease` ([`#L1495`](../dafny/ehbp_events.dfy#L1606), the sequence number strictly increases per direction) and `StepInv` ([`#L1421`](../dafny/ehbp_events.dfy#L1550), the invariant `Step` preserves); `Spec_4_4_1_NoncesNeverRepeat`, `Spec_4_4_1_NoncesNeverRepeatOnTheServer`, `Spec_4_4_1_NonceIsBaseXorSequence`, `Spec_4_4_1_SequenceStartsAtZero`, `Spec_6_2_1_SequenceFromZeroPerNonEmptyFrame`.
+- **Lemma(s):** [`RequestNoncesDistinct` `#L1615`](../ehbp/events.dfy#L1748), [`ResponseNoncesDistinct` `#L1632`](../ehbp/events.dfy#L1765), server [`#L754`](../ehbp/server.dfy#L817), [`#L772`](../ehbp/server.dfy#L817); built from `ComputeNonceInjective` ([`ehbp/core.dfy#L586`](../ehbp/core.dfy#L583), the nonce is injective in the sequence number for a fixed base), `SealView`/`OpenView` ([`#L1526`](../ehbp/events.dfy#L1683), each step projected onto the key, base and sequence number it issued), `MarksIncrease` ([`#L1495`](../ehbp/events.dfy#L1606), the sequence number strictly increases per direction) and `StepInv` ([`#L1421`](../ehbp/events.dfy#L1550), the invariant `Step` preserves); `Spec_4_4_1_NoncesNeverRepeat`, `Spec_4_4_1_NoncesNeverRepeatOnTheServer`, `Spec_4_4_1_NonceIsBaseXorSequence`, `Spec_4_4_1_SequenceStartsAtZero`, `Spec_6_2_1_SequenceFromZeroPerNonEmptyFrame`.
 - **Means:** AES-GCM is only safe while no nonce is reused under a key, and the core cannot issue a repeat in either direction on either side.
 
 **4. The two directions use different keys** (SPEC 4.4.1)
@@ -330,22 +330,22 @@ Every `Step` carries `ensures Contract(s, e, r)` ([`ehbp_events.dfy#L628`](../da
 
 **5. Wrong-length or all-zero results are refused**
 - **Property:** a crypto result event of the wrong length (shared secret, HMAC, AEAD output, random bytes), or an all-zero X25519 output (a low-order point, RFC 9180 section 7.1.1), ends the exchange or aborts the upload without issuing further crypto, emitting plaintext, or changing the context or response keys.
-- **Lemma(s):** [`MalformedResultRefused` `#L1693`](../dafny/ehbp_events.dfy#L1825), server [`#L829`](../dafny/ehbp_server.dfy#L892), over `WellFormed` ([`#L1665`](../dafny/ehbp_events.dfy#L1798)).
+- **Lemma(s):** [`MalformedResultRefused` `#L1693`](../ehbp/events.dfy#L1825), server [`#L829`](../ehbp/server.dfy#L892), over `WellFormed` ([`#L1665`](../ehbp/events.dfy#L1798)).
 - **Means:** a buggy or hostile native binding can make the exchange fail, but cannot feed the key schedule a result of the wrong shape; a result of the right shape but the wrong value (a MAC of 32 bytes that is not the HMAC) is what the native primitives are trusted for (section 1).
 
 **6. Key binding across the exchange**
 - **Property:** the request context is created once by the HPKE setup with sequence number 0 and afterwards only advanced; the published token equals this exchange's `(exporterSecret, requestEnc)`; `PublishToken` is the first action of its step and precedes `Send`; the response context is derived once, from the in-flight token and this response's nonce.
-- **Lemma(s):** [`StepKeyFacts` `#L1705`](../dafny/ehbp_events.dfy#L1924), server [`#L843`](../dafny/ehbp_server.dfy#L960), `Spec_7_2_FreshHpkePerExchange`, `Spec_6_1_TokenIsExportAndEnc`, `Spec_6_2_DecryptWithToken`.
+- **Lemma(s):** [`StepKeyFacts` `#L1705`](../ehbp/events.dfy#L1924), server [`#L843`](../ehbp/server.dfy#L960), `Spec_7_2_FreshHpkePerExchange`, `Spec_6_1_TokenIsExportAndEnc`, `Spec_6_2_DecryptWithToken`.
 - **Means:** the keys of a response are tied to the very request that produced them, so a response cannot be replayed against or mixed with another exchange.
 
 **7. Framing is lossless and bounded** (SPEC 4.3)
 - **Property:** the concatenation of encoded frames, split at any chunk boundaries, decodes to exactly those frames in order; a length prefix above the cap is rejected on the prefix; a frame shorter than the tag fails; EOF inside a frame is `FRAMING_TRUNCATED`.
-- **Lemma(s):** [`FramingRoundTrip` `#L1362`](../dafny/ehbp_events.dfy#L1446), `PushAllIsOneShot`, `PushConsecutive`, `Spec_4_3_FramingRoundTrip`, `Spec_4_3_ChunkTooLargeRejectedOnThePrefix`, `Spec_4_3_SenderFramesBounded`, `Spec_6_2_1_PartialFrameRejectedAtEof`, `Spec_4_3_ZeroLengthFrameSkipped`.
+- **Lemma(s):** [`FramingRoundTrip` `#L1362`](../ehbp/events.dfy#L1446), `PushAllIsOneShot`, `PushConsecutive`, `Spec_4_3_FramingRoundTrip`, `Spec_4_3_ChunkTooLargeRejectedOnThePrefix`, `Spec_4_3_SenderFramesBounded`, `Spec_6_2_1_PartialFrameRejectedAtEof`, `Spec_4_3_ZeroLengthFrameSkipped`.
 - **Means:** however the network chops the body, the receiver sees the frames the sender wrote, memory stays bounded by one frame, and a cut-off body is reported rather than silently accepted.
 
 **8. The server dispatches only after authenticated plaintext** (SPEC 5.2, 7.4)
 - **Property:** `Inv` (keys derived and the handler running imply a payload byte authenticated), `Dispatches(r.1) ==> r.0.phase.Running? && r.0.payload`, and `TerminalLast` (a terminal action ends its list, which the pump relies on).
-- **Lemma(s):** `Inv` and `Contract` ([`ehbp_server.dfy#L134`](../dafny/ehbp_server.dfy#L282)), `Spec_7_4_ServerDispatchAfterAuth`, `Spec_5_2_PlaintextBeforeDispatch`, `Spec_5_2_MalformedKeyRejectedBeforeDispatch`, `Spec_5_4_2_422OnlyBeforePlaintext`.
+- **Lemma(s):** `Inv` and `Contract` ([`ehbp/server.dfy#L134`](../ehbp/server.dfy#L282)), `Spec_7_4_ServerDispatchAfterAuth`, `Spec_5_2_PlaintextBeforeDispatch`, `Spec_5_2_MalformedKeyRejectedBeforeDispatch`, `Spec_5_4_2_422OnlyBeforePlaintext`.
 - **Means:** an application handler never runs on a request whose first byte did not authenticate, so forged ciphertext cannot trigger it.
 
 **9. Error responses do not leak the cause** (SPEC 5.4.4)
@@ -360,14 +360,14 @@ Every `Step` carries `ensures Contract(s, e, r)` ([`ehbp_events.dfy#L628`](../da
 
 ### What is not proven
 
-The Dafny backends and runtimes, the runtime patches of `dafny/patch-runtime.py`, the native crypto, the HTTP stacks and the hand-written native files are trusted. `conformance/tools/fixture_check.py` diffs two backends against each other and the harness runs every fixture through every port against the Go oracle; section 1 states the boundary.
+The Dafny backends and runtimes, the runtime patches of `build/patch-runtime.py`, the native crypto, the HTTP stacks and the hand-written native files are trusted. `conformance/tools/fixture_check.py` diffs two backends against each other and the harness runs every fixture through every port against the Go oracle; section 1 states the boundary.
 
 ### SPEC rule to lemma or fixture
 
-Every normative rule of `SPEC.md` that the core decides is a lemma of
-`dafny/spec_rules.dfy`, named `Spec_<section>_<slug>` and documented by the
+Every normative rule of `ehbp/SPEC.md` that the core decides is a lemma of
+`ehbp/rules.dfy`, named `Spec_<section>_<slug>` and documented by the
 sentence it pins; a rule about the native glue or the HTTP stack names the
-fixture of `test-vectors/conformance` or the Dafny test that checks it.
+fixture of `conformance/vectors/conformance` or the Dafny test that checks it.
 `conformance/tools/tests/test_spec_rules.py` checks that every lemma, fixture
 and test named here exists and that every `Spec_*` lemma is listed.
 
@@ -460,9 +460,9 @@ disclosed the cause. `EHBPServer.Answer` now uses one title for every 422;
 `Spec_5_4_4_StableProblemTitle` proves the body and headers do not depend
 on the failure.
 
-Tests (`dafny test ehbp_tests.dfy`, same CI job; all in `ehbp_tests.dfy`,
+Tests (`dafny test ehbp/tests.dfy`, same CI job; all in `ehbp/tests.dfy`,
 so no bundle carries test code): `ConfigRoundTrip`,
-`HexAndMediaType`, `ClassifierPinsTheSpec` (over `ehbp.dfy`);
+`HexAndMediaType`, `ClassifierPinsTheSpec` (over `ehbp/core.dfy`);
 `DeriveAndDecryptEntries`, `JsonStringsAreBoundedAndLinear`,
 `ReferencePrimitivesMatchKnownAnswers`, `HpkeMatchesRfc9180Vector`,
 `JsonParsesTheProtocolDocuments`, `DecoderSplitsAtAnyBoundary`,
@@ -472,15 +472,15 @@ so no bundle carries test code): `ConfigRoundTrip`,
 `ServerTruncatedRequests`, `ServerEmptyResponseCarriesAFrame`. The RFC
 9180 vector is driven through `HpkeStep` with reference HMAC and X25519
 written in Dafny for the tests only, over the reference SHA-256 of
-`dafny/kit_tests.dfy` (`KitTests.Sha256`, the one copy; `ehbp_tests.dfy`
-includes that file, so `dafny test ehbp_tests.dfy` runs the kit's vectors
+`shared/kit/tests.dfy` (`KitTests.Sha256`, the one copy; `ehbp/tests.dfy`
+includes that file, so `dafny test ehbp/tests.dfy` runs the kit's vectors
 as well).
 
 
 ## 4. JSON in the core
 
 The core parses the two JSON documents itself (`ParseJson` in
-`dafny/kit/Json.dfy`, RFC 8259, nesting depth `MaxJsonDepth` = 64; bodies are
+`shared/kit/Json.dfy`, RFC 8259, nesting depth `MaxJsonDepth` = 64; bodies are
 decoded by `Kit.Utf8.Decode`, an invalid byte becoming U+FFFD). Member names are exact
 and case-sensitive; the last duplicate wins (`MemberFrom` searches from the
 end); an invalid `\u` escape fails the document, a lone surrogate decodes to
@@ -488,6 +488,6 @@ U+FFFD (`ParseString`). Decoded strings are kept to `MaxJsonStringChars` =
 1,024 characters (`Keep`): the protocol reads only a URN, a title and two
 hex fields, and the bound keeps parsing linear whatever a server sends
 (`JsonStringsAreBoundedAndLinear`). `ParseProblem`, `ParseToken` and
-`FormatToken` (`ehbp_events.dfy`) are the three functions over it. A port does no JSON work
+`FormatToken` (`ehbp/events.dfy`) are the three functions over it. A port does no JSON work
 and keeps no JSON dependency.
 

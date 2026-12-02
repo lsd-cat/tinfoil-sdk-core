@@ -18,7 +18,7 @@ const engine = (process.argv.find((a) => a.startsWith('--browser=')) || '').spli
 const oracle = process.env.ORACLE_URL || '';
 
 const pageHtml = readFileSync(join(here, 'page.html'));
-const bundle = readFileSync(join(here, '../../../js/dist/browser.js'));
+const bundle = readFileSync(join(here, '../../../ports/js/dist/browser.js'));
 
 const server = http.createServer((req, res) => {
   if (req.url === '/' || req.url === '/index.html') {

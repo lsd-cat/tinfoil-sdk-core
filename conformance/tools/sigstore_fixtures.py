@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Materialize the `sigstore` fixture family (test-vectors/sigstore/).
+"""Materialize the `sigstore` fixture family (conformance/vectors/sigstore/).
 
 Sources: the sigstore-conformance suite (test/assets/bundle-verify), the
 production trusted root as vendored by sigstore-go (examples/
@@ -39,7 +39,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "test-vectors" / "sigstore"
+OUT = ROOT / "conformance/vectors" / "sigstore"
 SCHEMA = ROOT / "conformance" / "schema" / "sigstore-fixture.schema.json"
 
 V03 = "application/vnd.dev.sigstore.bundle.v0.3+json"

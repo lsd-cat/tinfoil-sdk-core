@@ -5,9 +5,9 @@ casing = "snake"  # a core name as a member: parse_config
 comment = "#"
 end_gap = ""
 files = dict(
-    core="python/src/ehbp/core.py",
-    errors="python/src/ehbp/errors.py",
-    protocol="python/src/ehbp/protocol.py",
+    core="ports/python/src/ehbp/core.py",
+    errors="ports/python/src/ehbp/errors.py",
+    protocol="ports/python/src/ehbp/protocol.py",
 )
 region_indent = {}
 

@@ -118,9 +118,9 @@ def test_an_op_with_the_wrong_arity_fails(monkeypatch):
 
 
 def test_error_codes_and_consts_from_the_core():
-    codes = dd.code_strings((ROOT / "dafny/ehbp.dfy").read_text())
+    codes = dd.code_strings((ROOT / "ehbp/core.dfy").read_text())
     assert codes[0] == ("InvalidKeyConfig", "INVALID_KEY_CONFIG") and len(codes) == 15
-    k = dd.const_values(dd.parse_files([ROOT / "dafny/ehbp.dfy"]))
+    k = dd.const_values(dd.parse_files([ROOT / "ehbp/core.dfy"]))
     assert k["KeysPath"] == '"/.well-known/hpke-keys"' and k["RequestFrameBytes"] == "65536"
 
 

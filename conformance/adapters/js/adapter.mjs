@@ -3,7 +3,7 @@
 // Reads one fixture on stdin, runs it through the public ehbp API, prints one
 // normalized result. All native-error translation lives in mapError.
 
-import { Transport, core, discover, codeOf, selfCheck } from '../../../js/dist/esm/index.js';
+import { Transport, core, discover, codeOf, selfCheck } from '../../../ports/js/dist/esm/index.js';
 import { spawnSync } from 'node:child_process';
 
 // Node caps response headers at 16 KiB; the oracle sends larger ones to probe

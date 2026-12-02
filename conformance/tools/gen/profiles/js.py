@@ -5,9 +5,9 @@ casing = "camel"  # a core name as a member: parseConfig
 comment = "//"
 end_gap = ""
 files = dict(
-    core="js/src/core.ts",
-    errors="js/src/errors.ts",
-    protocol="js/src/protocol.ts",
+    core="ports/js/src/core.ts",
+    errors="ports/js/src/errors.ts",
+    protocol="ports/js/src/protocol.ts",
 )
 region_indent = {"core": "  "}
 

@@ -73,10 +73,10 @@ a difference is a finding.
 
 | language | dir | run | toolchain here |
 | --- | --- | --- | --- |
-| Go | `go/` | built binary | yes |
-| Python | `python/` | `.venv` python | yes |
-| JavaScript (Node) | `js/` | built `dist` | yes |
-| Swift | `swift/` | built binary | yes |
-| Kotlin | `kotlin/` | `installDist` launcher (Gradle build in `kotlin/`) | yes |
-| Rust | `rust/` | cargo binary | CI only (no local toolchain) |
+| Go | `ports/go/internal/conformance/adapter/` | built binary | yes |
+| Python | `ports/python/` | `.venv` python | yes |
+| JavaScript (Node) | `ports/js/` | built `dist` | yes |
+| Swift | `ports/swift/` | built binary | yes |
+| Kotlin | `ports/kotlin/` | `installDist` launcher (Gradle build in `ports/kotlin/`) | yes |
+| Rust | `ports/rust/` | cargo binary | CI only (no local toolchain) |
 | JavaScript (browser) | `js-browser/` | Playwright page | Step 6 |

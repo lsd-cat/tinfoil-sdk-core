@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Runs dafny/fixtures.dfy through the Go and Python backends and checks that
-both print the same bytes and that the committed test-vectors/conformance
+"""Runs ehbp/fixtures.dfy through the Go and Python backends and checks that
+both print the same bytes and that the committed conformance/vectors/conformance
 files match: the cross-runtime check of the fixture program. Exit 1 on a
-difference. Regenerate with dafny/gen-fixtures.sh. Not part of
+difference. Regenerate with build/gen-fixtures.sh. Not part of
 check.py: the Go backend takes about ten seconds to build and run."""
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DFY = ROOT / "dafny/fixtures.dfy"
+DFY = ROOT / "ehbp/fixtures.dfy"
 
 
 def emit(target: str) -> dict[str, str]:
@@ -51,9 +51,9 @@ def main() -> int:
         print("fixture_check: FAIL the Go and Python backends print different fixtures")
         ok = False
     for name, text in outs["py"].items():
-        path = ROOT / "test-vectors/conformance" / f"{name}.json"
+        path = ROOT / "conformance/vectors/conformance" / f"{name}.json"
         if not path.exists() or path.read_text() != text:
-            print(f"fixture_check: FAIL {path.relative_to(ROOT)} drifts from dafny/fixtures.dfy; run dafny/gen-fixtures.sh")
+            print(f"fixture_check: FAIL {path.relative_to(ROOT)} drifts from ehbp/fixtures.dfy; run build/gen-fixtures.sh")
             ok = False
     print(f"fixture_check: {'ok' if ok else 'FAIL'} {len(outs['py'])} families, go == py == committed" if ok else "")
     return 0 if ok else 1

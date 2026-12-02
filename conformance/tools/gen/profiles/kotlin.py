@@ -5,9 +5,9 @@ casing = "camel"  # a core name as a member: parseConfig
 comment = "//"
 end_gap = ""
 files = dict(
-    core="kotlin/src/main/kotlin/sh/tinfoil/ehbp/Core.kt",
-    errors="kotlin/src/main/kotlin/sh/tinfoil/ehbp/protocol/Errors.kt",
-    protocol="kotlin/src/main/kotlin/sh/tinfoil/ehbp/protocol/Protocol.kt",
+    core="ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Core.kt",
+    errors="ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/protocol/Errors.kt",
+    protocol="ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/protocol/Protocol.kt",
 )
 region_indent = {"core": "    "}
 

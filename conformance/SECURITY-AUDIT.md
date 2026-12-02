@@ -1,6 +1,6 @@
 # EHBP security audit notes
 
-Scope: `SPEC.md`, the Go server/client, JavaScript, Python, Rust, Swift, and the
+Scope: `ehbp/SPEC.md`, the Go server/client, JavaScript, Python, Rust, Swift, and the
 conformance harness. This change intentionally adds detection only. It does not
 modify a production client, server, or the wire protocol.
 
@@ -31,7 +31,7 @@ The handler running is reported as a divergence.
 
 ### High — Swift URL concatenation permits authority confusion
 
-`swift/Sources/EHBP/Client.swift` constructs a URL with `baseURL + path`. A path
+`ports/swift/Sources/EHBP/Client.swift` constructs a URL with `baseURL + path`. A path
 such as `@attacker.invalid/x` turns `http://configured.example` into
 `http://configured.example@attacker.invalid/x`; the configured host becomes
 userinfo and the request authority becomes attacker-controlled. Caller headers

@@ -1,6 +1,6 @@
-"""A parser for the declarations of the Dafny core (dafny/ehbp.dfy,
-dafny/ehbp_events.dfy) and the vendored Std modules it builds on
-(dafny/std): datatypes with their constructor and field order (a datatype's
+"""A parser for the declarations of the Dafny core (ehbp/core.dfy,
+ehbp/events.dfy) and the vendored Std modules it builds on
+(shared/std): datatypes with their constructor and field order (a datatype's
 member block is skipped),
 type aliases (a subset type keeps its base), newtypes, generic types, the
 signatures of functions and predicates, typed consts (a const is a nullary

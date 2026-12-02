@@ -1,3 +1,0 @@
-# generate-events.sh writes the JS bundle with a package.json; installing it is local only.
-js/node_modules/
-__pycache__/

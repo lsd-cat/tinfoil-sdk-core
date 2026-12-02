@@ -1,8 +1,8 @@
 // swift-tools-version:5.9
 import PackageDescription
 
-// EHBPCore is the verified Dafny core behind a C ABI (rust/ffi), packaged as
-// an xcframework by swift/build-core.sh; run it before building. Release
+// EHBPCore is the verified Dafny core behind a C ABI (ports/rust/ffi), packaged as
+// an xcframework by ports/swift/build-core.sh; run it before building. Release
 // builds attach the xcframework to the GitHub release and pin its checksum
 // here (docs/swift-ffi.md).
 let package = Package(
@@ -22,17 +22,17 @@ let package = Package(
     targets: [
         .binaryTarget(
             name: "EHBPCore",
-            path: "swift/EHBPCore.xcframework"
+            path: "ports/swift/EHBPCore.xcframework"
         ),
         .target(
             name: "EHBP",
             dependencies: ["EHBPCore"],
-            path: "swift/Sources/EHBP"
+            path: "ports/swift/Sources/EHBP"
         ),
         .testTarget(
             name: "EHBPTests",
             dependencies: ["EHBP"],
-            path: "swift/Tests/EHBPTests"
+            path: "ports/swift/Tests/EHBPTests"
         )
     ]
 )

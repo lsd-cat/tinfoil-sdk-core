@@ -14,7 +14,7 @@ lemma references (resolved with `conformance/tools/gen/prune.py`'s parser), the 
 its body collapsed, the residual (the fixture the rule table names, plus native lines that
 the `RESIDUAL` patterns in `build.py` locate) and the fixtures citing the rule number; one
 page per port; conformance. EHBP's rules are the rows of `docs/core.md`'s rule table,
-numbered `section.k` in table order (`SPEC.md` numbers sections, not rules); the Sigstore
+numbered `section.k` in table order (`ehbp/SPEC.md` numbers sections, not rules); the Sigstore
 and verifier rules are the `S.T.N` paragraphs of their specifications. A rule with no lemma,
 test or fixture says "not yet proved". Source links pin the commit the site was built from.
 

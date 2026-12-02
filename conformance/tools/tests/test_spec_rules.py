@@ -5,7 +5,7 @@ import re
 import check
 from gen import ROOT
 
-RULES = (ROOT / "dafny/spec_rules.dfy").read_text()
+RULES = (ROOT / "ehbp/rules.dfy").read_text()
 LEMMAS = set(re.findall(r"^\s*lemma\s+(?:\{:[^}]*\}\s*)*(Spec_\w+)", RULES, re.M))
 ROWS = check.spec_rows()
 

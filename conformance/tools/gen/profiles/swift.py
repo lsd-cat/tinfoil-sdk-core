@@ -7,8 +7,8 @@ casing = "camel"  # a core name as a member: parseConfig
 comment = "//"
 end_gap = ""
 files = dict(
-    core="swift/Sources/EHBP/Core.swift",
-    ffi="swift/Sources/EHBP/Core.swift",
+    core="ports/swift/Sources/EHBP/Core.swift",
+    ffi="ports/swift/Sources/EHBP/Core.swift",
 )
 region_indent = {"core": "    "}
 

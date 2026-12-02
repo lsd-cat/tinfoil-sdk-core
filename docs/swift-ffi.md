@@ -1,10 +1,10 @@
 # The Swift SDK over the C ABI
 
 Swift has no Dafny backend. Its core is the Rust bundle of
-`dafny/ehbp_events.dfy` (`generated/rust`, the same crate the Rust SDK
-links) behind a six-function C ABI in `rust/ffi` (`ehbp-ffi`, cdylib and
-staticlib), packaged as `swift/EHBPCore.xcframework` by `swift/build-core.sh`.
-The Swift native files (`swift/Sources/EHBP/Native/`, pump included) have the
+`ehbp/events.dfy` (`ports/rust/generated`, the same crate the Rust SDK
+links) behind a six-function C ABI in `ports/rust/ffi` (`ehbp-ffi`, cdylib and
+staticlib), packaged as `ports/swift/EHBPCore.xcframework` by `ports/swift/build-core.sh`.
+The Swift native files (`ports/swift/Sources/EHBP/Native/`, pump included) have the
 layout of [ports.md](ports.md) section 1 and drive the core through `Core.swift`:
 the generated types and coders (`ffi` region), the hand-written `CoreState`,
 the generated `Core` enum of op wrappers (`core` region) and the hand-written
@@ -35,10 +35,10 @@ from one.
 ## Encoding
 
 Big-endian, length-prefixed, no alignment. Both sides' coders are rendered
-from the Dafny datatype declarations of `dafny/ehbp.dfy`,
-`dafny/ehbp_events.dfy` and `dafny/kit/Hex.dfy` by `python3 conformance/tools/gen.py ffi` into the
-`ffi:begin`..`ffi:end` region of `rust/ffi/src/lib.rs` and
-`swift/Sources/EHBP/Core.swift`; `gen.py --check ffi` is the drift gate
+from the Dafny datatype declarations of `ehbp/core.dfy`,
+`ehbp/events.dfy` and `shared/kit/Hex.dfy` by `python3 conformance/tools/gen.py ffi` into the
+`ffi:begin`..`ffi:end` region of `ports/rust/ffi/src/lib.rs` and
+`ports/swift/Sources/EHBP/Core.swift`; `gen.py --check ffi` is the drift gate
 (`check.py generated` runs it). Nothing about a type's wire form is typed by
 hand, so adding a constructor or a field to a datatype regenerates both sides
 in lockstep. The rules the generator applies:
@@ -94,13 +94,13 @@ step the 50 000-deep problem body from a 512 KiB thread.
 
 ## Build and release
 
-`swift/build-core.sh` runs `cargo build --release` in `rust/ffi` for every
+`ports/swift/build-core.sh` runs `cargo build --release` in `ports/rust/ffi` for every
 Apple target rustup has installed (macOS always; arm64 and x86_64 are lipo'd
 when both are present; iOS device and simulator slices only if their targets
 are installed; it never installs one), assembles the xcframework by hand (no
 Xcode needed: an `Info.plist` and one `libehbp_ffi.a` plus `Headers/ehbp.h`
-and a module map per slice) and writes it to `swift/EHBPCore.xcframework`,
-which `swift/.gitignore` keeps out of the tree. `Package.swift` declares it as the
+and a module map per slice) and writes it to `ports/swift/EHBPCore.xcframework`,
+which `ports/swift/.gitignore` keeps out of the tree. `Package.swift` declares it as the
 `EHBPCore` binary target the `EHBP` target depends on, by local path; the
 conformance harness runs the script before building the Swift adapter.
 

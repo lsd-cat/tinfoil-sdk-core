@@ -49,10 +49,10 @@ The suite splits the protocol into three surfaces.
 ## Layout
 
 ```
-test-vectors/conformance/*.json     fixtures (source of truth)
+conformance/vectors/conformance/*.json     fixtures (source of truth)
 docs/errors.md                      canonical error enum
 conformance/schema/*.schema.json    result and fixture formats
-conformance/server/                 Go oracle server
+ports/go/internal/conformance/oracle/                 Go oracle server
 conformance/adapters/{go,js,python,rust,swift,kotlin}/   CLI runners (public API only)
 conformance/adapters/js-browser/    Playwright page (Chromium and Firefox batch runners)
 conformance/harness/                orchestrator: run, collect, diff, report
@@ -114,14 +114,14 @@ Normative. A change that weakens one MUST be rejected.
 
 The fixture families that need no crypto (`config`, `e2e`, `shape`,
 `client-api`, `server-security`) are one Dafny program over the core,
-`dafny/fixtures.dfy`, printed through the kit's `Escape` (`dafny/kit/Json.dfy`).
-`dafny/gen-fixtures.sh` writes `test-vectors/conformance/<family>.json`
+`ehbp/fixtures.dfy`, printed through the kit's `Escape` (`shared/kit/Json.dfy`).
+`build/gen-fixtures.sh` writes `conformance/vectors/conformance/<family>.json`
 from it and `crypto.json` from `conformance/tools/gen_fixtures.py`, which
 seals frames natively. `conformance/tools/fixture_check.py` runs the
 program on the Go and Python backends and fails when their output differs
 or the committed files drift; it is not part of `check.py`.
 `conformance/tools/gen_fixtures.py` seals the crypto family with the ehbp
-Python package. Regenerate every family with `dafny/gen-fixtures.sh`.
+Python package. Regenerate every family with `build/gen-fixtures.sh`.
 
 ## Operations
 
@@ -204,7 +204,7 @@ on two checkouts (`--tree <path> --label <name>`) to compare them.
 
 ## The sigstore family
 
-`test-vectors/sigstore/{upstream,tinfoil}.json` carry Sigstore bundle
+`conformance/vectors/sigstore/{upstream,tinfoil}.json` carry Sigstore bundle
 verification cases in the shape of
 `conformance/schema/sigstore-fixture.schema.json`: one `sigstore_verify`
 operation per case with the exact bundle and trusted-root bytes (base64, so a
@@ -213,7 +213,7 @@ SHA-256 (`digest_hex`; every source artifact is under 200 bytes and no case
 needs the bytes), the policy of SPEC 3.5 (`identity` or `keys`, thresholds,
 `subject_selector`, optional `now`) and `expect` with a code of SPEC section 6.
 Trusted roots used by more than one fixture are stored once under
-`test-vectors/sigstore/roots/` and named by `trusted_root_ref`; the rest are
+`conformance/vectors/sigstore/roots/` and named by `trusted_root_ref`; the rest are
 inline. The adapter resolves the reference and must not special-case ids.
 
 Sources (`conformance/tools/sigstore_fixtures.py` records the commits):

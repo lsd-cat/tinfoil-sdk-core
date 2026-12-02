@@ -5,10 +5,10 @@ casing = "snake"  # a core name as a member: parse_config
 comment = "//"
 end_gap = ""
 files = dict(
-    core="rust/src/core.rs",
-    errors="rust/src/error.rs",
-    protocol="rust/src/protocol.rs",
-    ffi="rust/ffi/src/lib.rs",
+    core="ports/rust/src/core.rs",
+    errors="ports/rust/src/error.rs",
+    protocol="ports/rust/src/protocol.rs",
+    ffi="ports/rust/ffi/src/lib.rs",
 )
 region_indent = {}
 

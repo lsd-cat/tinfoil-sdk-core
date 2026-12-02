@@ -2,89 +2,79 @@
 
 Notes for AI agents and contributors working in this repository.
 
+## Layout
+
+Read [`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md) first. It is the reading order of the repository.
+
+| Directory | What it holds |
+| --- | --- |
+| `shared/std/`, `shared/kit/` | the vendored Dafny standard library and the kit every core includes |
+| `ehbp/` | the EHBP specification and its verified core |
+| `sigstore/` | the Sigstore specification and its verified core |
+| `verifier/` | the attestation verification specification; its core comes later |
+| `build/` | the scripts that translate the cores and patch the runtimes |
+| `ports/<lang>/` | one port per language: go, python, js, rust, kotlin, swift |
+| `ports/<lang>/generated/` | the Dafny output, gitignored; CI generates it |
+| `conformance/` | the adapters, the harness, the fixtures (`vectors/`), the generators and the gate (`tools/`) |
+| `docs/` | the design documents and the site builder |
+
+The Go oracle and the Go adapter live in `ports/go/internal/conformance/`. They need `internal/native`, which Go exposes only inside the module.
+
+## Generated code
+
+What is derived from a machine-readable source is generated. Everything else is committed code with a check.
+
+`ports/<lang>/generated/` is never committed. Run `./build/generate.sh && ./build/generate-events.sh` after a checkout and after a `.dfy` change.
+The error files, the `core` regions and the FFI coders are rendered by `python3 conformance/tools/gen.py [--check] [target ...]`.
+Never edit a region between `:begin` and `:end` markers, or a file whose header says "do not edit".
+Spellings live in `conformance/tools/gen/profiles/<lang>.py`, templates in `conformance/tools/gen/templates/<lang>/`.
+`docs/generated.md` describes all of it, including how to add a language.
+
+## Gates
+
+Keep every one green after a change. CI runs them (`.github/workflows/ci.yml`).
+
+```
+dafny verify --verification-time-limit 120 shared/kit/*.dfy ehbp/*.dfy sigstore/*.dfy
+dafny test ehbp/tests.dfy && dafny test shared/kit/tests.dfy && dafny test sigstore/tests.dfy
+./build/generate.sh --no-verify && ./build/generate-events.sh --no-verify
+python3 conformance/tools/check.py              # layout, bindings, budgets, actions, operations, api, generated, docs, rules, dead
+python3 conformance/tools/fixture_check.py      # the fixture program on two backends against the committed vectors
+conformance/.venv/bin/python conformance/tools/sigstore_run.py
+conformance/.venv/bin/python -m pytest conformance/tools/tests -q
+(cd ports/go && go test -race ./...) ; (cd ports/js && npm test) ; pytest ports/python/tests
+(cd ports/rust && cargo test) ; (cd ports/rust/ffi && cargo test) ; (cd ports/kotlin && ./gradlew -PnoAndroid test)
+./ports/swift/build-core.sh && swift test
+python3 conformance/harness/run.py --adapter go --adapter python --adapter js --adapter rust --adapter swift --adapter kotlin --adapter js-chromium
+```
+
+`check.py docs` fails when a document under `docs/` names a file that does not exist.
+`check.py rules` fails when the rule table of `docs/core.md` and `ehbp/rules.dfy` disagree.
+
 ## Updating the version
 
-This project publishes clients in several languages, and a few of them declare
-their version in-tree. **Always bump the version with the helper script** so
-every place stays in lockstep instead of editing files by hand:
+Four ports declare their version in-tree. Always bump with the helper script:
 
 ```sh
 ./scripts/bump-version.sh <new-version>    # e.g. ./scripts/bump-version.sh 0.2.1
 ```
 
-The script updates every in-tree version and keeps the lockfiles in sync:
+| Client | Files updated |
+| --- | --- |
+| JavaScript | `ports/js/package.json`, `ports/js/package-lock.json` |
+| Python | `ports/python/pyproject.toml`, `ports/python/src/ehbp/__init__.py` (`__version__`) |
+| Rust | `ports/rust/Cargo.toml`, `ports/rust/Cargo.lock` |
+| Kotlin | `ports/kotlin/build.gradle.kts`, `ports/kotlin/README.md` (install snippet) |
 
-| Client     | Files updated                                                          |
-| ---------- | --------------------------------------------------------------------- |
-| JavaScript | `js/package.json`, `js/package-lock.json`                             |
-| Python     | `python/pyproject.toml`, `python/src/ehbp/__init__.py` (`__version__`) |
-| Rust       | `rust/Cargo.toml`, `rust/Cargo.lock`                                   |
-| Kotlin     | `kotlin/build.gradle.kts`, `kotlin/README.md` (install snippet)        |
+The JavaScript lockfile is updated through `npm`. Without `npm` the script bumps `package.json` and asks you to run `npm install --package-lock-only`.
 
-The JavaScript lockfile is updated through `npm`; if `npm` is not installed the
-script bumps `package.json` and tells you to run `npm install --package-lock-only`
-to finish syncing the lockfile.
-
-**Go** and **Swift** have no version to edit — they are released purely by the
-git tag, so creating the `v<new-version>` tag is what ships them. **Kotlin** is
-served by JitPack from the same tag (`jitpack.yml` builds `kotlin/`); the
-`Reproducible build` workflow then checks JitPack's jar against a clean build.
+Go and Swift are versioned by the git tag alone. Kotlin is served by JitPack from the same tag (`jitpack.yml` builds `ports/kotlin/`).
 
 ### Release steps
 
 1. `./scripts/bump-version.sh <new-version>`
-2. Review `git diff` — only version lines should change.
+2. Review `git diff`: only version lines should change.
 3. Commit: `chore: bump version to v<new-version>`
 4. Tag and push: `git tag v<new-version> && git push origin v<new-version>`
 
 Keep all client versions aligned with the git tag.
-
-## Layout
-
-Read [`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md) first; it is the reading
-order of the repository and names the file behind every claim.
-
-| Directory | What it holds |
-| --- | --- |
-| `SPEC.md`, `docs/` | the protocol; then `WALKTHROUGH.md`, `core.md` (the Dafny core and proofs), `ports.md` (native glue, pump, API surface), `generated.md`, `swift-ffi.md`, `conformance.md`, `errors.md` |
-| `dafny/` | the six Dafny sources and the scripts `generate.sh`, `generate-events.sh`, `gen-fixtures.sh`, `patch-runtime.py`; nothing generated lives here |
-| `generated/` | every Dafny translation (`go`, `js`, `python`, `rust`, `java`), committed; **never edited by hand**, regenerated by the `dafny/` scripts, drift-checked by CI |
-| `client/`, `identity/`, `internal/native/`, `protocol/`, `cmd/` | the Go port (client, server, native glue, generated codes and constants, examples) |
-| `python/`, `js/`, `rust/`, `kotlin/`, `swift/` | the other ports, each with the same role files: `native/{crypto,http,session,pump}`, `client`, `core`, `errors`, `protocol` (`docs/ports.md` section 4) |
-| `rust/ffi/` | the C ABI over the Rust bundle that Swift links |
-| `conformance/` | the Go oracle (`server/`), the adapters, the harness, the generators and gate (`tools/`), the result schemas |
-| `test-vectors/conformance/` | the fixtures, generated by `dafny/gen-fixtures.sh` |
-
-## Generated code
-
-The rule: what is derived from a machine-readable source is generated;
-everything else is committed code with a check. `generated/` is the Dafny
-output and is never edited: change the `.dfy` source, run
-`./dafny/generate.sh && ./dafny/generate-events.sh`, commit the result. The
-error files, the `core` accessor regions and the Swift/Rust FFI coders are
-rendered by `python3 conformance/tools/gen.py [--check] [target ...]` from
-the Dafny declarations; never edit a region between `:begin` and `:end`
-markers or a file whose header says "do not edit". Per-language spellings
-live in `conformance/tools/gen/profiles/<lang>.py`, the code in
-`conformance/tools/gen/templates/<lang>/` (Jinja; `pip install jinja2`).
-The native files, shims and conformance adapters are written by hand (older text called the native glue a residue).
-`docs/generated.md` describes all of it, including how to add a language.
-
-## Gates
-
-Keep every one green after a change; CI runs them (`.github/workflows/test.yml`
-and `conformance.yml`):
-
-```
-cd dafny && dafny verify --verification-time-limit 120 ehbp.dfy ehbp_events.dfy ehbp_server.dfy ehbp_tests.dfy fixtures.dfy spec_rules.dfy && dafny test ehbp_tests.dfy
-./dafny/generate.sh --no-verify && ./dafny/generate-events.sh --no-verify   # git status must stay clean
-python3 conformance/tools/check.py              # layout, bindings, budgets, actions, operations, api, generated, docs, rules
-python3 conformance/tools/fixture_check.py      # the fixture program on two backends against the committed vectors
-conformance/.venv/bin/python -m pytest conformance/tools/tests -q
-go test -race ./... ; (cd js && npm test) ; pytest python/tests ; (cd rust && cargo test) ; (cd rust/ffi && cargo test) ; (cd kotlin && ./gradlew test) ; ./swift/build-core.sh && swift test
-python3 conformance/harness/run.py --adapter go --adapter python --adapter js --adapter rust --adapter swift --adapter kotlin --adapter js-chromium
-```
-
-Document paths are checked too: `check.py docs` fails when a document under
-`docs/` names a file that does not exist, and `check.py rules` when the SPEC
-rule table of `docs/core.md` and `dafny/spec_rules.dfy` disagree.

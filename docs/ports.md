@@ -14,10 +14,10 @@ Four files in a directory named `native` in every port (`NATIVE` in
 `conformance/tools/check.py`), one per object plus the pump, with the same
 declarations in the same order (`CANONICAL`; names compared with case and
 underscores removed). The first three implement the three Dafny traits of
-`ehbp_events.dfy` where the backend has traits (Go, Python, Kotlin); the
+`ehbp/events.dfy` where the backend has traits (Go, Python, Kotlin); the
 others keep the same names as plain types:
 
-| File | Trait (`ehbp_events.dfy`) | Declarations, in order | What it is |
+| File | Trait (`ehbp/events.dfy`) | Declarations, in order | What it is |
 | --- | --- | --- | --- |
 | `crypto` | `Crypto`: `X25519`, `HmacSha256`, `AeadSeal`, `AeadOpen`, `RandomBytes` | `x25519`, `hmacSha256`, `aeadSeal`, `aeadOpen`, `randomBytes` | one native call each, bytes in, bytes out; then the trait methods, one conversion and one binding call each |
 | `http` | `Http`: `Send`, `Write`, `Read`, `Close`, `EmitPlaintext` | `send`, `write`, `read`, `close` | the only block holding native state: one `Http` per request or discovery with its request and response handles, body readers and outcome; `read` and `close` dispatch on the `Stream` tag, `write` on the `BodyEnd` tag. `EmitPlaintext` is here because the plaintext goes to the caller of this exchange |
@@ -25,13 +25,13 @@ others keep the same names as plain types:
 | `pump` | – | `perform` (JavaScript, Rust, Swift only), `run`; `seq`, `bytes`, `str`, `string`, `headerSeq`, `headerPairs`; `code`, `error` | section 2; the conversions at the runtime boundary only; the mapping from the core's `CodeString`, no table of strings |
 
 Nothing in `native` is rendered. The directories and line budgets per file
-(`NATIVE` in `check.py`): `internal/native/` (Go, package `native`; `server.go`
+(`NATIVE` in `check.py`): `ports/go/internal/native/` (Go, package `native`; `server.go`
 beside the four is the server, section 4) crypto 120, http 170, session 60,
-pump 225; `python/src/ehbp/native/` crypto 90, http 125, session 60, pump 155;
-`js/src/native/` crypto 60, http 150, session 50, pump 195; `rust/src/native/`
+pump 225; `ports/python/src/ehbp/native/` crypto 90, http 125, session 60, pump 155;
+`ports/js/src/native/` crypto 60, http 150, session 50, pump 195; `ports/rust/src/native/`
 (`mod.rs` declares the four) crypto 90, http 165, session 90, pump 280;
-`kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/` (`Crypto.kt` ..) crypto 75,
-http 165, session 50, pump 160; `swift/Sources/EHBP/Native/` (`Crypto.swift`
+`ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/` (`Crypto.kt` ..) crypto 75,
+http 165, session 50, pump 160; `ports/swift/Sources/EHBP/Native/` (`Crypto.swift`
 ..) crypto 50, http 170, session 40, pump 185. Swift has no `seq`, `bytes`,
 `str`, `string`: bytes and strings cross the FFI as they are.
 
@@ -47,8 +47,8 @@ caller chunks since the runtime holds a chunk as a list of ints), JS 64 KiB
 (`ReadChunkBytes` in `http.ts`), Kotlin 64 KiB (`readChunk` in `Http.kt`),
 Rust and Swift the transport's own chunks (`read` in `http.rs`,
 `Http.swift`). The core seals at most `RequestFrameBytes` (64 KiB,
-`ehbp.dfy`) per frame and refuses a chunk of 2^32 bytes or more
-(`MaxReadBytes`, `ehbp_events.dfy`).
+`ehbp/core.dfy`) per frame and refuses a chunk of 2^32 bytes or more
+(`MaxReadBytes`, `ehbp/events.dfy`).
 
 
 ## 2. The pump
@@ -74,7 +74,7 @@ run(first):
 ```
 
 `Perform(c: Crypto, h: Http, s: Session, a: Action): Performed` in
-`dafny/ehbp_events.dfy` is the dispatch: `KindOf` matches every `Action`
+`ehbp/events.dfy` is the dispatch: `KindOf` matches every `Action`
 constructor to the object that performs it (`KCrypto`, `KHttp`, `KSession`,
 or `KTerminal` for the loop's), and `PerformCrypto`, `PerformHttp` and
 `PerformSession` each call the trait method of the same name and wrap the
@@ -115,7 +115,7 @@ shape with `Option<SEvent>` as its result.
 `stream` is `RequestBody` (the caller's body) or `ResponseBody` (the native
 response); `end` is `More`, `Last` (the upload ends after `d`) or
 `Aborted(code)` (the upload fails with that code). The terminal set above is
-the pump's; the core's `EndsExchange` (`ehbp_events.dfy`) differs by design:
+the pump's; the core's `EndsExchange` (`ehbp/events.dfy`) differs by design:
 `Done` starts the decrypted body and does not end the exchange, and
 `Close(ResponseBody)`, the last action of a `CallerClose` step, does.
 `Ending` proves that a step which ends the exchange puts `ClearToken`
@@ -156,7 +156,7 @@ spelled `Discover`, `Config`, `PublicKey` in the language's casing; the
 discover *function* keeps the verb, so Go, where both are package-level,
 spells the KeySource form `Discovered()`:
 
-| Member | Go (`client/client.go`, `core.go`) | Python (`python/src/ehbp/client.py`, `core.py`) | JavaScript (`js/src/client.ts`, `core.ts`) | Rust (`rust/src/client.rs`, `core.rs`, `lib.rs`) | Kotlin (`kotlin/.../client/Client.kt`, `Core.kt`) | Swift (`swift/Sources/EHBP/Client.swift`, `Core.swift`) |
+| Member | Go (`ports/go/client/client.go`, `core.go`) | Python (`ports/python/src/ehbp/client.py`, `core.py`) | JavaScript (`ports/js/src/client.ts`, `core.ts`) | Rust (`ports/rust/src/client.rs`, `core.rs`, `lib.rs`) | Kotlin (`ports/kotlin/.../client/Client.kt`, `Core.kt`) | Swift (`ports/swift/Sources/EHBP/Client.swift`, `Core.swift`) |
 | --- | --- | --- | --- | --- | --- | --- |
 | constructor | `client.New(server, keys, opts...)` | `Client(server, keys, http_client=)` | `await Transport.create(server, keys, options?)`; `new Transport(server, resolvedKeys, options?)` | `Client::new(server, keys, http_client).await` | `Transport(server, keys, httpClient)` | `try await EHBPClient(server:keys:session:)` |
 | KeySource: discover | `client.Discovered()` | `Discover` | `{ discover: true }` | `KeySource::Discover` | `KeySource.Discover` | `.discover` |
@@ -180,10 +180,10 @@ compared by opening the same file in both: the four `native` files (sections
 1 and 2), `client` (section 3, the shim), `core` (the test accessor: the
 generated `core` region plus the hand-written exchange helpers and native
 token type), `errors` and `protocol` (generated whole, [generated.md](generated.md)
-section 1). Go adds the server (`identity/`, `internal/native/server.go`);
-JavaScript keeps the typed view of the Dafny bundle in `js/src/bundle.ts`,
+section 1). Go adds the server (`ports/go/identity/`, `ports/go/internal/native/server.go`);
+JavaScript keeps the typed view of the Dafny bundle in `ports/js/src/bundle.ts`,
 which for Swift is the `ffi` region of `Core.swift`; Kotlin's public token
-type stays in `kotlin/src/main/kotlin/sh/tinfoil/ehbp/identity/Identity.kt`
+type stays in `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/identity/Identity.kt`
 because its package name is API. The table with every path is in
 [WALKTHROUGH.md](WALKTHROUGH.md) section 5; `NATIVE` and `ROLES` in
 `conformance/tools/check.py` are the lists `check.py layout` fails on.

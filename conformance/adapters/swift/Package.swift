@@ -10,7 +10,7 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "ehbp-adapter",
-            dependencies: [.product(name: "EHBP", package: "encrypted-http-body-protocol")]
+            dependencies: [.product(name: "EHBP", package: "tinfoil-sdk-core")]
         )
     ]
 )

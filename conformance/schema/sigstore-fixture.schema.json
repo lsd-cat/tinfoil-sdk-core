@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://tinfoil.sh/ehbp/conformance/sigstore-fixture.schema.json",
   "title": "Sigstore conformance fixture",
-  "description": "One language-neutral Sigstore verification case (sigstore/SPEC.md). The adapter decodes `inputs`, runs `sigstore_verify` and reports `outcome` and `error_code` as for EHBP fixtures. Files under test-vectors/sigstore/ are JSON arrays of these objects; `trusted_root_ref` names test-vectors/sigstore/roots/<name>.json.",
+  "description": "One language-neutral Sigstore verification case (sigstore/SPEC.md). The adapter decodes `inputs`, runs `sigstore_verify` and reports `outcome` and `error_code` as for EHBP fixtures. Files under conformance/vectors/sigstore/ are JSON arrays of these objects; `trusted_root_ref` names conformance/vectors/sigstore/roots/<name>.json.",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "source", "operation", "inputs", "expect", "tags"],

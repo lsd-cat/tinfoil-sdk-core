@@ -37,7 +37,7 @@ OBS_FIELDS = ["transfer_encoding", "content_length", "body_bytes",
 BATCH_ADAPTERS = {"js-chromium", "js-firefox"}
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURE_DIR = ROOT / "test-vectors" / "conformance"
+FIXTURE_DIR = ROOT / "conformance/vectors" / "conformance"
 # The oracle binds 127.0.0.1:0 for its three listeners and prints their
 # addresses; start_oracle() fills these in. No port is chosen by the harness.
 ORACLE_URL = ""
@@ -130,15 +130,15 @@ def build_adapters(names):
     if "go" in names:
         out = ROOT / "conformance" / ".bin" / "go-adapter"
         out.parent.mkdir(exist_ok=True)
-        subprocess.run(["go", "build", "-o", str(out), "./conformance/adapters/go"],
-                       cwd=ROOT, check=True)
+        subprocess.run(["go", "build", "-o", str(out), "./internal/conformance/adapter"],
+                       cwd=ROOT / "ports/go", check=True)
         adapters["go"] = [str(out)]
     if "python" in names:
         py = ROOT / "conformance" / ".venv" / "bin" / "python"
         if py.exists():
             adapters["python"] = [str(py), str(ROOT / "conformance/adapters/python/adapter.py")]
     if "js" in names:
-        if (ROOT / "js" / "dist" / "esm" / "index.js").exists():
+        if (ROOT / "ports/js/dist/esm/index.js").exists():
             adapters["js"] = ["node", str(ROOT / "conformance/adapters/js/adapter.mjs")]
     if "rust" in names:
         import shutil
@@ -151,8 +151,8 @@ def build_adapters(names):
         swift_dir = ROOT / "conformance/adapters/swift"
         bin_path = swift_dir / ".build/release/ehbp-adapter"
         try:
-            # The verified core behind the Swift SDK is an xcframework built from rust/ffi.
-            subprocess.run([str(ROOT / "swift/build-core.sh")], check=True, stdout=subprocess.DEVNULL)
+            # The verified core behind the Swift SDK is an xcframework built from ports/rust/ffi.
+            subprocess.run([str(ROOT / "ports/swift/build-core.sh")], check=True, stdout=subprocess.DEVNULL)
             subprocess.run(["swift", "build", "-c", "release"], cwd=swift_dir, check=True,
                            stdout=subprocess.DEVNULL)
             if bin_path.exists():
@@ -166,7 +166,7 @@ def build_adapters(names):
         # with a JDK, a failed build propagates like Go's.
         if shutil.which("java") or os.environ.get("JAVA_HOME"):
             # -PnoAndroid: the runner is a JVM program; never require an Android SDK here.
-            subprocess.run(["./gradlew", "-q", "-PnoAndroid", ":adapter:installDist"], cwd=ROOT / "kotlin", check=True,
+            subprocess.run(["./gradlew", "-q", "-PnoAndroid", ":adapter:installDist"], cwd=ROOT / "ports/kotlin", check=True,
                            stdout=subprocess.DEVNULL)
             if bin_path.exists():
                 adapters["kotlin"] = [str(bin_path)]
@@ -174,7 +174,7 @@ def build_adapters(names):
         nm = f"js-{eng}"
         if nm in names:
             runner = ROOT / "conformance/adapters/js-browser/runner.mjs"
-            bundle = ROOT / "js/dist/browser.js"
+            bundle = ROOT / "ports/js/dist/browser.js"
             playwright = ROOT / "conformance/adapters/js-browser/node_modules/playwright"
             if runner.exists() and bundle.exists() and playwright.exists():
                 adapters[nm] = ["node", str(runner), f"--browser={eng}"]
@@ -366,7 +366,7 @@ def start_oracle():
     global ORACLE_URL, ORACLE_AUX_URLS
     out = ROOT / "conformance" / ".bin" / "oracle"
     out.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["go", "build", "-o", str(out), "./conformance/server"], cwd=ROOT, check=True)
+    subprocess.run(["go", "build", "-o", str(out), "./internal/conformance/oracle"], cwd=ROOT / "ports/go", check=True)
     proc = subprocess.Popen([str(out), "-l", "127.0.0.1:0"], cwd=ROOT,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     deadline = time.monotonic() + ORACLE_READY_ATTEMPTS * ORACLE_POLL_SECONDS

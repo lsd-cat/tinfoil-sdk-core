@@ -2,7 +2,7 @@
 
 Every adapter maps a native error to exactly one code below and reports it as
 `error_code`. The raw error is reported as `native_error` and MUST NOT be asserted.
-The set is no coarser than SPEC.md Section 5.4.1, so distinct failures never merge.
+The set is no coarser than ehbp/SPEC.md Section 5.4.1, so distinct failures never merge.
 Where a client cannot yet produce the expected code, the adapter reports what it
 does produce; the mismatch is a fix target, not grounds to relax the fixture.
 

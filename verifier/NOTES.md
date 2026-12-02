@@ -36,7 +36,7 @@ Local:
   `docs/SPEC_COVERAGE_V3.md`, `fixturegen/v3/*.py` (the generators, whose
   comments state each fixture's intent), `vectors/v3/*`.
 - This repository: `sigstore/SPEC.md` (style, codes, the delegation
-  surface), `SPEC.md` (EHBP), `test-vectors/verifier/*.json` (the 192
+  surface), `ehbp/SPEC.md` (EHBP), `conformance/vectors/verifier/*.json` (the 192
   fixtures, section 6).
 - Embedded roots, read with openssl: Genoa ASK `SEV-Genoa` serial 020002 /
   ARK `ARK-Genoa` serial 020000 (RSA 4096, RSASSA-PSS SHA-384 MGF1 salt 48,
@@ -304,7 +304,7 @@ PAE and the REPORT_DATA derivation. RSA re-enters only for the AMD chain
 
 ## 6. Reproduction of the tinfoil-conformance v3 fixtures
 
-Every one of the 192 fixtures of `test-vectors/verifier/*.json`, by stage,
+Every one of the 192 fixtures of `conformance/vectors/verifier/*.json`, by stage,
 with the SPEC rule that rejects it (the first failing rule in 5.0.1 order)
 and the fine code, or `accepts`. For a Sigstore-core failure the cause is
 given as `PROVENANCE_BUNDLE/<SIGSTORE_CODE>`. The last column was checked

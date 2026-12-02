@@ -74,7 +74,7 @@ jobs:
         run: |
           python3 -m unittest discover -s conformance/harness -p 'test_*.py'
           conformance/.venv/bin/python conformance/tools/gen_fixtures.py
-          git diff --exit-code -- test-vectors/conformance
+          git diff --exit-code -- conformance/vectors/conformance
 
       - name: Run conformance matrix
         run: |

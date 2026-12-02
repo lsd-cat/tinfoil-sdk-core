@@ -5,9 +5,9 @@ casing = "pascal"  # a core name as a member: ParseConfig
 comment = "//"
 end_gap = "\n"  # a blank line before every region's end marker
 files = dict(
-    core="client/core.go",
-    errors="protocol/errors.go",
-    protocol="protocol/protocol.go",
+    core="ports/go/client/core.go",
+    errors="ports/go/protocol/errors.go",
+    protocol="ports/go/protocol/protocol.go",
 )
 region_indent = {}  # region -> the indentation of its end marker (and head line) inside the file
 

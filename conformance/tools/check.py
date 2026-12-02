@@ -22,7 +22,7 @@ rules       the SPEC tables of core.md section 3 and sigstore.md section 3
             `Spec_*` / `Sig_*` lemma
 dead        every compiled declaration of the core is reachable from what the
             ports call or from the test and fixture programs (gen/prune.py),
-            and dafny/std/KEEP is current"""
+            and shared/std/KEEP is current"""
 from __future__ import annotations
 
 import json
@@ -62,12 +62,12 @@ PATTERNS = {
 # port has no need for (Swift's bytes and strings cross the FFI as they are; a
 # port on Perform has no perform of its own).
 NATIVE = {
-    "go": ("internal/native/{}.go", {"crypto": 120, "http": 170, "session": 60, "pump": 225}, set()),
-    "python": ("python/src/ehbp/native/{}.py", {"crypto": 90, "http": 125, "session": 60, "pump": 155}, set()),
-    "kotlin": ("kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/{}.kt", {"crypto": 75, "http": 165, "session": 50, "pump": 160}, set()),
-    "rust": ("rust/src/native/{}.rs", {"crypto": 90, "http": 165, "session": 90, "pump": 280}, set()),
-    "js": ("js/src/native/{}.ts", {"crypto": 60, "http": 150, "session": 50, "pump": 195}, set()),
-    "swift": ("swift/Sources/EHBP/Native/{}.swift", {"crypto": 50, "http": 170, "session": 40, "pump": 185}, {"seq", "bytes", "str", "string"}),
+    "go": ("ports/go/internal/native/{}.go", {"crypto": 120, "http": 170, "session": 60, "pump": 225}, set()),
+    "python": ("ports/python/src/ehbp/native/{}.py", {"crypto": 90, "http": 125, "session": 60, "pump": 155}, set()),
+    "kotlin": ("ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/{}.kt", {"crypto": 75, "http": 165, "session": 50, "pump": 160}, set()),
+    "rust": ("ports/rust/src/native/{}.rs", {"crypto": 90, "http": 165, "session": 90, "pump": 280}, set()),
+    "js": ("ports/js/src/native/{}.ts", {"crypto": 60, "http": 150, "session": 50, "pump": 195}, set()),
+    "swift": ("ports/swift/Sources/EHBP/Native/{}.swift", {"crypto": 50, "http": 170, "session": 40, "pump": 185}, {"seq", "bytes", "str", "string"}),
 }
 CAPITALIZED = {"kotlin", "swift"}  # Crypto.kt, Crypto.swift
 
@@ -80,25 +80,25 @@ def native_path(lang: str, file: str) -> str:
 # client (the shim), core (the test accessor), errors and protocol
 # (generated). Go adds the server. `layout` fails on a missing one.
 ROLES = {
-    "go": {"client": "client/client.go", "core": "client/core.go",
-           "errors": "protocol/errors.go", "protocol": "protocol/protocol.go",
-           "server": "internal/native/server.go"},
-    "python": {"client": "python/src/ehbp/client.py", "core": "python/src/ehbp/core.py",
-               "errors": "python/src/ehbp/errors.py", "protocol": "python/src/ehbp/protocol.py"},
-    "js": {"client": "js/src/client.ts", "core": "js/src/core.ts",
-           "errors": "js/src/errors.ts", "protocol": "js/src/protocol.ts"},
-    "rust": {"client": "rust/src/client.rs", "core": "rust/src/core.rs",
-             "errors": "rust/src/error.rs", "protocol": "rust/src/protocol.rs"},
-    "kotlin": {"client": "kotlin/src/main/kotlin/sh/tinfoil/ehbp/client/Client.kt",
-               "core": "kotlin/src/main/kotlin/sh/tinfoil/ehbp/Core.kt", "errors": "kotlin/src/main/kotlin/sh/tinfoil/ehbp/protocol/Errors.kt",
-               "protocol": "kotlin/src/main/kotlin/sh/tinfoil/ehbp/protocol/Protocol.kt"},
-    "swift": {"client": "swift/Sources/EHBP/Client.swift", "core": "swift/Sources/EHBP/Core.swift",
-              "errors": "swift/Sources/EHBP/Errors.swift", "protocol": "swift/Sources/EHBP/Protocol.swift"},
+    "go": {"client": "ports/go/client/client.go", "core": "ports/go/client/core.go",
+           "errors": "ports/go/protocol/errors.go", "protocol": "ports/go/protocol/protocol.go",
+           "server": "ports/go/internal/native/server.go"},
+    "python": {"client": "ports/python/src/ehbp/client.py", "core": "ports/python/src/ehbp/core.py",
+               "errors": "ports/python/src/ehbp/errors.py", "protocol": "ports/python/src/ehbp/protocol.py"},
+    "js": {"client": "ports/js/src/client.ts", "core": "ports/js/src/core.ts",
+           "errors": "ports/js/src/errors.ts", "protocol": "ports/js/src/protocol.ts"},
+    "rust": {"client": "ports/rust/src/client.rs", "core": "ports/rust/src/core.rs",
+             "errors": "ports/rust/src/error.rs", "protocol": "ports/rust/src/protocol.rs"},
+    "kotlin": {"client": "ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/client/Client.kt",
+               "core": "ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Core.kt", "errors": "ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/protocol/Errors.kt",
+               "protocol": "ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/protocol/Protocol.kt"},
+    "swift": {"client": "ports/swift/Sources/EHBP/Client.swift", "core": "ports/swift/Sources/EHBP/Core.swift",
+              "errors": "ports/swift/Sources/EHBP/Errors.swift", "protocol": "ports/swift/Sources/EHBP/Protocol.swift"},
 }
 # the files of the ports.md section 3 table's column per port, in column order
-SHIMS = {lang: [r["client"], r["core"]] + (["rust/src/lib.rs"] if lang == "rust" else []) for lang, r in ROLES.items()}
+SHIMS = {lang: [r["client"], r["core"]] + (["ports/rust/src/lib.rs"] if lang == "rust" else []) for lang, r in ROLES.items()}
 ADAPTERS = {
-    "go": "conformance/adapters/go/main.go",
+    "go": "ports/go/internal/conformance/adapter/main.go",
     "python": "conformance/adapters/python/adapter.py",
     "js": "conformance/adapters/js/adapter.mjs",
     "rust": "conformance/adapters/rust/src/main.rs",
@@ -239,9 +239,9 @@ def generated() -> bool:
 
 
 DOCS = ["WALKTHROUGH.md", "core.md", "ports.md", "generated.md", "swift-ffi.md", "conformance.md", "errors.md", "sigstore.md"]
-BASES = ["", "conformance/tools", "conformance", "dafny", "docs"]
+BASES = ["", "conformance/tools", "conformance", "docs", "build", "shared", "ehbp", "sigstore", "ports"]
 EXT = re.compile(r"\.(dfy|py|go|rs|swift|kt|ts|j2|sh|yml|md|json|js|mjs|h|toml)$")
-SKIP = {"swift/EHBPCore.xcframework", "js/dist", "conformance/.venv/bin/python", "application/problem+json"}
+SKIP = {"ports/swift/EHBPCore.xcframework", "ports/js/dist", "conformance/.venv/bin/python", "application/problem+json"}
 
 
 def tracked() -> set[str]:
@@ -253,7 +253,7 @@ def missing_paths(doc: str, files: set[str]) -> list[str]:
     basenames = {p.rsplit("/", 1)[-1] for p in files}
 
     def pathlike(token: str) -> bool:
-        if token in SKIP or any(c in token for c in " <>{}*") or "..." in token or token.startswith(("/", ".")):
+        if token in SKIP or any(c in token for c in " <>{}*") or "..." in token or token.startswith(("/", ".")) or re.search(r"ports/\w+/generated", token):
             return False
         return "/" in token or bool(EXT.search(token))
 
@@ -264,7 +264,7 @@ def missing_paths(doc: str, files: set[str]) -> list[str]:
                 return True
         return token.rsplit("/", 1)[-1] in basenames
 
-    tokens = {t for t in re.findall(r"`([^`\n]+)`", (DOCS_DIR / doc).read_text()) if pathlike(t)}
+    tokens = {t.split("#")[0] for t in re.findall(r"`([^`\n]+)`", (DOCS_DIR / doc).read_text()) if pathlike(t)}  # `file#L12` names the file
     return sorted(t for t in tokens if not exists(t))
 
 
@@ -310,8 +310,8 @@ def docs() -> bool:
 
 
 # (document, lemma file and prefix, fixture directory): the EHBP table and the Sigstore table.
-TABLES = [("core.md", "dafny/spec_rules.dfy", "Spec_", "test-vectors/conformance"),
-          ("sigstore.md", "dafny/sigstore_rules.dfy", "Sig_", "test-vectors/sigstore")]
+TABLES = [("core.md", "ehbp/rules.dfy", "Spec_", "conformance/vectors/conformance"),
+          ("sigstore.md", "sigstore/rules.dfy", "Sig_", "conformance/vectors/sigstore")]
 
 
 def spec_rows(doc: str = "core.md") -> list[str]:
@@ -323,7 +323,7 @@ def rule_problems(doc: str = "core.md") -> list[str]:
     _, lemma_file, prefix, vectors = next(t for t in TABLES if t[0] == doc)
     lemmas = set(re.findall(rf"^\s*lemma\s+(?:\{{:[^}}]*\}}\s*)*({prefix}\w+)", (ROOT / lemma_file).read_text(), re.M))
     fixtures = {f["id"] for path in (ROOT / vectors).glob("*.json") for f in json.loads(path.read_text())}
-    tests = set(re.findall(r"method \{:test\}(?: \{:[^}]*\})* (\w+)", "".join(p.read_text() for p in (ROOT / "dafny").glob("*.dfy"))))
+    tests = set(re.findall(r"method \{:test\}(?: \{:[^}]*\})* (\w+)", "".join(p.read_text() for p in [*(ROOT / "ehbp").glob("*.dfy"), *(ROOT / "sigstore").glob("*.dfy"), *(ROOT / "shared/kit").glob("*.dfy")])))
     problems, listed = [], set()
     for row in spec_rows(doc):
         proof = row.split("|")[3].strip()
@@ -361,9 +361,9 @@ def dead() -> bool:
     p = prune.load()
     lines, unreachable = prune.report(p, prune.OURS)
     ok = report("dead", "core", [f"unreachable from the ports and the tests: {unreachable}"] if unreachable else [],
-                "; ".join(line.split()[0].split("/")[-1] + " " + line.split()[1] for line in lines[1:]) + " compiled; ")
+                "; ".join("/".join(line.split()[0].split("/")[-2:]) + " " + line.split()[1] for line in lines[1:]) + " compiled; ")
     want, have = prune.keep_list(p), prune.KEEP.read_text().split()
-    return report("dead", "std/KEEP", [] if want == have else [f"stale (+{sorted(set(want) - set(have))} -{sorted(set(have) - set(want))}): run dafny/prune.py --keep && dafny/std/sync.sh"], f"{len(have)} kept; ") and ok
+    return report("dead", "std/KEEP", [] if want == have else [f"stale (+{sorted(set(want) - set(have))} -{sorted(set(have) - set(want))}): run build/prune.py --keep && shared/std/sync.sh"], f"{len(have)} kept; ") and ok
 
 
 CHECKS = {"layout": layout, "bindings": bindings, "budgets": budgets, "actions": actions, "operations": operations,

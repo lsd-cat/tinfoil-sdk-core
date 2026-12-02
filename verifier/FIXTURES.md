@@ -1,6 +1,6 @@
 ## The verifier family
 
-`test-vectors/verifier/*.json` carry the v3 attestation verification cases of
+`conformance/vectors/verifier/*.json` carry the v3 attestation verification cases of
 tinfoil-conformance in the shape of
 `conformance/schema/verifier-fixture.schema.json`: one fixture per source case
 whose `operation` is the tinfoil-conformance stage (the names its adapters
@@ -13,7 +13,7 @@ pinned clock (`verification_time_unix`, when the source pins one) and the trust
 anchors under `trust`: `amd` (a list of ASK+ARK product chains), `intel` (the
 SGX root) and `sigstore` (the exact trusted-root bytes, base64). Anchors used by
 several fixtures, and every production root, live once under
-`test-vectors/verifier/trust/<name>.json` and are named by `{"ref": name}`;
+`conformance/vectors/verifier/trust/<name>.json` and are named by `{"ref": name}`;
 the file holds the inline form of the same anchor, so resolving a reference is
 a substitution. The adapter must not special-case ids.
 
@@ -44,7 +44,7 @@ Sources (`verifier/fixtures.py` records the commits):
   (verify/internal/quote/sev/*_cert_chain.pem, ASK then ARK in KDS order),
   `trust/intel-sgx-root.json` (verify/internal/quote/tdx/sgx_root_ca.pem) and
   `trust/sigstore-production.json` (verify/internal/endorsement/
-  trusted_root.json, byte-identical to `test-vectors/sigstore/roots/
+  trusted_root.json, byte-identical to `conformance/vectors/sigstore/roots/
   sigstore-production.json`, SHA-256 `6494e21e...`).
 
 Regenerate (and `--check` for drift) with the clones at hand:

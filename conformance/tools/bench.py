@@ -5,7 +5,7 @@ checkouts to compare them: `bench.py --tree /path --label before`.
 
 The adapters are not built here; build them first (see harness/run.py
 build_adapters). Python uses the shared conformance venv with PYTHONPATH
-pointing at the tree's python/src."""
+pointing at the tree's ports/python/src."""
 from __future__ import annotations
 
 import argparse
@@ -31,10 +31,10 @@ def adapters(tree: Path, venv: Path, java_home: str | None):
         out["go"] = ([str(go)], env)
     py = tree / "conformance/adapters/python/adapter.py"
     if py.exists() and (venv / "bin/python").exists():
-        penv = dict(env, PYTHONPATH=str(tree / "python/src"))
+        penv = dict(env, PYTHONPATH=str(tree / "ports/python/src"))
         out["python"] = ([str(venv / "bin/python"), str(py)], penv)
     js = tree / "conformance/adapters/js/adapter.mjs"
-    if js.exists() and (tree / "js/dist/esm/index.js").exists():
+    if js.exists() and (tree / "ports/js/dist/esm/index.js").exists():
         out["js"] = (["node", str(js)], env)
     rs = tree / "conformance/adapters/rust/target/release/ehbp-adapter"
     if rs.exists():
@@ -47,7 +47,7 @@ def adapters(tree: Path, venv: Path, java_home: str | None):
 
 def start_oracle(tree: Path):
     binary = Path("/tmp") / f"ehbp-oracle-{tree.name}"
-    subprocess.run(["go", "build", "-o", str(binary), "./conformance/server"], cwd=tree, check=True)
+    subprocess.run(["go", "build", "-o", str(binary), "./internal/conformance/oracle"], cwd=tree / "ports/go", check=True)
     proc = subprocess.Popen([str(binary), "-l", "127.0.0.1:0"], cwd=tree, stdout=subprocess.PIPE, text=True)
     line = proc.stdout.readline()
     main = [p for p in line.split() if p.startswith("main=")][0].split("=", 1)[1]

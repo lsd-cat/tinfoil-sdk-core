@@ -34,28 +34,28 @@ sys.path.insert(0, str(ROOT / "conformance/tools"))
 import check  # noqa: E402  (NATIVE, ROLES, LANGS, spec_rows: the gate's own tables)
 from gen import prune  # noqa: E402  (the Dafny declaration parser and its reference resolution)
 
-REPO = "tinfoilsh/encrypted-http-body-protocol"
+REPO = "lsd-cat/tinfoil-sdk-core"
 GH = f"https://github.com/{REPO}/blob/" + subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
 LEXER_OF = {"go": "go", "python": "python", "js": "typescript", "rust": "rust", "kotlin": "kotlin", "swift": "swift"}
-BUNDLE_OF = {"go": "generated/go", "python": "generated/python", "js": "generated/js", "rust": "generated/rust", "kotlin": "generated/java", "swift": "generated/rust"}
+BUNDLE_OF = {"go": "ports/go/generated", "python": "ports/python/generated", "js": "ports/js/generated", "rust": "ports/rust/generated", "kotlin": "ports/kotlin/generated", "swift": "ports/rust/generated"}
 KIT = [rel.rsplit("/", 1)[1][:-4] for rel in prune.KIT]
 # One entry per specification. A core whose Dafny files do not exist yet is a spec-only component:
 # its rules all read "not yet proved" until the lemma file appears.
 SPECS = [
-    {"key": "ehbp", "title": "EHBP", "spec": "SPEC.md", "doc": "docs/core.md", "lemmas": "dafny/spec_rules.dfy", "prefix": "Spec_",
-     "fixtures": "test-vectors/conformance", "modules": ["EHBP", "EHBPEvents", "EHBPServer"], "tests": "dafny/ehbp_tests.dfy",
-     "entry": [("dafny/ehbp_events.dfy", "Step"), ("dafny/ehbp_server.dfy", "ServerStep")]},
-    {"key": "sigstore", "title": "Sigstore", "spec": "sigstore/SPEC.md", "doc": "docs/sigstore.md", "lemmas": "dafny/sigstore_rules.dfy", "prefix": "Sig_",
-     "fixtures": "test-vectors/sigstore", "modules": ["Sigstore"], "tests": "dafny/sigstore_tests.dfy", "entry": [("dafny/sigstore.dfy", "Verify")]},
-    {"key": "verifier", "title": "Verifier", "spec": "verifier/SPEC.md", "doc": "docs/verifier.md", "lemmas": "dafny/verifier_rules.dfy", "prefix": "Ver_",
-     "fixtures": "test-vectors/verifier", "modules": ["Verifier"], "tests": "dafny/verifier_tests.dfy", "entry": [("dafny/verifier.dfy", "Verify")]},
+    {"key": "ehbp", "title": "EHBP", "spec": "ehbp/SPEC.md", "doc": "docs/core.md", "lemmas": "ehbp/rules.dfy", "prefix": "Spec_",
+     "fixtures": "conformance/vectors/conformance", "modules": ["EHBP", "EHBPEvents", "EHBPServer"], "tests": "ehbp/tests.dfy",
+     "entry": [("ehbp/events.dfy", "Step"), ("ehbp/server.dfy", "ServerStep")]},
+    {"key": "sigstore", "title": "Sigstore", "spec": "sigstore/SPEC.md", "doc": "docs/sigstore.md", "lemmas": "sigstore/rules.dfy", "prefix": "Sig_",
+     "fixtures": "conformance/vectors/sigstore", "modules": ["Sigstore"], "tests": "sigstore/tests.dfy", "entry": [("sigstore/core.dfy", "Verify")]},
+    {"key": "verifier", "title": "Verifier", "spec": "verifier/SPEC.md", "doc": "docs/verifier.md", "lemmas": "verifier/rules.dfy", "prefix": "Ver_",
+     "fixtures": "conformance/vectors/verifier", "modules": ["Verifier"], "tests": "verifier/tests.dfy", "entry": [("verifier/core.dfy", "Verify")]},
 ]
 # Where a natively enforced rule lives in each port: (pattern over the rule text, {lang: (file, line pattern)}).
 # Only what a pattern locates gets a line link; every other native rule says "checked by fixture".
 NATIVE_HTTP = {l: check.native_path(l, "http") for l in check.LANGS}
 RESIDUAL = [
-    (r"3xx|redirect", {"go": ("client/client.go", r"ErrUseLastResponse"), "python": (NATIVE_HTTP["python"], r"follow_redirects=False"),
-                       "js": (NATIVE_HTTP["js"], r"redirect: 'manual'"), "rust": ("rust/src/client.rs", r"redirect::Policy::none"),
+    (r"3xx|redirect", {"go": ("ports/go/client/client.go", r"ErrUseLastResponse"), "python": (NATIVE_HTTP["python"], r"follow_redirects=False"),
+                       "js": (NATIVE_HTTP["js"], r"redirect: 'manual'"), "rust": ("ports/rust/src/client.rs", r"redirect::Policy::none"),
                        "kotlin": (check.ROLES["kotlin"]["client"], r"followRedirects\(false\)"), "swift": (NATIVE_HTTP["swift"], r"willPerformHTTPRedirection")}),
     (r"AES-256-GCM", {l: (check.native_path(l, "crypto"), r"GCM|Gcm|gcm") for l in check.LANGS}),
     (r"chunked or `Content-Length`", {l: (NATIVE_HTTP[l], r"(?i)content-length|chunked") for l in check.LANGS}),
@@ -265,7 +265,7 @@ def tests_of(spec: dict) -> dict[str, prune.Decl]:
 
 def rules_of(spec: dict) -> list[dict]:
     """Every numbered rule of a specification with its proof cell: for EHBP the rows of core.md's table numbered
-    `<section>.<k>` in table order (SPEC.md numbers sections, not rules); for the others the `S.T.N` paragraphs."""
+    `<section>.<k>` in table order (ehbp/SPEC.md numbers sections, not rules); for the others the `S.T.N` paragraphs."""
     doc = read(spec["doc"]) if exists(spec["doc"]) else ""
     proofs: dict[str, list[str]] = {}
     texts: dict[str, str] = {}
@@ -339,7 +339,7 @@ def fixture_link(spec: dict, fam: str, fid: str) -> str:
 
 def rule_block(spec: dict, r: dict, fixtures: dict, base: str, chunks: list[str]) -> str:
     """The rule as it reads in the specification (its paragraph and continuations rendered as markdown; for EHBP the
-    table row, since SPEC.md numbers sections) with an inline status badge, then its path collapsed under <details>."""
+    table row, since ehbp/SPEC.md numbers sections) with an inline status badge, then its path collapsed under <details>."""
     fam_of = {f["id"]: fam for fam, fs in fixtures.items() for f in fs}
     n = r["number"]
     badge = f'<a class="rulenum" href="#rule-{n}">{n}</a> <span class="status {r["status"].replace(" ", "-")}">{r["status"]}</span>'
@@ -449,25 +449,25 @@ class Site:
         return out
 
     def kit_page(self, k: str) -> None:
-        module, page, readme = f"Kit.{k}", f"kit-{k}.html", read("dafny/kit/README.md")
+        module, page, readme = f"Kit.{k}", f"kit-{k}.html", read("shared/kit/README.md")
         purpose = next((p for p in paragraphs(readme) if p.startswith(f"`{module}`")), "")
         decls = module_decls(module)
         api = [d for d in decls if d.compiled]
         ghost = [d for d in decls if not d.compiled]
         tests = self.tests_covering(module)
         users = self.users_of_module(module)
-        body = [prose(purpose, "dafny/kit"), f"<p><a href=\"{GH}/dafny/kit/{k}.dfy\">dafny/kit/{k}.dfy</a>: {len(lines(f'dafny/kit/{k}.dfy'))} lines, {len(api)} compiled declarations, {len(ghost)} lemmas and ghost declarations.</p>",
+        body = [prose(purpose, "shared/kit"), f"<p><a href=\"{GH}/shared/kit/{k}.dfy\">shared/kit/{k}.dfy</a>: {len(lines(f'shared/kit/{k}.dfy'))} lines, {len(api)} compiled declarations, {len(ghost)} lemmas and ghost declarations.</p>",
                 "<h2>Public API</h2>", self.decl_list(api, page), "<h2>Lemmas and ghost declarations</h2>", self.decl_list(ghost, page) or "<p class=muted>none</p>",
                 "<h2>Tests that cover it</h2>", ("<ul>" + "".join(f'<li><a href="{GH}/{d.file}#L{header_line(d) + 1}"><code>{d.name}</code></a> ({d.file})</li>' for d in tests) + "</ul>") if tests else "<p class=muted>no test references this module directly</p>",
                 "<h2>Who uses it</h2>", ("<ul>" + "".join(f"<li><b>{m}</b>: " + ", ".join(decl_link(P.by_key[u]) for u in sorted(us)[:15]) + (f" and {len(us) - 15} more" if len(us) > 15 else "") + "</li>" for m, us in sorted(users.items())) + "</ul>") if users else "<p class=muted>nothing outside the kit references it yet</p>"]
         self.add(page[:-5], f"Kit.{k}", "".join(body))
 
     def std_page(self) -> None:
-        readme = read("dafny/std/README.md")
+        readme = read("shared/std/README.md")
         obligations = sum(int(n) for n in re.findall(r"finished with (\d+) verified", readme))
-        keep = len(read("dafny/std/KEEP").split())
+        keep = len(read("shared/std/KEEP").split())
         mods = sorted({d.module for d in P.decls if d.module.startswith("Std.")})
-        body = [prose(readme.split("\n", 1)[1], "dafny/std"), f"<p><b>{keep}</b> declarations kept (<code>dafny/std/KEEP</code>), <b>{obligations}</b> verification obligations recorded in the README.</p>"]
+        body = [prose(readme.split("\n", 1)[1], "shared/std"), f"<p><b>{keep}</b> declarations kept (<code>shared/std/KEEP</code>), <b>{obligations}</b> verification obligations recorded in the README.</p>"]
         for m in mods:
             body.append(f"<h2>{m}</h2>" + self.decl_list(module_decls(m), "std.html"))
         self.add("std", "The vendored standard library", "".join(body))
@@ -485,7 +485,7 @@ class Site:
         if t := table(doc, "| File | Role |"):
             body.append("<h2>Files</h2>" + rows([r[:2] for r in t], ["File", "Role"]))
         if present:
-            ev = "dafny/ehbp_events.dfy"
+            ev = "ehbp/events.dfy"
             if key == "ehbp":
                 a, b = decl_by_name(ev, "Stream"), decl_by_name(ev, "Action")
                 body.append("<h2>Events and actions</h2>" + excerpt(ev, header_line(a) + 1, b.end + 1))
@@ -494,7 +494,7 @@ class Site:
                 if exists(rel):
                     body.append(decl_excerpt(decl_by_name(rel, name), open_=True, body=False, id_=""))
             if key == "ehbp":
-                body.append("<h2>The contracts</h2>" + decl_excerpt(decl_by_name(ev, "Contract"), open_=True, id_="") + decl_excerpt(decl_by_name("dafny/ehbp_server.dfy", "Contract"), open_=True, id_=""))
+                body.append("<h2>The contracts</h2>" + decl_excerpt(decl_by_name(ev, "Contract"), open_=True, id_="") + decl_excerpt(decl_by_name("ehbp/server.dfy", "Contract"), open_=True, id_=""))
                 body.append("<h2>The ten properties</h2>" + self.properties(doc))
             elif key == "sigstore":
                 body.append("<h2>What Verify proves</h2>" + prose(section(doc, "## 2. What `Verify` proves")))
@@ -514,7 +514,7 @@ class Site:
         self.add(page[:-5], f"The {spec['title']} core", "".join(body))
 
     def properties(self, doc: str) -> str:
-        out, ev, sv = [], "dafny/ehbp_events.dfy", "dafny/ehbp_server.dfy"
+        out, ev, sv = [], "ehbp/events.dfy", "ehbp/server.dfy"
         for p in paragraphs(section(doc, "### The ten properties, in plain words")):
             if not (m := re.match(r"\*\*(\d+)\. (.+?)\*\*\s*(.*)", p, re.S)):
                 continue
@@ -606,17 +606,17 @@ class Site:
         body.append("<h3>API surface</h3>" + rows([[r[0], r[col]] for r in api], ["Member", head[col]]))
         regions = [[r[0], r[2]] for r in table(gen, "| Target | Source |") if lang in r[3] or "all" in r[3]]
         bundle = sum(p.stat().st_size for p in (ROOT / BUNDLE_OF[lang]).rglob("*") if p.is_file())
-        body.append(f'<h2>Generated</h2><p>Bundle: <a href="{GH}/{BUNDLE_OF[lang]}">{BUNDLE_OF[lang]}</a>, {bundle:,} bytes' + (" (reached through the C ABI of rust/ffi)" if lang == "swift" else "") + ".</p>" + rows(regions, ["Target", "Output"]))
+        body.append(f'<h2>Generated</h2><p>Bundle: <a href="{GH}/{BUNDLE_OF[lang]}">{BUNDLE_OF[lang]}</a>, {bundle:,} bytes' + (" (reached through the C ABI of ports/rust/ffi)" if lang == "swift" else "") + ".</p>" + rows(regions, ["Target", "Output"]))
         self.add(f"port-{lang}", f"Port: {lang}", "".join(body))
 
     # -- home and conformance --
 
     def bill(self) -> str:
         rs = []
-        std_doc = read("dafny/std/README.md")
-        rs.append(['[std](std.html)', "library", "the Dafny standard library, vendored and pruned", f"`dafny verify`: {sum(int(n) for n in re.findall(r'finished with (\\d+) verified', std_doc))} obligations (std/README.md)", f"`check.py dead`: KEEP lists {len(read('dafny/std/KEEP').split())} declarations"])
+        std_doc = read("shared/std/README.md")
+        rs.append(['[std](std.html)', "library", "the Dafny standard library, vendored and pruned", f"`dafny verify`: {sum(int(n) for n in re.findall(r'finished with (\\d+) verified', std_doc))} obligations (std/README.md)", f"`check.py dead`: KEEP lists {len(read('shared/std/KEEP').split())} declarations"])
         for k in KIT:
-            m, rel = f"Kit.{k}", f"dafny/kit/{k}.dfy"
+            m, rel = f"Kit.{k}", f"shared/kit/{k}.dfy"
             decls = module_decls(m)
             rs.append([f"[{m}](kit-{k}.html)", "kit", f"ours, Dafny, {len(lines(rel))} lines", f"`dafny verify`: {sum(d.kind == 'lemma' for d in decls)} lemmas, {sum(d.compiled for d in decls)} compiled declarations",
                        f"{len(self.tests_covering(m))} tests; used by {', '.join(sorted(self.users_of_module(m))) or 'nothing yet'}"])
