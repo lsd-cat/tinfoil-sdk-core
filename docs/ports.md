@@ -33,13 +33,23 @@ are in `NATIVE` in `check.py`:
 | --- | --- | --- | --- | --- | --- |
 | Go | `ports/go/internal/native/` (package `native`; `server.go` beside the four is the server, section 4) | 120 | 170 | 60 | 225 |
 | Python | `ports/python/src/ehbp/native/` | 90 | 125 | 60 | 155 |
-| JavaScript | `ports/js/src/native/` | 60 | 150 | 50 | 195 |
+| JavaScript | `ports/js/src/native/` | 110 | 150 | 50 | 195 |
 | Rust | `ports/rust/src/native/` (`mod.rs` declares the four) | 90 | 165 | 90 | 280 |
 | Kotlin | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/` (`Crypto.kt` ..) | 75 | 165 | 50 | 160 |
 | Swift | `ports/swift/Sources/EHBP/Native/` (`Crypto.swift` ..) | 50 | 170 | 40 | 185 |
 
 Swift has no `seq`, `bytes`, `str`, `string`. Its bytes and strings cross
 the FFI as they are.
+
+JavaScript's `crypto` also carries the Sigstore core's `Crypto` trait
+(`sigstore/core.dfy`): `sha256`, `sha384`, `verifyEcdsa` (over a digest, DER
+signature) and `verifyEd25519` after EHBP's five, and `sigstoreCrypto`, the
+trait object the shim hands `Sigstore.Verify`. Its header table says which
+core uses each method and through which library. `Sigstore.Verify` is a
+synchronous Dafny method and WebCrypto is asynchronous, so these four are
+@noble/hashes and @noble/curves (the hashes package was already installed
+under the curves one and is now declared directly); the key is parsed to its
+curve and raw point by the core's own `ParseSpki`, so no DER lives here.
 
 `check.py` fails on four things. A native or role file is missing
 (`layout`). A declaration is missing or misordered (`bindings`). A file is
@@ -205,6 +215,7 @@ Some ports add files:
 | --- | --- | --- |
 | Go | `ports/go/identity/`, `ports/go/internal/native/server.go` | the server |
 | JavaScript | `ports/js/src/bundle.ts` | the typed view of the Dafny bundle |
+| JavaScript | `ports/js/src/sigstore.ts` | the Sigstore verifier shim: `verifyBundle(bundleJson, trustedRootJson, policy, artifact, now?)` over `Sigstore.Verify` of the same bundle ([generated.md](generated.md) section 2), a `SigstorePolicy` in the fixture shape, `SigstoreError` carrying the SPEC section 6 code; the `sigstore` role of `ROLES` |
 | Swift | the `ffi` region of `Core.swift` | the same typed view |
 | Kotlin | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/identity/Identity.kt` | the public token type stays here because its package name is API |
 

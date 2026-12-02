@@ -11,6 +11,7 @@ for the codes.
 | --- | --- | --- |
 | the verified client core | `ehbp/core.dfy`, `ehbp/events.dfy` | translated into `ports/<lang>/generated/` by `build/generate.sh` and `build/generate-events.sh` |
 | the verified server core (Go only) | `ehbp/server.dfy` | translated with the client core |
+| the verified Sigstore verifier (JavaScript only) | `sigstore/core.dfy` | translated with the client core into the JavaScript bundle (`build/program.dfy`); the shim is `ports/js/src/sigstore.ts`: `verifyBundle(bundleJson, trustedRootJson, policy, artifact, now?)`, a `SigstoreError` with the SPEC section 6 `code` on failure, the four trait methods in `ports/js/src/native/crypto.ts` |
 | the kit | `shared/kit/` | translated with the core; the modules a core includes |
 | the error codes and constants | the core's code list and constants | rendered into the port's `errors` and `protocol` files by `conformance/tools/gen.py` |
 | the `core` accessor region | the core's byte and string operations | rendered into the port's `core` file by `conformance/tools/gen.py` |
@@ -85,3 +86,4 @@ Go adds the server: `ports/go/identity/` and `ports/go/internal/native/server.go
 Write the four native files and the shim of [ports.md](ports.md). Add a profile
 and templates for `conformance/tools/gen.py`, described in [generated.md](generated.md).
 Add an adapter for the harness, described in [conformance.md](conformance.md).
+JavaScript adds the Sigstore shim: `ports/js/src/sigstore.ts` (the `sigstore` role).

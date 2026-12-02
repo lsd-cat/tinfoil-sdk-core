@@ -81,8 +81,15 @@ interface SeqClass {
   Concat<T>(a: Seq<T>, b: Seq<T>): Seq<T>;
   prototype: { slice(start?: unknown, end?: unknown): unknown };
 }
+/** The Sigstore core's entry point and the two parsers its native glue and shim reuse (docs/sigstore.md). */
+interface SigstoreCore {
+  Verify(c: unknown, bundle: Bytes, root: Bytes, policy: Datatype, artifact: Datatype): Result<Datatype>;
+  CodeString(c: Code): Str;
+  ParseSpki(der: Bytes): Datatype;
+  ParseTimestamp(s: Str): Option<Datatype>;
+}
 type Ctors = Record<string, (...args: unknown[]) => Datatype>;
-export const { EHBP, EHBPEvents, Kit_Bytes, Kit_Hex, Kit_Hkdf, Std_Wrappers, _dafny } = gen as {
+export const { EHBP, EHBPEvents, Sigstore, Kit_Bytes, Kit_Hex, Kit_Hkdf, Std_Wrappers, _dafny } = gen as {
   Kit_Bytes: { __default: KitBytes };
   Kit_Hex: { __default: KitHex };
   Kit_Hkdf: { __default: KitHkdf };
@@ -117,6 +124,11 @@ export const { EHBP, EHBPEvents, Kit_Bytes, Kit_Hex, Kit_Hkdf, Std_Wrappers, _da
     SessionAction: { create_Begin(): Datatype; create_Publish(generation: BigNumber, token: Token): Datatype; create_Clear(generation: BigNumber): Datatype };
     State: { create_State(phase: Datatype, origin: Origin, publicKey: Bytes, verb: Str, url: Str, headers: HeadersSeq, generation: BigNumber, published: boolean, token: Token, ctx: Datatype): State };
     Phase: Ctors; Upload: Ctors; Response: Ctors;
+  };
+  Sigstore: {
+    __default: SigstoreCore;
+    Policy: Ctors; PolicyKind: Ctors; Identity: Ctors; SanSpec: Ctors; SanType: Ctors; TrustedKey: Ctors;
+    Selector: Ctors; Instant: Ctors; Window: Ctors; ArtifactInput: Ctors;
   };
   _dafny: { Seq: SeqClass; Tuple: { of<T>(...items: T[]): T[] }; CodePoint: new (value: number) => unknown };
 };

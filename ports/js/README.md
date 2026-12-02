@@ -18,6 +18,8 @@ npm install ehbp
 
 The X25519 key encapsulation uses [`@noble/curves`](https://github.com/paulmillr/noble-curves) instead of WebCrypto, so X25519 support in the runtime's `crypto.subtle` is **not** required. HMAC-SHA256 (HKDF), AES-256-GCM and randomness use WebCrypto (`crypto.subtle`, `getRandomValues`), which browsers only expose in secure contexts (HTTPS or localhost); request sealing and response decryption run at native speed even where the JavaScript JIT is disabled. Everything else (HPKE, HKDF, framing, JSON) is the verified core, whose integers run on native `bigint` (`build/bigint-shim.js`, no bignumber.js).
 
+The same bundle carries the Sigstore bundle verifier of `sigstore/SPEC.md`: `verifyBundle(bundleJson, trustedRootJson, policy, artifact, now?)` throws a `SigstoreError` whose `code` is a code of its section 6. Its hashes and signature checks are [`@noble/hashes`](https://github.com/paulmillr/noble-hashes) and `@noble/curves` (synchronous, as the core's `Verify` is).
+
 ## Quick Start
 
 ```javascript

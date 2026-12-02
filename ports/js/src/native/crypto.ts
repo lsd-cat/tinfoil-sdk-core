@@ -1,8 +1,24 @@
-// crypto: the five primitives of the JavaScript native glue (docs/ports.md
-// section 1), bytes in and bytes out. WebCrypto is asynchronous, so there is
-// no Crypto trait object here: pump.ts awaits each one in `perform`.
-import { x25519 as curve } from '@noble/curves/ed25519.js';
-import { EMPTY, core, num } from '../bundle.js';
+// crypto: the native primitives of the JavaScript glue (docs/ports.md
+// section 1), bytes in and bytes out. EHBP's five are awaited by pump.ts in
+// `perform` (WebCrypto is asynchronous). Sigstore.Verify is a synchronous
+// Dafny method over its Crypto trait, so its four are @noble (synchronous)
+// and `sigstoreCrypto` is the trait object the shim hands the core.
+//
+// | method        | used by  | library                                    |
+// | x25519        | EHBP     | @noble/curves (sync)                       |
+// | hmacSha256    | EHBP     | WebCrypto (async)                          |
+// | aeadSeal      | EHBP     | WebCrypto (async)                          |
+// | aeadOpen      | EHBP     | WebCrypto (async)                          |
+// | randomBytes   | EHBP     | WebCrypto getRandomValues (sync)           |
+// | sha256        | Sigstore | @noble/hashes (sync)                       |
+// | sha384        | Sigstore | @noble/hashes (sync)                       |
+// | verifyEcdsa   | Sigstore | @noble/curves p256, p384 over the digest   |
+// | verifyEd25519 | Sigstore | @noble/curves ed25519 over the message     |
+import { ed25519, x25519 as curve } from '@noble/curves/ed25519.js';
+import { p256, p384 } from '@noble/curves/nist.js';
+import { sha256 as nobleSha256, sha384 as nobleSha384 } from '@noble/hashes/sha2.js';
+import { type Bytes, EMPTY, Sigstore, core, num } from '../bundle.js';
+import { bytes, seq } from './pump.js';
 
 // crypto: one native call each, bytes in, bytes out. A failure is an empty
 // result (or ok false for aeadOpen), which the core rejects by length.
@@ -47,3 +63,40 @@ export function randomBytes(length: number): Uint8Array {
     return globalThis.crypto.getRandomValues(new Uint8Array(length));
   } catch { return EMPTY; }
 }
+
+// Sigstore (sigstore/core.dfy, trait Crypto): the key is SPKI DER, parsed by
+// the core's own ParseSpki to its kind and raw point; a failure is false.
+
+export function sha256(data: Uint8Array): Uint8Array {
+  return nobleSha256(data);
+}
+
+export function sha384(data: Uint8Array): Uint8Array {
+  return nobleSha384(data);
+}
+
+/** ECDSA over a precomputed digest (no prehash), DER Ecdsa-Sig-Value; high-S accepted as OpenSSL does. */
+export function verifyEcdsa(spkiDer: Uint8Array, digest: Uint8Array, derSig: Uint8Array): boolean {
+  try {
+    const k = Sigstore.__default.ParseSpki(seq(spkiDer));
+    if (!k.is_Ok) return false;
+    const ecdsa = k.dtor_value.dtor_kind.is_P256 ? p256 : k.dtor_value.dtor_kind.is_P384 ? p384 : undefined;
+    return ecdsa !== undefined && ecdsa.verify(derSig, digest, bytes(k.dtor_value.dtor_point), { prehash: false, lowS: false, format: 'der' });
+  } catch { return false; }
+}
+
+/** Ed25519 over the message, 64-byte signature; strict RFC 8032 (no ZIP215), as the Python reference's OpenSSL. */
+export function verifyEd25519(spkiDer: Uint8Array, msg: Uint8Array, sig: Uint8Array): boolean {
+  try {
+    const k = Sigstore.__default.ParseSpki(seq(spkiDer));
+    return k.is_Ok && k.dtor_value.dtor_kind.is_Ed25519 && sig.length === 64 && ed25519.verify(sig, msg, bytes(k.dtor_value.dtor_point), { zip215: false });
+  } catch { return false; }
+}
+
+/** The core's Crypto trait object: one conversion and one binding call per method. */
+export const sigstoreCrypto = {
+  Sha256: (b: Bytes): Bytes => seq(sha256(bytes(b))),
+  Sha384: (b: Bytes): Bytes => seq(sha384(bytes(b))),
+  VerifyEcdsa: (spki: Bytes, digest: Bytes, sig: Bytes): boolean => verifyEcdsa(bytes(spki), bytes(digest), bytes(sig)),
+  VerifyEd25519: (spki: Bytes, msg: Bytes, sig: Bytes): boolean => verifyEd25519(bytes(spki), bytes(msg), bytes(sig)),
+};

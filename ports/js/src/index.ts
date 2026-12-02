@@ -8,6 +8,7 @@
  * The public surface is docs/ports.md section 3: Transport
  * (create, request, sessionRecoveryToken), discover, selfCheck, the error
  * classes and the protocol constants. `core` is for conformance and tests only.
+ * The Sigstore verifier of sigstore/SPEC.md is `verifyBundle` (sigstore.ts).
  */
 
 export { Transport, discover, selfCheck } from './client.js';
@@ -15,6 +16,8 @@ export type { TransportOptions, KeySource, ResolvedKeys } from './client.js';
 export { core } from './core.js';
 export type { SessionRecoveryToken } from './core.js';
 export { PROTOCOL, HPKE_CONFIG } from './protocol.js';
+export { verifyBundle, SigstoreError } from './sigstore.js';
+export type { SigstorePolicy, SigstoreArtifact, SigstoreResult } from './sigstore.js';
 export {
   Code,
   codeOf,
