@@ -20,7 +20,7 @@
     "build:browser": "npm run build:core && node build-browser.js",
     "build:all": "npm run build && npm run build:browser",
     "dev": "tsc --watch",
-    "test": "npm run build && node --test dist/esm/test/*.test.js",
+    "test": "node ../../build/bigint-shim.test.mjs && npm run build && node --test dist/esm/test/*.test.js",
     "prepack": "npm run build",
     "test:integration": "node dist/esm/test/streaming.integration.js",
     "example": "node --experimental-strip-types examples/example.ts",

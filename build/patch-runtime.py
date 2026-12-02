@@ -15,6 +15,10 @@ Running it twice is a no-op.
       argument lists (RangeError above ~64K elements: a response frame or a
       request chunk reaches it) and Array#slice on the subclass takes the
       generic species path (~27x slower than a loop for 64 KiB).
+      Seq holds bytes as boxed array elements; _dafny.Bytes (a Uint8Array) is
+      the seq<uint8> the port builds from native bytes: a slice is a view, a
+      concatenation of two Bytes is one typed array, and the boundary copy is
+      a memcpy. Seq.update copies a Bytes before writing (a view aliases).
   py: Seq holds every sequence as a list, so bytes cross the boundary as boxed
       ints and every slice or concat is a list<->bytes conversion (~300x per
       frame). For byte input the backing store stays `bytes`; indexing and
@@ -106,10 +110,24 @@ BigNumber.config({ MODULO_MODE: BigNumber.EUCLID })
         r.push(...b);
         return r;""",
         """        // ordinary concatenation
+        if (a.length === 0) return b;
+        if (b.length === 0) return a;
+        if (a instanceof Uint8Array && b instanceof Uint8Array) {
+          const r = new _dafny.Bytes(a.length + b.length);
+          r.set(a);
+          r.set(b, a.length);
+          return r;
+        }
         const r = new Seq(a.length + b.length);
         for (let i = 0; i < a.length; i++) r[i] = a[i];
         for (let i = 0; i < b.length; i++) r[a.length + i] = b[i];
         return r;""",
+    ),
+    (
+        """        let t = s.slice();
+        t[i] = v;""",
+        """        let t = s instanceof Uint8Array ? new _dafny.Bytes(s) : s.slice();
+        t[i] = v;""",
     ),
     (
         """    get UniqueElements() {
@@ -123,6 +141,33 @@ BigNumber.config({ MODULO_MODE: BigNumber.EUCLID })
       for (let i = 0; i < r.length; i++) r[i] = this[s + i];
       return r;
     }""",
+    ),
+    (
+        """  $module.Map = class Map extends Array {""",
+        """  // A seq<uint8> built from native bytes (the port's seq()): one byte per
+  // element, slices are views, a concatenation of two stays bytes; everything
+  // else (an element, |s|, equality with any Seq) behaves as Seq does.
+  $module.Bytes = class Bytes extends Uint8Array {
+    equals(other) {
+      if (this === other) return true;
+      if (this.length !== other.length) return false;
+      for (let i = 0; i < this.length; i++) if (this[i] !== other[i]) return false;
+      return true;
+    }
+    slice(start = 0, end = this.length) {
+      return this.subarray(Number(start), Number(end));
+    }
+    toString() {
+      return "[" + arrayElementsToString(this) + "]";
+    }
+    get Elements() {
+      return this;
+    }
+    get UniqueElements() {
+      return _dafny.Set.fromElements(...this);
+    }
+  }
+  $module.Map = class Map extends Array {""",
     ),
 ]
 

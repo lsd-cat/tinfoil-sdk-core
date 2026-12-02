@@ -132,7 +132,7 @@ export const { EHBP, EHBPEvents, Sigstore, Kit_Bytes, Kit_Hex, Kit_Hkdf, Std_Wra
     Policy: Ctors; PolicyKind: Ctors; Identity: Ctors; SanSpec: Ctors; SanType: Ctors; TrustedKey: Ctors;
     Selector: Ctors; Instant: Ctors; Window: Ctors; ArtifactInput: Ctors;
   };
-  _dafny: { Seq: SeqClass; Tuple: { of<T>(...items: T[]): T[] }; CodePoint: new (value: number) => unknown };
+  _dafny: { Seq: SeqClass; Bytes: new (b: Uint8Array | number) => Uint8Array; Tuple: { of<T>(...items: T[]): T[] }; CodePoint: new (value: number) => unknown };
 };
 export const core = EHBP.__default;
 export const ev = EHBPEvents.__default;

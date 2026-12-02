@@ -41,6 +41,11 @@ are in `NATIVE` in `check.py`:
 Swift has no `seq`, `bytes`, `str`, `string`. Its bytes and strings cross
 the FFI as they are.
 
+JavaScript's `seq` copies native bytes into the runtime's byte-backed
+sequence (`_dafny.Bytes`) and `bytes` returns a view of it, not a copy: the
+core never writes a sequence, so a caller must not mutate the `Uint8Array` it
+gets back while the core may still hold it.
+
 JavaScript's `crypto` also carries the Sigstore core's `Crypto` trait
 (`sigstore/core.dfy`): `sha256`, `sha384`, `verifyEcdsa` (over a digest, DER
 signature) and `verifyEd25519` after EHBP's five, and `sigstoreCrypto`, the

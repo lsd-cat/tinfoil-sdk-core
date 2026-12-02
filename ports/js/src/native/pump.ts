@@ -6,7 +6,7 @@
 import {
   type Action, type Bytes, type Code as CoreCode, type Event as CoreEvent, type HeadersSeq,
   type Origin, type Result, type Str,
-  EHBP, EMPTY, Event, Option, Seq, Std_Wrappers, Stream, Tuple, core, ev, int, kitHex, num,
+  EHBP, EMPTY, Event, Option, Seq, Std_Wrappers, Stream, Tuple, _dafny, core, ev, int, kitHex, num,
 } from '../bundle.js';
 import {
   type EhbpError, AeadDecryptFailedError, ChunkTooLargeError, Code, DuplicateResponseNonceError, FramingTruncatedError,
@@ -101,12 +101,13 @@ export function decrypted(x: Http): ReadableStream<Uint8Array> {
 
 // conversions: the runtime boundary only.
 
+/** A copy of `b` as the runtime's byte-backed seq<uint8> (_dafny.Bytes): the caller may reuse its buffer. */
 export function seq(b: Uint8Array): Bytes {
-  let s = new Seq<number>(b.length);
-  for (let i = 0; i < b.length; i++) s[i] = b[i];
-  return s;
+  return new _dafny.Bytes(b) as unknown as Bytes;
 }
+/** The bytes of `s`: a view when it is byte-backed (the core never writes a sequence), a copy of a boxed one. */
 export function bytes(s: Bytes): Uint8Array {
+  if (s instanceof Uint8Array) return new Uint8Array(s.buffer, s.byteOffset, s.length);
   let b = new Uint8Array(s.length);
   for (let i = 0; i < b.length; i++) b[i] = s[i];
   return b;
