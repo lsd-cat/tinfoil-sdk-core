@@ -1037,6 +1037,9 @@ module Sigstore {
     method Sha384(b: bytes) returns (h: bytes) ensures h == Sha384Of(b)
     method VerifyEcdsa(spki: bytes, digest: bytes, sig: bytes) returns (ok: bool) ensures ok == EcdsaOk(spki, digest, sig)
     method VerifyEd25519(spki: bytes, msg: bytes, sig: bytes) returns (ok: bool) ensures ok == Ed25519Ok(spki, msg, sig)
+    // The message forms: the same verdict as hashing then VerifyEcdsa, in one native call (WebCrypto hashes itself).
+    method VerifyEcdsaSha256(spki: bytes, msg: bytes, sig: bytes) returns (ok: bool) ensures ok == EcdsaOk(spki, Sha256Of(msg), sig)
+    method VerifyEcdsaSha384(spki: bytes, msg: bytes, sig: bytes) returns (ok: bool) ensures ok == EcdsaOk(spki, Sha384Of(msg), sig)
   }
 
   // ---------------------------------------------------------------------------
@@ -1401,8 +1404,8 @@ module Sigstore {
     ensures ok == LinkOk(c, child, parent)
   {
     match child.sigAlg {
-      case EcdsaSha256 => var d := c.Sha256(child.tbs); ok := c.VerifyEcdsa(parent.spki.der, d, child.signature);
-      case EcdsaSha384 => var d := c.Sha384(child.tbs); ok := c.VerifyEcdsa(parent.spki.der, d, child.signature);
+      case EcdsaSha256 => ok := c.VerifyEcdsaSha256(parent.spki.der, child.tbs, child.signature);
+      case EcdsaSha384 => ok := c.VerifyEcdsaSha384(parent.spki.der, child.tbs, child.signature);
       case OtherSig => ok := false;
     }
   }
@@ -2010,6 +2013,12 @@ module Sigstore {
     match h { case Sha256H => d := c.Sha256(b); case Sha384H => d := c.Sha384(b); }
   }
 
+  method VerifyEcdsaHash(c: Crypto, h: HashAlg, spki: bytes, msg: bytes, sig: bytes) returns (ok: bool)
+    ensures ok == c.EcdsaOk(spki, HashOf(c, h, msg), sig)
+  {
+    match h { case Sha256H => ok := c.VerifyEcdsaSha256(spki, msg, sig); case Sha384H => ok := c.VerifyEcdsaSha384(spki, msg, sig); }
+  }
+
   // ---------------------------------------------------------------------------
   // SPEC 5.4: RFC 3161 timestamps (TimeStampResp, CMS SignedData, TSTInfo).
 
@@ -2526,14 +2535,13 @@ module Sigstore {
     var pure := CheckCheckpointPure(cp, log, proof);
     if pure.Err? { return Err(pure.fault); }
     var k := log.spki.value;
-    var digest := c.Sha256(cp.text);
     for i := 0 to |cp.lines|
       invariant forall j :: 0 <= j < i && IsLogLine(cp.lines[j], log.host, log.ckid.value) ==> LineOk(c, log, cp.text, cp.lines[j])
     {
       var l := cp.lines[i];
       if IsLogLine(l, log.host, log.ckid.value) {
         var ok: bool;
-        if k.kind == P256 { ok := c.VerifyEcdsa(k.der, digest, l.sig); }
+        if k.kind == P256 { ok := c.VerifyEcdsaSha256(k.der, cp.text, l.sig); }
         else if k.kind == Ed25519 { ok := c.VerifyEd25519(k.der, cp.text, l.sig); }
         else { ok := false; }
         if !ok { return Fail(CheckpointInvalid, "a signature line of the log does not verify"); }
@@ -2588,8 +2596,7 @@ module Sigstore {
   {
     reveal SetOk();
     if log.spki.value.kind != P256 { return Fail(SetInvalid, "the log's key is not ECDSA P-256"); }
-    var d := c.Sha256(SetBytes(e));
-    var ok := c.VerifyEcdsa(log.spki.value.der, d, e.promise.value);
+    var ok := c.VerifyEcdsaSha256(log.spki.value.der, SetBytes(e), e.promise.value);
     if !ok { return Fail(SetInvalid, "signedEntryTimestamp does not verify"); }
     if e.integratedTime < 1 { return Fail(SetInvalid, "integratedTime below 1"); }
     if !InWindow(log.window, Secs(e.integratedTime)) { return Fail(SetInvalid, "integratedTime outside the log key's window"); }
@@ -2760,8 +2767,7 @@ module Sigstore {
     }
     var tsa := root.tsas[m.value];
     if HashAlgOfSig(t.sigAlg) != Some(t.digestAlg) { return Fail(TimestampInvalid, "signatureAlgorithm's hash differs from digestAlgorithm"); }
-    var attrsDigest := Hash(c, t.digestAlg, t.signedAttrs);
-    var ok := c.VerifyEcdsa(tsa.chain[0].spki.der, attrsDigest, t.signature);
+    var ok := VerifyEcdsaHash(c, t.digestAlg, tsa.chain[0].spki.der, t.signedAttrs, t.signature);
     if !ok { return Fail(TimestampInvalid, "SignerInfo signature does not verify under the TSA's certificate"); }
     var usage := CheckTsaUsage(tsa.chain);
     if usage.Err? { return Err(usage.fault); }
@@ -2871,8 +2877,7 @@ module Sigstore {
       if log.Some? && Supported(log.value) {
         var l := log.value;
         if l.spki.value.kind != P256 { return Fail(SctInvalid, "ctlog key is not ECDSA P-256"); }
-        var d := c.Sha256(SctInput(sct, issuerKeyHash, tbs));
-        var ok := c.VerifyEcdsa(l.spki.value.der, d, sct.signature);
+        var ok := c.VerifyEcdsaSha256(l.spki.value.der, SctInput(sct, issuerKeyHash, tbs), sct.signature);
         if !ok { return Fail(SctInvalid, "SCT signature does not verify"); }
         if !InWindow(l.window, SctInstant(sct)) { return Fail(SctInvalid, "SCT timestamp outside the ctlog key's window"); }
         assert SctCounted(c, root, sct, issuerSpki, tbs) by { reveal SctCounted(), SctOk(); }

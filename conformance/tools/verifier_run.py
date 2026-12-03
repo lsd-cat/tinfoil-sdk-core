@@ -77,6 +77,12 @@ def make_crypto(_dafny, Verifier):
             except (InvalidSignature, ValueError, KeyError, TypeError):
                 return False
 
+        def VerifyEcdsaSha256(self, spki, msg, sig):
+            return self.VerifyEcdsa(spki, hashlib.sha256(bytes(msg)).digest(), sig)
+
+        def VerifyEcdsaSha384(self, spki, msg, sig):
+            return self.VerifyEcdsa(spki, hashlib.sha384(bytes(msg)).digest(), sig)
+
         def VerifyEd25519(self, spki, msg, sig):
             try:
                 key = serialization.load_der_public_key(bytes(spki))
@@ -87,12 +93,12 @@ def make_crypto(_dafny, Verifier):
             except (InvalidSignature, ValueError, TypeError):
                 return False
 
-        def VerifyRsaPss(self, spki, digest, sig):
+        def VerifyRsaPssSha384(self, spki, msg, sig):
             try:
                 key = serialization.load_der_public_key(bytes(spki))
-                if not isinstance(key, rsa.RSAPublicKey) or len(digest) != 48:
+                if not isinstance(key, rsa.RSAPublicKey):
                     return False
-                key.verify(bytes(sig), bytes(digest), padding.PSS(mgf=padding.MGF1(hashes.SHA384()), salt_length=48), Prehashed(hashes.SHA384()))
+                key.verify(bytes(sig), bytes(msg), padding.PSS(mgf=padding.MGF1(hashes.SHA384()), salt_length=48), hashes.SHA384())
                 return True
             except (InvalidSignature, ValueError, TypeError):
                 return False

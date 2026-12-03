@@ -72,7 +72,7 @@ embeds them), the policy (the repository pin, the freshness maximum age, the
 pinned launch register) and the verification time. It returns the verified
 facts of `verifier/SPEC.md` 5.8 or one code of its section 6; a Sigstore
 failure is `PROVENANCE_BUNDLE` with the Sigstore code nested. Its native
-trait extends `Sigstore.Crypto` with `VerifyRsaPss`, so the same crypto
+trait extends `Sigstore.Crypto` with `VerifyRsaPssSha384`, so the same crypto
 class serves all three cores.
 
 ## 5. The error codes

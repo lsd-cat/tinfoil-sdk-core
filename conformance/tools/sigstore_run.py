@@ -71,6 +71,12 @@ def make_crypto(_dafny, Sigstore):
             except (InvalidSignature, ValueError, KeyError, TypeError):
                 return False
 
+        def VerifyEcdsaSha256(self, spki, msg, sig):
+            return self.VerifyEcdsa(spki, hashlib.sha256(bytes(msg)).digest(), sig)
+
+        def VerifyEcdsaSha384(self, spki, msg, sig):
+            return self.VerifyEcdsa(spki, hashlib.sha384(bytes(msg)).digest(), sig)
+
         def VerifyEd25519(self, spki, msg, sig):
             try:
                 key = serialization.load_der_public_key(bytes(spki))

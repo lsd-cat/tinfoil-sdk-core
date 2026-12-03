@@ -37,6 +37,8 @@ module SigstoreTests {
     method Sha384(b: bytes) returns (h: bytes) ensures h == Sha384Of(b) { h := Sha384Ref(b); }
     method VerifyEcdsa(spki: bytes, digest: bytes, sig: bytes) returns (ok: bool) ensures ok == EcdsaOk(spki, digest, sig) { ok := EcdsaRef(spki, digest, sig); }
     method VerifyEd25519(spki: bytes, msg: bytes, sig: bytes) returns (ok: bool) ensures ok == Ed25519Ok(spki, msg, sig) { ok := false; }
+    method VerifyEcdsaSha256(spki: bytes, msg: bytes, sig: bytes) returns (ok: bool) ensures ok == EcdsaOk(spki, Sha256Of(msg), sig) { ok := EcdsaRef(spki, Sha256Ref(msg), sig); }
+    method VerifyEcdsaSha384(spki: bytes, msg: bytes, sig: bytes) returns (ok: bool) ensures ok == EcdsaOk(spki, Sha384Of(msg), sig) { ok := EcdsaRef(spki, Sha384Ref(msg), sig); }
   }
 
   // ---------------------------------------------------------------------------

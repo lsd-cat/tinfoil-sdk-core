@@ -44,16 +44,22 @@ per-language crypto class implements both:
 method Sha256(b: bytes) returns (h: bytes)
 method Sha384(b: bytes) returns (h: bytes)
 method VerifyEcdsa(spki: bytes, digest: bytes, sig: bytes) returns (ok: bool)
+method VerifyEcdsaSha256(spki: bytes, msg: bytes, sig: bytes) returns (ok: bool)
+method VerifyEcdsaSha384(spki: bytes, msg: bytes, sig: bytes) returns (ok: bool)
 method VerifyEd25519(spki: bytes, msg: bytes, sig: bytes) returns (ok: bool)
-method VerifyRsaPss(spki: bytes, digest: bytes, sig: bytes) returns (ok: bool)
+method VerifyRsaPssSha384(spki: bytes, msg: bytes, sig: bytes) returns (ok: bool)
 ```
 
-The first four are the Sigstore core's ([sigstore.md](sigstore.md) section 1).
-`VerifyRsaPss` verifies RSASSA-PSS with SHA-384, MGF1-SHA-384 and a 48-byte
-salt over a SHA-384 *digest* under an SPKI key (`rsaEncryption`): the AMD
-VCEK, ASK and ARK links and the AMD CRL. The SEV-SNP report signature is
-`VerifyEcdsa` with a P-384 SPKI, a SHA-384 digest and the report's `r || s`
-re-encoded as a DER `Ecdsa-Sig-Value` by the core (`EcdsaSigDer`). The ghost
+The first six are the Sigstore core's ([sigstore.md](sigstore.md) section 1).
+`VerifyRsaPssSha384` verifies RSASSA-PSS with SHA-384, MGF1-SHA-384 and a
+48-byte salt over the message under an SPKI key (`rsaEncryption`); the ghost
+`RsaPssOk(spki, digest, sig)` it ensures is over the digest, so a port that
+only has a prehashed call hashes first. The core holds every signed byte it
+checks, so it calls the message forms only: the AMD VCEK, ASK and ARK links and the AMD CRL are
+`VerifyRsaPssSha384`; the SEV-SNP report signature is `VerifyEcdsaSha384`
+with a P-384 SPKI and the report's `r || s` re-encoded as a DER
+`Ecdsa-Sig-Value` by the core (`EcdsaSigDer`); the Intel chains, CRLs,
+statements, QE report and quote are `VerifyEcdsaSha256` or `Sha384`. The ghost
 `RsaPssOk` is the model the proofs speak about; a port's object is trusted to
 agree with it. NOTES section 5 names the native call per language.
 

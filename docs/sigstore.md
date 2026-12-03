@@ -35,19 +35,23 @@ can implement both `EHBPEvents.Crypto` and this one:
 method Sha256(b: bytes) returns (h: bytes)
 method Sha384(b: bytes) returns (h: bytes)
 method VerifyEcdsa(spki: bytes, digest: bytes, sig: bytes) returns (ok: bool)
+method VerifyEcdsaSha256(spki: bytes, msg: bytes, sig: bytes) returns (ok: bool)
+method VerifyEcdsaSha384(spki: bytes, msg: bytes, sig: bytes) returns (ok: bool)
 method VerifyEd25519(spki: bytes, msg: bytes, sig: bytes) returns (ok: bool)
 ```
 
-Keys are SPKI DER everywhere, so a port converts once. ECDSA verifies a
-*digest*: the core hashes first (SHA-256 or SHA-384, as the algorithm of
-SPEC 3.7.3 says), the curve is the SPKI's (P-256 or P-384), the signature is
-a DER `Ecdsa-Sig-Value`. The digest form is the one every library has in a
-single call (Go `ecdsa.VerifyASN1`, Python `Prehashed`, Rust
-`verify_prehash`, Swift's digest overload, JDK `NONEwithECDSA`, noble's
-`prehash: false` for JavaScript) and the only form SPEC 5.9.3 allows, so one
-method serves the chain links, the SCT, the checkpoint, the SET, the TSA
-`SignerInfo` and the artifact signature alike. Ed25519 verifies the message
-(PureEdDSA, a 64-byte signature). A malformed signature or key is `false`
+Keys are SPKI DER everywhere, so a port converts once. ECDSA comes in two
+forms with one verdict: the curve is the SPKI's (P-256 or P-384), the
+signature is a DER `Ecdsa-Sig-Value`. The message forms hash inside the
+native call (`ok == EcdsaOk(spki, Sha256Of(msg), sig)`), as WebCrypto and
+most libraries do; the core uses them wherever it holds the signed bytes:
+the chain links, the SCT, the checkpoint, the SET and the TSA `SignerInfo`
+(the hash is the algorithm's, SPEC 3.7.3). The digest form is the one SPEC
+5.9.3 allows for the artifact signature, whose artifact may be given as a
+digest; every library has it in a single call (Go `ecdsa.VerifyASN1`, Python
+`Prehashed`, Rust `verify_prehash`, Swift's digest overload, JDK
+`NONEwithECDSA`, noble's `prehash: false` for JavaScript). Ed25519 verifies
+the message (PureEdDSA, a 64-byte signature). A malformed signature or key is `false`
 (SPEC 3.7.5). The trait's ghost members (`Sha256Of`, `Sha384Of`, `EcdsaOk`,
 `Ed25519Ok`) are the model the proofs speak about; a port's object is
 trusted to agree with them, as EHBP trusts its primitives.

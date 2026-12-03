@@ -784,11 +784,11 @@ module Verifier {
   // (SHA-384, MGF1-SHA-384, salt 48) over a SHA-384 digest, for the AMD chain
   // and CRL. One native class implements both traits.
 
-  /** The primitives a port supplies: Sigstore's four plus RSASSA-PSS over a SHA-384 digest with an SPKI key. */
+  /** The primitives a port supplies: Sigstore's six plus RSASSA-PSS (SHA-384, MGF1-SHA-384, salt 48) over the message with an SPKI key. */
   @AssumeCrossModuleTermination
   trait Crypto extends Sigstore.Crypto {
     ghost predicate RsaPssOk(spki: bytes, digest: bytes, sig: bytes)
-    method VerifyRsaPss(spki: bytes, digest: bytes, sig: bytes) returns (ok: bool) ensures ok == RsaPssOk(spki, digest, sig)
+    method VerifyRsaPssSha384(spki: bytes, msg: bytes, sig: bytes) returns (ok: bool) ensures ok == RsaPssOk(spki, Sha384Of(msg), sig)
   }
 
   // ---------------------------------------------------------------------------
@@ -1922,9 +1922,9 @@ module Verifier {
     ensures ok == XLinkOk(c, child, parent)
   {
     match child.alg {
-      case XEcdsa256 => var d := c.Sha256(child.tbs); ok := c.VerifyEcdsa(parent.spki.der, d, child.signature);
-      case XEcdsa384 => var d := c.Sha384(child.tbs); ok := c.VerifyEcdsa(parent.spki.der, d, child.signature);
-      case XRsaPss => var d := c.Sha384(child.tbs); ok := c.VerifyRsaPss(parent.spki.der, d, child.signature);
+      case XEcdsa256 => ok := c.VerifyEcdsaSha256(parent.spki.der, child.tbs, child.signature);
+      case XEcdsa384 => ok := c.VerifyEcdsaSha384(parent.spki.der, child.tbs, child.signature);
+      case XRsaPss => ok := c.VerifyRsaPssSha384(parent.spki.der, child.tbs, child.signature);
     }
   }
 
@@ -2054,9 +2054,9 @@ module Verifier {
     ensures ok == CrlSigned(c, crl, issuer)
   {
     match crl.alg {
-      case XEcdsa256 => var d := c.Sha256(crl.tbs); ok := c.VerifyEcdsa(issuer.spki.der, d, crl.signature);
-      case XEcdsa384 => var d := c.Sha384(crl.tbs); ok := c.VerifyEcdsa(issuer.spki.der, d, crl.signature);
-      case XRsaPss => var d := c.Sha384(crl.tbs); ok := c.VerifyRsaPss(issuer.spki.der, d, crl.signature);
+      case XEcdsa256 => ok := c.VerifyEcdsaSha256(issuer.spki.der, crl.tbs, crl.signature);
+      case XEcdsa384 => ok := c.VerifyEcdsaSha384(issuer.spki.der, crl.tbs, crl.signature);
+      case XRsaPss => ok := c.VerifyRsaPssSha384(issuer.spki.der, crl.tbs, crl.signature);
     }
   }
 
@@ -2448,8 +2448,7 @@ module Verifier {
     if Revoked(crl, ask.serial) { return Fail(QuoteRevoked, "the ASK is revoked"); }
     // 5.3.15
     if rp.r == 0 || rp.s == 0 || rp.r >= P384Order || rp.s >= P384Order { return Fail(QuoteSignatureInvalid, "report signature: r or s out of range"); }
-    var digest := c.Sha384(doc.quote[.. 0x2A0]);
-    var sigOk := c.VerifyEcdsa(vcek.spki.der, digest, EcdsaSigDer(rp.r, rp.s));
+    var sigOk := c.VerifyEcdsaSha384(vcek.spki.der, doc.quote[.. 0x2A0], EcdsaSigDer(rp.r, rp.s));
     if !sigOk { return Fail(QuoteSignatureInvalid, "report signature does not verify under the VCEK"); }
     var deadline := Min(Min(vcek.notAfter, ask.notAfter), Min(ark.notAfter, crl.nextUpdate));
     return Ok(Quote(rp, product, tcbs, vcekTcb, hwid, deadline));
@@ -3335,8 +3334,7 @@ module Verifier {
     if Revoked(rootCrl, chain.0.serial) { return Fail(QuoteRevoked, "the statement signing certificate is revoked"); }
     var der := RawSig(sig);
     if der.None? { return Fail(QuoteSignatureInvalid, "statement signature: r or s out of range"); }
-    var d := c.Sha256(signed);
-    var ok := c.VerifyEcdsa(chain.0.spki.der, d, der.value);
+    var ok := c.VerifyEcdsaSha256(chain.0.spki.der, signed, der.value);
     if !ok { return Fail(QuoteSignatureInvalid, "statement signature does not verify under the signing certificate"); }
     return Ok(());
   }
@@ -3405,15 +3403,13 @@ module Verifier {
     // 5.4.18
     var qeSigDer := RawSig(q.qeReportSignature);
     if qeSigDer.None? { return Fail(QuoteSignatureInvalid, "QE report signature: r or s out of range"); }
-    var qeDigest := c.Sha256(q.qeReportBytes);
-    var qeSigOk := c.VerifyEcdsa(leaf.spki.der, qeDigest, qeSigDer.value);
+    var qeSigOk := c.VerifyEcdsaSha256(leaf.spki.der, q.qeReportBytes, qeSigDer.value);
     if !qeSigOk { return Fail(QuoteSignatureInvalid, "QE report signature does not verify under the PCK leaf"); }
     var keyHash := c.Sha256(q.attestationKey + q.qeAuthData);
     if q.qeReport.reportData != keyHash + Zeros(32) { return Fail(QuoteSignatureInvalid, "QE REPORTDATA does not bind the attestation key"); }
     var sigDer := RawSig(q.signature);
     if sigDer.None? { return Fail(QuoteSignatureInvalid, "quote signature: r or s out of range"); }
-    var digest := c.Sha256(doc.quote[.. TdxSignedLen]);
-    var sigOk := c.VerifyEcdsa(P256Spki(q.attestationKey), digest, sigDer.value);
+    var sigOk := c.VerifyEcdsaSha256(P256Spki(q.attestationKey), doc.quote[.. TdxSignedLen], sigDer.value);
     if !sigOk { return Fail(QuoteSignatureInvalid, "quote signature does not verify under the attestation key"); }
     // 5.4.19 to 5.4.22
     var bodyOk := CheckTdBody(q.body, ext, st.tcb);
