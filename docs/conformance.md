@@ -235,6 +235,24 @@ JavaScript runners only (`runners`), so every other adapter reports them as
 not applicable; `sigstore_verify` is therefore not in the operations table
 above, which `check.py operations` holds every adapter to.
 
+## The verifier family
+
+`conformance/vectors/verifier/*.json` carry the 192 Tinfoil v3 attestation
+cases of tinfoil-conformance (`verifier/NOTES.md` section 6). Their shape is
+`conformance/schema/verifier-fixture.schema.json`; `conformance/tools/verifier_run.py`
+runs them through the Dafny core translated to Python. Under the harness each
+case is one `verifier_stage` operation: the stage, the exact document, the
+nonce, the pinned repository, the clock (`NEEDS_CLOCK_NOW` when the case pins
+none) and the trust anchors inlined (each AMD chain as one PEM, ASK then ARK).
+The expectation is the pinned code and nested Sigstore cause, else the layer
+of the tinfoil code, and on acceptance the pinned facts, which the adapter
+reports as the UTF-8 hex of `verifierStage`'s `name=value;...` text.
+
+`python3 conformance/harness/run.py --family verifier --adapter js --adapter js-chromium`
+runs the family through the JavaScript port (Node and Chromium). As the
+sigstore family, the cases name the JavaScript runners only, so
+`verifier_stage` is not in the operations table above.
+
 ### Sources
 
 `conformance/tools/sigstore_fixtures.py` records the commits.

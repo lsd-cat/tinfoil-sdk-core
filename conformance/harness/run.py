@@ -42,11 +42,18 @@ FIXTURE_DIR = ROOT / "conformance/vectors" / "conformance"
 # Fixture families: --family picks the directory under conformance/vectors.
 # The sigstore family (conformance/schema/sigstore-fixture.schema.json) is
 # loaded through load_sigstore(): its cases become crypto-category fixtures of
-# the one operation sigstore_verify, runnable by the JavaScript adapters only
-# (SIGSTORE_RUNNERS), so every other adapter sees them as not applicable.
-FAMILIES = {"conformance": "conformance", "sigstore": "sigstore"}
-SIGSTORE_RUNNERS = ["js", "js-chromium", "js-firefox"]
+# the one operation sigstore_verify; the verifier family
+# (conformance/schema/verifier-fixture.schema.json) through load_verifier():
+# one operation verifier_stage. Both run on the JavaScript adapters only
+# (JS_RUNNERS), so every other adapter sees them as not applicable.
+FAMILIES = {"conformance": "conformance", "sigstore": "sigstore", "verifier": "verifier"}
+JS_RUNNERS = ["js", "js-chromium", "js-firefox"]
 SIGSTORE_SCHEMA = ROOT / "conformance/schema/sigstore-fixture.schema.json"
+VERIFIER_SPEC = ROOT / "verifier/SPEC.md"
+NEEDS_CLOCK_NOW = 1768435200  # verifier/NOTES.md section 6: inside every synthetic window of the needs-clock cases
+# The verifier codes and their layers (verifier/SPEC.md 6.1.4, the table of section 6).
+VERIFIER_LAYERS = dict(re.findall(r"^\| `([A-Z_]+)` \| [^|]* \| (\w+)", VERIFIER_SPEC.read_text(), re.M))
+VERIFIER_LAYER_OF = {"ENVELOPE_REJECTED": "envelope", "PROVENANCE_REJECTED": "provenance", "QUOTE_REJECTED": "quote", "POLICY_REJECTED": "policy"}
 # The oracle binds 127.0.0.1:0 for its three listeners and prints their
 # addresses; start_oracle() fills these in. No port is chosen by the harness.
 ORACLE_URL = ""
@@ -83,8 +90,9 @@ CANONICAL_ERROR_CODES = {
     "FRAMING_TRUNCATED", "CHUNK_TOO_LARGE", "AEAD_DECRYPT_FAILED",
     "SEQUENCE_OVERFLOW", "INVALID_TOKEN", "INVALID_INPUT",
 }
-# The Sigstore codes (sigstore/SPEC.md section 6) are the schema's enum.
+# The Sigstore codes (sigstore/SPEC.md section 6) are the schema's enum; the verifier codes are its SPEC table.
 CANONICAL_ERROR_CODES |= {c for c in json.loads(SIGSTORE_SCHEMA.read_text())["properties"]["expect"]["properties"]["error_code"]["enum"] if c}
+CANONICAL_ERROR_CODES |= set(VERIFIER_LAYERS)
 
 RESULT_FIELDS = {
     "fixture_id", "outcome", "error_code", "status", "response_headers",
@@ -100,7 +108,7 @@ FIXTURE_OPERATIONS = {
     "marshal_config", "request", "discover", "reject_reserved_header",
     "reject_cross_origin", "reject_url_credentials", "decrypt_request",
     "middleware_request", "large_body", "token_before_response", "request_stream", "close_response_early",
-    "token_after_exchange", "residue_selfcheck", "sigstore_verify",
+    "token_after_exchange", "residue_selfcheck", "sigstore_verify", "verifier_stage",
 }
 
 FIXTURE_FIELDS = {
@@ -112,7 +120,7 @@ EXPECT_FIELDS = {
     "outcome", "error_code", "status", "body_hex", "passthrough",
     "plaintext_emitted_before_error", "bytes_emitted_before_error",
     "response_headers_absent", "response_headers_present", "token_before_response", "token_before_close", "token_after_close",
-    "token_after_exchange", "residue_selfcheck",
+    "token_after_exchange", "residue_selfcheck", "cause", "error_layer", "facts",
 }
 
 
@@ -302,7 +310,35 @@ def load_sigstore(fixture):
         inputs["trusted_root_json"] = base64.b64encode(root.read_bytes()).decode()
     expect = {k: v for k, v in fixture["expect"].items() if k in ("outcome", "error_code")}
     return {"id": fixture["id"], "category": "crypto", "operation": "sigstore_verify", "inputs": inputs,
-            "expect": expect, "runners": fixture.get("runners", SIGSTORE_RUNNERS)}
+            "expect": expect, "runners": fixture.get("runners", JS_RUNNERS)}
+
+
+def load_verifier(fixture):
+    """A verifier fixture in the harness shape, as conformance/tools/verifier_run.py
+    feeds the core: the stage, the exact document, the nonce, the pin, the trust
+    anchors inlined (each AMD chain as one PEM: ASK then ARK) and the clock
+    (NEEDS_CLOCK_NOW when the case pins none). The expectation is the pinned
+    code and cause, else the layer of the tinfoil code; on acceptance the
+    pinned facts, which the adapter reports as the UTF-8 hex of `name=value;...`."""
+    inp = fixture["inputs"]
+    anchor = lambda a: json.loads((FIXTURE_DIR / "trust" / f"{a['ref']}.json").read_text()) if "ref" in a else a  # noqa: E731
+    trust = inp["trust"]
+    inputs = {"stage": fixture["operation"], "document_json": inp["document_json"], "nonce_hex": inp["nonce_hex"], "repo": inp["repo"],
+              "verification_time_unix": inp.get("verification_time_unix", NEEDS_CLOCK_NOW),
+              "amd_chain_pems": [anchor(a)["ask_pem"].strip() + "\n" + anchor(a)["ark_pem"].strip() + "\n" for a in trust.get("amd", [])],
+              "intel_root_pem": anchor(trust["intel"])["root_pem"] if "intel" in trust else "",
+              "sigstore_root_json": anchor(trust["sigstore"])["trusted_root_json"] if "sigstore" in trust else ""}
+    exp = fixture["expect"]
+    expect = {"outcome": exp["outcome"]}
+    if exp["outcome"] == "ok":
+        expect["facts"] = {k: v["registers"] if isinstance(v, dict) else v for k, v in exp.get("outputs", {}).items()}
+    elif exp["error_code"]:
+        expect["error_code"] = exp["error_code"]
+        if exp.get("cause"):
+            expect["cause"] = exp["cause"]
+    elif exp["tinfoil_code"] in VERIFIER_LAYER_OF:
+        expect["error_layer"] = VERIFIER_LAYER_OF[exp["tinfoil_code"]]
+    return {"id": fixture["id"], "category": "crypto", "operation": "verifier_stage", "inputs": inputs, "expect": expect, "runners": JS_RUNNERS}
 
 
 def load_fixtures(family="conformance"):
@@ -312,6 +348,8 @@ def load_fixtures(family="conformance"):
         loaded = json.loads(f.read_text())
         if family == "sigstore":
             loaded = [load_sigstore(fx) for fx in loaded]
+        if family == "verifier":
+            loaded = [load_verifier(fx) for fx in loaded]
         if not isinstance(loaded, list):
             raise ValueError(f"{f}: fixture file must contain a JSON array")
         for index, fixture in enumerate(loaded):
@@ -452,8 +490,19 @@ def check_expect(result, expect):
     if result.get("outcome") != outcome:
         fails.append(f"outcome {result.get('outcome')} != {outcome}")
     exp_code = expect.get("error_code") if outcome == "error" else None
-    if result.get("error_code") != exp_code:
+    if "error_layer" in expect:  # a verifier case pinned to a layer, not a code
+        if VERIFIER_LAYERS.get(result.get("error_code")) != expect["error_layer"]:
+            fails.append(f"error_code {result.get('error_code')} not of layer {expect['error_layer']}")
+    elif result.get("error_code") != exp_code:
         fails.append(f"error_code {result.get('error_code')} != {exp_code}")
+    if "cause" in expect and not str(result.get("native_error") or "").startswith(f"{exp_code}: {expect['cause']}: "):
+        fails.append(f"cause {expect['cause']} not in native_error")
+    if "facts" in expect:
+        facts = dict(kv.split("=", 1) for kv in bytes.fromhex(result.get("body_hex") or "").decode().split(";") if "=" in kv)
+        for key, want in expect["facts"].items():
+            have = facts.get(key, "").split(",") if isinstance(want, list) else facts.get(key)
+            if have != want:
+                fails.append(f"{key} {have!r} != {want!r}")
     # SPEC 5.5: every library puts the canonical code, followed by a colon, in
     # its message. Transports may wrap it with context (Go: 'Post "...": failed
     # to decrypt response: CODE: ...'), so the code must appear, not lead. A

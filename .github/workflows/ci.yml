@@ -144,6 +144,8 @@ jobs:
         run: python3 conformance/harness/run.py --adapter js --adapter js-chromium
       - name: Run the sigstore family
         run: python3 conformance/harness/run.py --family sigstore --adapter js --adapter js-chromium
+      - name: Run the verifier family
+        run: python3 conformance/harness/run.py --family verifier --adapter js --adapter js-chromium
       - name: Pack the package
         working-directory: ports/js
         run: npm pack

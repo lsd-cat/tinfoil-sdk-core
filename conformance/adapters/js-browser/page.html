@@ -8,7 +8,7 @@
 // one normalized result object.
 import * as EHBP from '/browser.js';
 
-const { SigstoreError, Transport, core, codeOf, verifyBundle } = EHBP;
+const { SigstoreError, Transport, VerifierError, core, codeOf, verifierStage, verifyBundle } = EHBP;
 
 const HEADER_SUBSET = ['ehbp-response-nonce', 'content-length', 'transfer-encoding', 'content-type'];
 const RESPONSE_NONCE_HEADER = 'Ehbp-Response-Nonce';
@@ -72,6 +72,14 @@ async function run(fx, res, oracleUrl) {
       // The sigstore family (conformance/schema/sigstore-fixture.schema.json; the harness inlines the root).
       const artifact = ins.artifact_hex != null ? { bytes: hb(ins.artifact_hex) } : { digest: hb(ins.digest_hex) };
       verifyBundle(b64(ins.bundle_json), b64(ins.trusted_root_json), ins.policy, artifact, ins.policy.now);
+      return;
+    }
+    case 'verifier_stage': {
+      // The verifier family (conformance/schema/verifier-fixture.schema.json; the harness inlines the anchors): the facts as UTF-8 hex.
+      const utf8 = (s) => new TextEncoder().encode(s);
+      const trust = { sigstoreRoot: b64(ins.sigstore_root_json), amdChains: ins.amd_chain_pems.map(utf8), intelRootPem: utf8(ins.intel_root_pem) };
+      const facts = verifierStage(ins.stage, b64(ins.document_json), ins.nonce_hex ? hb(ins.nonce_hex) : undefined, ins.repo, trust, ins.verification_time_unix);
+      res.body_hex = bytesToHex(utf8(facts));
       return;
     }
     default:
@@ -168,9 +176,9 @@ async function doRequest(fx, res, oracleUrl) {
 }
 
 function mapError(op, err) {
-  // Reads the canonical code the library attached (codeOf, or a SigstoreError's);
+  // Reads the canonical code the library attached (codeOf, or a SigstoreError's or VerifierError's);
   // anything uncoded is a caller/adapter input error.
-  return codeOf(err) ?? (err instanceof SigstoreError ? err.code : 'INVALID_INPUT');
+  return codeOf(err) ?? (err instanceof SigstoreError || err instanceof VerifierError ? err.code : 'INVALID_INPUT');
 }
 
 async function drain(body, res) {

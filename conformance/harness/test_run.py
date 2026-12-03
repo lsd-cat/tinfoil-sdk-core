@@ -116,5 +116,28 @@ class FixturePolicyTests(unittest.TestCase):
         self.assertFalse(harness.is_allowed_skip(value, "swift", result))
 
 
+class VerifierExpectTests(unittest.TestCase):
+    """The verifier family's expectations: a nested cause, a layer instead of a code, and the pinned facts."""
+
+    def test_cause_must_lead_the_message(self):
+        expect = {"outcome": "error", "error_code": "PROVENANCE_BUNDLE", "cause": "LOG_NOT_TRUSTED"}
+        result = {"outcome": "error", "error_code": "PROVENANCE_BUNDLE", "native_error": "PROVENANCE_BUNDLE: LOG_NOT_TRUSTED: code: x"}
+        self.assertEqual(harness.check_expect(result, expect), [])
+        result["native_error"] = "PROVENANCE_BUNDLE: code: x"
+        self.assertIn("cause LOG_NOT_TRUSTED not in native_error", harness.check_expect(result, expect))
+
+    def test_layer_accepts_any_code_of_the_layer(self):
+        expect = {"outcome": "error", "error_layer": "quote"}
+        self.assertEqual(harness.check_expect({"outcome": "error", "error_code": "QUOTE_REVOKED", "native_error": "QUOTE_REVOKED: x"}, expect), [])
+        self.assertIn("error_code POLICY_FLOOR not of layer quote", harness.check_expect({"outcome": "error", "error_code": "POLICY_FLOOR", "native_error": "POLICY_FLOOR: x"}, expect))
+
+    def test_facts_compare_registers_as_lists(self):
+        expect = {"outcome": "ok", "facts": {"code_digest": "ab", "enclave_measurement": ["11", "22"]}}
+        result = {"outcome": "ok", "body_hex": b"code_digest=ab;enclave_measurement=11,22;hpke_public_key=cd".hex()}
+        self.assertEqual(harness.check_expect(result, expect), [])
+        result["body_hex"] = b"code_digest=ab;enclave_measurement=11".hex()
+        self.assertEqual(harness.check_expect(result, expect), ["enclave_measurement ['11'] != ['11', '22']"])
+
+
 if __name__ == "__main__":
     unittest.main()
