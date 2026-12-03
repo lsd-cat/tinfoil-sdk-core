@@ -11,10 +11,12 @@ import { bytes, hex, seq, str, string } from './native/pump.js';
 export interface VerifierTrust { sigstoreRoot: Uint8Array; amdChains: Uint8Array[]; intelRootPem: Uint8Array }
 /** The policy of SPEC 3.6: the pin (`owner/name`, optional tag and SHA-256 digest), the freshness maximum age in seconds (0 or absent: 7 days) and the pinned SEV-SNP launch register. */
 export interface VerifierPolicy { pin: { repo: string; tag?: string; digest?: Uint8Array }; maxAge?: number; pinnedLaunch?: Uint8Array }
-/** What a verified document proves (SPEC 5.8): the platform, the code artifact digest, the code and enclave registers (an unfixed code register empty), the channel keys and the expiry (seconds since the epoch). */
+/** What a verified document proves (SPEC 5.8): the platform, the code artifact (5.8.3) and its digest, the code and enclave registers (an unfixed code register empty), the crypto_material items as sent (5.6.4), the channel keys and the expiry (seconds since the epoch). */
 export interface VerifierResult {
   platform: string;
   codeDigest: Uint8Array;
+  code: { repo: string; tag: string; commit: string; subjectName: string };
+  items: { id: string; format: string; data: string }[];
   codeMeasurement: Uint8Array[];
   enclaveMeasurement: Uint8Array[];
   tlsKeyFingerprint: Uint8Array;
@@ -58,6 +60,8 @@ export function verifyAttestation(document: Uint8Array, nonce: Uint8Array, trust
   return {
     platform: string(o.dtor_platform),
     codeDigest: bytes(o.dtor_code.dtor_digest),
+    code: { repo: string(o.dtor_code.dtor_repo), tag: string(o.dtor_code.dtor_tag), commit: string(o.dtor_code.dtor_commit), subjectName: string(o.dtor_code.dtor_subjectName) },
+    items: Array.from(o.dtor_items as Datatype[], (i) => ({ id: string(i.dtor_id), format: string(i.dtor_format), data: string(i.dtor_data) })),
     codeMeasurement: regs(o.dtor_codeMeasurement),
     enclaveMeasurement: regs(o.dtor_enclaveMeasurement),
     tlsKeyFingerprint: bytes(o.dtor_tlsKey),
