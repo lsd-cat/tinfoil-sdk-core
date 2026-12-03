@@ -109,7 +109,7 @@ async function run(fx, res) {
       // The sigstore family (conformance/schema/sigstore-fixture.schema.json; the harness inlines the root).
       const ins = fx.inputs;
       const artifact = ins.artifact_hex != null ? { bytes: hexIn(fx, 'artifact_hex') } : { digest: hexIn(fx, 'digest_hex') };
-      verifyBundle(b64In(fx, 'bundle_json'), b64In(fx, 'trusted_root_json'), ins.policy, artifact, ins.policy.now);
+      await verifyBundle(b64In(fx, 'bundle_json'), b64In(fx, 'trusted_root_json'), ins.policy, artifact, ins.policy.now);
       return;
     }
     case 'verifier_stage': {
@@ -117,7 +117,7 @@ async function run(fx, res) {
       const ins = fx.inputs;
       const utf8 = (s) => new TextEncoder().encode(s);
       const trust = { sigstoreRoot: b64In(fx, 'sigstore_root_json'), amdChains: ins.amd_chain_pems.map(utf8), intelRootPem: utf8(strIn(fx, 'intel_root_pem')) };
-      const facts = verifierStage(strIn(fx, 'stage'), b64In(fx, 'document_json'), ins.nonce_hex ? hexIn(fx, 'nonce_hex') : undefined, strIn(fx, 'repo'), trust, intIn(fx, 'verification_time_unix'));
+      const facts = await verifierStage(strIn(fx, 'stage'), b64In(fx, 'document_json'), ins.nonce_hex ? hexIn(fx, 'nonce_hex') : undefined, strIn(fx, 'repo'), trust, intIn(fx, 'verification_time_unix'));
       res.body_hex = bytesToHex(utf8(facts));
       return;
     }
