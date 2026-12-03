@@ -20,7 +20,7 @@ const t = {
 const times = [];
 for (let r = 0; r < rounds; r++) {
   const t0 = performance.now();
-  verifyAttestation(Buffer.from(ins.document_json, 'base64'), Buffer.from(ins.nonce_hex, 'hex'), t, { pin: { repo: ins.repo } }, ins.verification_time_unix);
+  await verifyAttestation(Buffer.from(ins.document_json, 'base64'), Buffer.from(ins.nonce_hex, 'hex'), t, { pin: { repo: ins.repo } }, ins.verification_time_unix);
   times.push(performance.now() - t0);
 }
 times.sort((a, b) => a - b);

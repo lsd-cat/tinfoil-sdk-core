@@ -1,26 +1,26 @@
 // crypto: the native primitives of the JavaScript glue (docs/ports.md
 // section 1), bytes in and bytes out. EHBP's five are awaited by pump.ts in
-// `perform` (WebCrypto is asynchronous). Sigstore.Verify and Verifier.Verify
-// are synchronous Dafny methods over their Crypto traits, so their five are
-// @noble (synchronous) and `sigstoreCrypto` and `verifierCrypto` are the
-// trait objects the shims hand the cores.
+// `perform`. The Sigstore and verifier cores call their Crypto traits from
+// methods that build/patch-runtime.py makes asynchronous (asyncify), so the
+// trait methods are WebCrypto too; `sigstoreCrypto` and `verifierCrypto` are
+// the trait objects the shims hand the cores. Only the digest form of ECDSA
+// stays synchronous, on noble: WebCrypto hashes the message itself.
 //
-// | method        | used by  | library                                    |
-// | x25519        | EHBP     | @noble/curves (sync)                       |
-// | hmacSha256    | EHBP     | WebCrypto (async)                          |
-// | aeadSeal      | EHBP     | WebCrypto (async)                          |
-// | aeadOpen      | EHBP     | WebCrypto (async)                          |
-// | randomBytes   | EHBP     | WebCrypto getRandomValues (sync)           |
-// | sha256        | Sigstore | @noble/hashes (sync)                       |
-// | sha384        | Sigstore | @noble/hashes (sync)                       |
-// | verifyEcdsa   | Sigstore | @noble/curves p256, p384 over the digest   |
-// | verifyEd25519 | Sigstore | @noble/curves ed25519 over the message     |
-// | verifyRsaPss  | Verifier | bigint modular exponentiation, @noble/hashes sha384 (RFC 8017 9.1.2) |
+// | method             | used by  | library                                          |
+// | x25519             | EHBP     | @noble/curves (sync)                             |
+// | hmacSha256         | EHBP     | WebCrypto (async)                                |
+// | aeadSeal           | EHBP     | WebCrypto (async)                                |
+// | aeadOpen           | EHBP     | WebCrypto (async)                                |
+// | randomBytes        | EHBP     | WebCrypto getRandomValues (sync)                 |
+// | sha256             | Sigstore | WebCrypto digest (async)                         |
+// | sha384             | Sigstore | WebCrypto digest (async)                         |
+// | verifyEcdsa        | Sigstore | @noble/curves p256, p384 over the digest (the artifact signature only) |
+// | verifyEcdsaSha256  | Sigstore | WebCrypto ECDSA over the message (async)         |
+// | verifyEcdsaSha384  | Sigstore | WebCrypto ECDSA over the message (async)         |
+// | verifyEd25519      | Sigstore | WebCrypto Ed25519 where present, else @noble/curves ed25519 |
+// | verifyRsaPssSha384 | Verifier | WebCrypto RSA-PSS over the message (async)       |
 import { ed25519, x25519 as curve } from '@noble/curves/ed25519.js';
 import { p256, p384 } from '@noble/curves/nist.js';
-import { bytesToNumberBE, numberToBytesBE } from '@noble/curves/utils.js';
-import { sha256 as nobleSha256, sha384 as nobleSha384 } from '@noble/hashes/sha2.js';
-import { concatBytes } from '@noble/hashes/utils.js';
 import { type Bytes, EMPTY, Sigstore, core, num } from '../bundle.js';
 import { bytes, seq } from './pump.js';
 
@@ -71,12 +71,47 @@ export function randomBytes(length: number): Uint8Array {
 // Sigstore (sigstore/core.dfy, trait Crypto): the key is SPKI DER, parsed by
 // the core's own ParseSpki to its kind and raw point; a failure is false.
 
-export function sha256(data: Uint8Array): Uint8Array {
-  return nobleSha256(data);
+export async function sha256(data: Uint8Array): Promise<Uint8Array> {
+  return new Uint8Array(await subtle.digest('SHA-256', buf(data)));
 }
 
-export function sha384(data: Uint8Array): Uint8Array {
-  return nobleSha384(data);
+export async function sha384(data: Uint8Array): Promise<Uint8Array> {
+  return new Uint8Array(await subtle.digest('SHA-384', buf(data)));
+}
+
+/** The content range of a DER value of `tag` at `at`; a long-form length is minimal (strict DER), up to two bytes. */
+function der(b: Uint8Array, at: number, tag: number): [number, number] | undefined {
+  if (b[at] !== tag) return undefined;
+  let len = b[at + 1], i = at + 2;
+  if (len & 0x80) {
+    const n = len & 0x7f;
+    if (n === 0 || n > 2 || b[i] === 0) return undefined;
+    len = 0;
+    for (let k = 0; k < n; k++) len = len * 256 + b[i++];
+    if (len < 0x80) return undefined;
+  }
+  return i + len <= b.length ? [i, i + len] : undefined;
+}
+
+/** The raw r || s (n bytes each) of a strict DER Ecdsa-Sig-Value: positive minimal INTEGERs, nothing trailing; undefined otherwise. */
+function rawSig(sig: Uint8Array, n: number): Uint8Array | undefined {
+  const top = der(sig, 0, 0x30), r = top && der(sig, top[0], 0x02), s = r && der(sig, r[1], 0x02);
+  if (!top || !r || !s || top[1] !== sig.length || s[1] !== top[1]) return undefined;
+  const out = new Uint8Array(2 * n);
+  for (const [i, [a, b]] of [r, s].entries()) {
+    if (a === b || sig[a] & 0x80 || (b - a > 1 && sig[a] === 0 && !(sig[a + 1] & 0x80))) return undefined;
+    const from = sig[a] === 0 ? a + 1 : a;
+    if (b - from > n) return undefined;
+    out.set(sig.subarray(from, b), (i + 1) * n - (b - from));
+  }
+  return out;
+}
+
+/** The curve of an EC SPKI as the core parses it: its WebCrypto name and coordinate size. */
+function curveOf(spkiDer: Uint8Array): { name: 'P-256' | 'P-384'; n: number } | undefined {
+  const k = Sigstore.__default.ParseSpki(seq(spkiDer));
+  if (!k.is_Ok) return undefined;
+  return k.dtor_value.dtor_kind.is_P256 ? { name: 'P-256', n: 32 } : k.dtor_value.dtor_kind.is_P384 ? { name: 'P-384', n: 48 } : undefined;
 }
 
 /** ECDSA over a precomputed digest (no prehash), DER Ecdsa-Sig-Value; high-S accepted as OpenSSL does. */
@@ -89,80 +124,55 @@ export function verifyEcdsa(spkiDer: Uint8Array, digest: Uint8Array, derSig: Uin
   } catch { return false; }
 }
 
-/** Ed25519 over the message, 64-byte signature; strict RFC 8032 (no ZIP215), as the Python reference's OpenSSL. */
-export function verifyEd25519(spkiDer: Uint8Array, msg: Uint8Array, sig: Uint8Array): boolean {
+/** ECDSA over the message, hashed by WebCrypto: the verdict of hashing then verifyEcdsa (high-S accepted). */
+async function ecdsa(spkiDer: Uint8Array, msg: Uint8Array, derSig: Uint8Array, hash: 'SHA-256' | 'SHA-384'): Promise<boolean> {
+  try {
+    const c = curveOf(spkiDer), raw = c && rawSig(derSig, c.n);
+    if (!c || !raw) return false;
+    const key = await subtle.importKey('spki', buf(spkiDer), { name: 'ECDSA', namedCurve: c.name }, false, ['verify']);
+    return await subtle.verify({ name: 'ECDSA', hash }, key, buf(raw), buf(msg));
+  } catch { return false; }
+}
+export const verifyEcdsaSha256 = (spkiDer: Uint8Array, msg: Uint8Array, derSig: Uint8Array): Promise<boolean> => ecdsa(spkiDer, msg, derSig, 'SHA-256');
+export const verifyEcdsaSha384 = (spkiDer: Uint8Array, msg: Uint8Array, derSig: Uint8Array): Promise<boolean> => ecdsa(spkiDer, msg, derSig, 'SHA-384');
+
+/** Ed25519 over the message, 64-byte signature; strict RFC 8032 (no ZIP215), as the Python reference's OpenSSL. WebCrypto where it has Ed25519, else noble. */
+export async function verifyEd25519(spkiDer: Uint8Array, msg: Uint8Array, sig: Uint8Array): Promise<boolean> {
   try {
     const k = Sigstore.__default.ParseSpki(seq(spkiDer));
-    return k.is_Ok && k.dtor_value.dtor_kind.is_Ed25519 && sig.length === 64 && ed25519.verify(sig, msg, bytes(k.dtor_value.dtor_point), { zip215: false });
+    if (!k.is_Ok || !k.dtor_value.dtor_kind.is_Ed25519 || sig.length !== 64) return false;
+    try {
+      const key = await subtle.importKey('spki', buf(spkiDer), 'Ed25519', false, ['verify']);
+      return await subtle.verify('Ed25519', key, buf(sig), buf(msg));
+    } catch {
+      return ed25519.verify(sig, msg, bytes(k.dtor_value.dtor_point), { zip215: false });
+    }
   } catch { return false; }
 }
 
-// Verifier (verifier/core.dfy, trait Crypto): RSASSA-PSS over a SHA-384
-// digest, salt 48, MGF1-SHA-384 (RFC 8017 9.1.2) on bigint; neither noble
-// package has RSA and WebCrypto is asynchronous. The core reads no RSA key, so
-// the RSAPublicKey (SEQUENCE of two INTEGERs) inside the SPKI is walked here.
+// Verifier (verifier/core.dfy, trait Crypto): RSASSA-PSS with SHA-384,
+// MGF1-SHA-384 and a 48-byte salt over the message; the SPKI goes to WebCrypto as is.
 
-/** The content range of a DER value of `tag` at `at`, lengths up to four bytes. */
-function der(b: Uint8Array, at: number, tag: number): [number, number] | undefined {
-  if (b[at] !== tag) return undefined;
-  let len = b[at + 1], i = at + 2;
-  if (len & 0x80) { const n = len & 0x7f; if (n > 4) return undefined; len = 0; for (let k = 0; k < n; k++) len = len * 256 + b[i++]; }
-  return i + len <= b.length ? [i, i + len] : undefined;
-}
-
-/** The modulus and exponent of an rsaEncryption SPKI (the core's ParseSpki keeps the key bits as `point`). */
-function rsaKey(spkiDer: Uint8Array): { n: bigint; e: bigint; k: number } | undefined {
-  const s = Sigstore.__default.ParseSpki(seq(spkiDer));
-  if (!s.is_Ok || !s.dtor_value.dtor_kind.is_OtherKey) return undefined;
-  const key = bytes(s.dtor_value.dtor_point);
-  const top = der(key, 0, 0x30), n = top && der(key, top[0], 0x02), e = n && der(key, n[1], 0x02);
-  if (!top || !n || !e || e[1] !== top[1]) return undefined;
-  const mod = key[n[0]] === 0 ? key.subarray(n[0] + 1, n[1]) : key.subarray(n[0], n[1]); // a positive INTEGER's leading zero
-  return { n: bytesToNumberBE(mod), e: bytesToNumberBE(key.subarray(e[0], e[1])), k: mod.length };
-}
-
-function modPow(b: bigint, e: bigint, m: bigint): bigint {
-  let r = 1n;
-  for (b %= m; e > 0n; e >>= 1n) { if (e & 1n) r = r * b % m; b = b * b % m; }
-  return r;
-}
-
-function mgf1(seed: Uint8Array, length: number): Uint8Array {
-  const out = new Uint8Array(length);
-  for (let c = 0; c * 48 < length; c++) out.set(nobleSha384(concatBytes(seed, new Uint8Array([c >>> 24, c >>> 16, c >>> 8, c]))).subarray(0, length - c * 48), c * 48);
-  return out;
-}
-
-/** RSASSA-PSS-VERIFY with SHA-384, MGF1-SHA-384 and a 48-byte salt over a 48-byte digest; false on any malformation. */
-export function verifyRsaPss(spkiDer: Uint8Array, digest: Uint8Array, sig: Uint8Array): boolean {
+/** RSASSA-PSS over the message; false on any malformation. */
+export async function verifyRsaPssSha384(spkiDer: Uint8Array, msg: Uint8Array, sig: Uint8Array): Promise<boolean> {
   try {
-    const key = rsaKey(spkiDer);
-    if (!key || digest.length !== 48 || sig.length !== key.k) return false;
-    const s = bytesToNumberBE(sig);
-    if (s >= key.n) return false;
-    const emBits = key.n.toString(2).length - 1, emLen = Math.ceil(emBits / 8), topBits = 8 * emLen - emBits;
-    const em = numberToBytesBE(modPow(s, key.e, key.n), emLen);
-    if (emLen < 48 + 48 + 2 || em[emLen - 1] !== 0xbc || em[0] >> (8 - topBits) !== 0) return false;
-    const h = em.subarray(emLen - 49, emLen - 1);
-    const db = mgf1(h, emLen - 49).map((m, i) => em[i] ^ m);
-    db[0] &= 0xff >> topBits;
-    const ps = emLen - 48 - 48 - 2;
-    if (db.subarray(0, ps).some((x) => x !== 0) || db[ps] !== 0x01) return false;
-    const hp = nobleSha384(concatBytes(new Uint8Array(8), digest, db.subarray(ps + 1)));
-    return h.every((x, i) => x === hp[i]);
+    const key = await subtle.importKey('spki', buf(spkiDer), { name: 'RSA-PSS', hash: 'SHA-384' }, false, ['verify']);
+    return await subtle.verify({ name: 'RSA-PSS', saltLength: 48 }, key, buf(sig), buf(msg));
   } catch { return false; }
 }
 
 /** The Sigstore core's Crypto trait object: one conversion and one binding call per method. */
 export const sigstoreCrypto = {
-  Sha256: (b: Bytes): Bytes => seq(sha256(bytes(b))),
-  Sha384: (b: Bytes): Bytes => seq(sha384(bytes(b))),
+  Sha256: async (b: Bytes): Promise<Bytes> => seq(await sha256(bytes(b))),
+  Sha384: async (b: Bytes): Promise<Bytes> => seq(await sha384(bytes(b))),
   VerifyEcdsa: (spki: Bytes, digest: Bytes, sig: Bytes): boolean => verifyEcdsa(bytes(spki), bytes(digest), bytes(sig)),
-  VerifyEd25519: (spki: Bytes, msg: Bytes, sig: Bytes): boolean => verifyEd25519(bytes(spki), bytes(msg), bytes(sig)),
+  VerifyEcdsaSha256: (spki: Bytes, msg: Bytes, sig: Bytes): Promise<boolean> => verifyEcdsaSha256(bytes(spki), bytes(msg), bytes(sig)),
+  VerifyEcdsaSha384: (spki: Bytes, msg: Bytes, sig: Bytes): Promise<boolean> => verifyEcdsaSha384(bytes(spki), bytes(msg), bytes(sig)),
+  VerifyEd25519: (spki: Bytes, msg: Bytes, sig: Bytes): Promise<boolean> => verifyEd25519(bytes(spki), bytes(msg), bytes(sig)),
 };
 
 /** The verifier core's Crypto trait object: the Sigstore one plus RSASSA-PSS. */
 export const verifierCrypto = {
   ...sigstoreCrypto,
-  VerifyRsaPss: (spki: Bytes, digest: Bytes, sig: Bytes): boolean => verifyRsaPss(bytes(spki), bytes(digest), bytes(sig)),
+  VerifyRsaPssSha384: (spki: Bytes, msg: Bytes, sig: Bytes): Promise<boolean> => verifyRsaPssSha384(bytes(spki), bytes(msg), bytes(sig)),
 };

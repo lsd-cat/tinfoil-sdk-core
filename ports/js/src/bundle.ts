@@ -81,24 +81,24 @@ interface SeqClass {
   Concat<T>(a: Seq<T>, b: Seq<T>): Seq<T>;
   prototype: { slice(start?: unknown, end?: unknown): unknown };
 }
-/** The Sigstore core's entry point and the two parsers its native glue and shim reuse (docs/sigstore.md). */
+/** The Sigstore core's entry point and the two parsers its native glue and shim reuse (docs/sigstore.md); the methods are asynchronous (asyncify in build/patch-runtime.py). */
 interface SigstoreCore {
-  Verify(c: unknown, bundle: Bytes, root: Bytes, policy: Datatype, artifact: Datatype): Result<Datatype>;
-  LoadRoot(c: unknown, root: Bytes): Datatype;
-  VerifyWithRoot(c: unknown, bundle: Bytes, root: Datatype, policy: Datatype, artifact: Datatype): Result<Datatype>;
+  Verify(c: unknown, bundle: Bytes, root: Bytes, policy: Datatype, artifact: Datatype): Promise<Result<Datatype>>;
+  LoadRoot(c: unknown, root: Bytes): Promise<Datatype>;
+  VerifyWithRoot(c: unknown, bundle: Bytes, root: Datatype, policy: Datatype, artifact: Datatype): Promise<Result<Datatype>>;
   CodeString(c: Code): Str;
   ParseSpki(der: Bytes): Datatype;
   ParseTimestamp(s: Str): Option<Datatype>;
 }
 /** The verifier core's entry point, the block entry points of the conformance stages and the code accessors (docs/verifier.md). */
 interface VerifierCore {
-  Verify(c: unknown, document: Bytes, nonce: Bytes, trust: Datatype, policy: Datatype, now: BigNumber): { is_Failure: boolean; dtor_value: Datatype; dtor_error: Datatype };
-  CheckEnvelope(c: unknown, raw: Bytes, nonce: Option<Bytes>): Datatype;
+  Verify(c: unknown, document: Bytes, nonce: Bytes, trust: Datatype, policy: Datatype, now: BigNumber): Promise<{ is_Failure: boolean; dtor_value: Datatype; dtor_error: Datatype }>;
+  CheckEnvelope(c: unknown, raw: Bytes, nonce: Option<Bytes>): Promise<Datatype>;
   ParsePin(s: Str): Datatype;
-  AuthenticateCode(c: unknown, doc: Datatype, pin: Datatype, root: Bytes): Datatype;
-  AuthenticatePlatform(c: unknown, doc: Datatype, root: Bytes): Datatype;
-  AuthenticateSev(c: unknown, doc: Datatype, trust: Datatype, now: BigNumber): Datatype;
-  AuthenticateTdx(c: unknown, doc: Datatype, trust: Datatype, now: BigNumber): Datatype;
+  AuthenticateCode(c: unknown, doc: Datatype, pin: Datatype, root: Bytes): Promise<Datatype>;
+  AuthenticatePlatform(c: unknown, doc: Datatype, root: Bytes): Promise<Datatype>;
+  AuthenticateSev(c: unknown, doc: Datatype, trust: Datatype, now: BigNumber): Promise<Datatype>;
+  AuthenticateTdx(c: unknown, doc: Datatype, trust: Datatype, now: BigNumber): Promise<Datatype>;
   Registers(q: Datatype): Seq<Bytes>;
   CodeString(c: Code): Str;
   SevFormat: Str; TdxFormat: Str;

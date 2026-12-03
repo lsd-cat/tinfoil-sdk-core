@@ -14,31 +14,34 @@ const handle = args.includes('--handle');
 const dir = join(dirname(fileURLToPath(import.meta.url)), '../../../conformance/vectors/sigstore');
 const unhex = (h) => Uint8Array.from(h.match(/../g) ?? [], (b) => parseInt(b, 16));
 const roots = new Map();
-const rootOf = (ref) => {
+const rootOf = async (ref) => {
   if (!roots.has(ref)) {
     const raw = new Uint8Array(readFileSync(join(dir, 'roots', `${ref}.json`)));
-    roots.set(ref, handle ? loadTrustedRoot(raw) : raw);
+    roots.set(ref, handle ? await loadTrustedRoot(raw) : raw);
   }
   return roots.get(ref);
 };
 const fixtures = readdirSync(dir).filter((f) => f.endsWith('.json')).flatMap((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')));
-const cases = fixtures.map((fx) => ({
-  id: fx.id, expect: fx.expect.outcome,
-  bundle: Buffer.from(fx.inputs.bundle_json, 'base64'), policy: fx.inputs.policy,
-  root: fx.inputs.trusted_root_ref ? rootOf(fx.inputs.trusted_root_ref) : Buffer.from(fx.inputs.trusted_root_json, 'base64'), // an inlined root is one fixture's own, bytes either way
-  artifact: fx.inputs.artifact_hex != null ? { bytes: unhex(fx.inputs.artifact_hex) } : { digest: unhex(fx.inputs.digest_hex) },
-}));
+const cases = [];
+for (const fx of fixtures) {
+  cases.push({
+    id: fx.id, expect: fx.expect.outcome,
+    bundle: Buffer.from(fx.inputs.bundle_json, 'base64'), policy: fx.inputs.policy,
+    root: fx.inputs.trusted_root_ref ? await rootOf(fx.inputs.trusted_root_ref) : Buffer.from(fx.inputs.trusted_root_json, 'base64'), // an inlined root is one fixture's own, bytes either way
+    artifact: fx.inputs.artifact_hex != null ? { bytes: unhex(fx.inputs.artifact_hex) } : { digest: unhex(fx.inputs.digest_hex) },
+  });
+}
 
 const times = cases.map(() => []);
 let mismatches = 0;
 for (let r = 0; r < rounds; r++) {
-  cases.forEach((c, i) => {
+  for (const [i, c] of cases.entries()) {
     const t0 = performance.now();
     let outcome = 'ok';
-    try { verifyBundle(c.bundle, c.root, c.policy, c.artifact, c.policy.now); } catch { outcome = 'error'; }
+    try { await verifyBundle(c.bundle, c.root, c.policy, c.artifact, c.policy.now); } catch { outcome = 'error'; }
     times[i].push(performance.now() - t0);
     if (outcome !== c.expect) mismatches++;
-  });
+  }
 }
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s[s.length >> 1]; };
 const per = cases.map((c, i) => ({ id: c.id, ms: median(times[i]) }));

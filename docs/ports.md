@@ -33,7 +33,7 @@ are in `NATIVE` in `check.py`:
 | --- | --- | --- | --- | --- | --- |
 | Go | `ports/go/internal/native/` (package `native`; `server.go` beside the four is the server, section 4) | 120 | 170 | 60 | 225 |
 | Python | `ports/python/src/ehbp/native/` | 90 | 125 | 60 | 155 |
-| JavaScript | `ports/js/src/native/` | 170 | 150 | 50 | 195 |
+| JavaScript | `ports/js/src/native/` | 180 | 150 | 50 | 195 |
 | Rust | `ports/rust/src/native/` (`mod.rs` declares the four) | 90 | 165 | 90 | 280 |
 | Kotlin | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/` (`Crypto.kt` ..) | 75 | 165 | 50 | 160 |
 | Swift | `ports/swift/Sources/EHBP/Native/` (`Crypto.swift` ..) | 50 | 170 | 40 | 185 |
@@ -48,19 +48,22 @@ gets back while the core may still hold it.
 
 JavaScript's `crypto` also carries the Sigstore core's `Crypto` trait
 (`sigstore/core.dfy`): `sha256`, `sha384`, `verifyEcdsa` (over a digest, DER
-signature) and `verifyEd25519` after EHBP's five, and `sigstoreCrypto`, the
-trait object the shim hands `Sigstore.Verify`. Its header table says which
-core uses each method and through which library. `Sigstore.Verify` is a
-synchronous Dafny method and WebCrypto is asynchronous, so these four are
-@noble/hashes and @noble/curves (the hashes package was already installed
-under the curves one and is now declared directly); the key is parsed to its
-curve and raw point by the core's own `ParseSpki`, so no DER lives here.
-The verifier core's trait (`verifier/core.dfy`, `Verifier.Crypto`) adds
-`verifyRsaPss` (RSASSA-PSS, SHA-384, MGF1-SHA-384, salt 48, over a digest):
-neither noble package has RSA, so it is RFC 8017 9.1.2 on `bigint` with
-@noble/hashes, and the only DER the file walks is the RSAPublicKey inside the
-SPKI `ParseSpki` hands back, which the core does not read. `verifierCrypto`
-is `sigstoreCrypto` plus that method; `verifier.ts` hands it `Verifier.Verify`.
+signature), `verifyEcdsaSha256` and `verifyEcdsaSha384` (over the message)
+and `verifyEd25519` after EHBP's five, and `sigstoreCrypto`, the trait
+object the shim hands `Sigstore.Verify`. Its header table says which core
+uses each method and through which library. The core's methods are made
+`async` by the `asyncify` pass of `build/patch-runtime.py`
+([generated.md](generated.md) section 2), so the trait object is WebCrypto:
+`subtle.digest`, `subtle.verify` for ECDSA over the message (the key
+imported as SPKI, the DER signature converted to fixed-width `r || s` here,
+malformed DER refused) and Ed25519 (noble where the runtime lacks it). Only
+the digest form `verifyEcdsa`, which the artifact signature needs when the
+artifact is given as a digest, stays on @noble/curves (`prehash: false`);
+the curve and raw point come from the core's own `ParseSpki`. The verifier
+core's trait (`verifier/core.dfy`, `Verifier.Crypto`) adds `verifyRsaPssSha384`
+(RSASSA-PSS, SHA-384, MGF1-SHA-384, salt 48, over the message), WebCrypto
+too. `verifierCrypto` is `sigstoreCrypto` plus that method; `verifier.ts`
+hands it `Verifier.Verify`.
 
 `check.py` fails on four things. A native or role file is missing
 (`layout`). A declaration is missing or misordered (`bindings`). A file is

@@ -66,7 +66,7 @@ NATIVE = {
     "python": ("ports/python/src/ehbp/native/{}.py", {"crypto": 90, "http": 125, "session": 60, "pump": 155}, set()),
     "kotlin": ("ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/{}.kt", {"crypto": 75, "http": 165, "session": 50, "pump": 160}, set()),
     "rust": ("ports/rust/src/native/{}.rs", {"crypto": 90, "http": 165, "session": 90, "pump": 280}, set()),
-    "js": ("ports/js/src/native/{}.ts", {"crypto": 170, "http": 150, "session": 50, "pump": 195}, set()),  # crypto: EHBP's five, the Sigstore trait's four and the verifier's RSASSA-PSS
+    "js": ("ports/js/src/native/{}.ts", {"crypto": 180, "http": 150, "session": 50, "pump": 195}, set()),  # crypto: EHBP's five, the Sigstore trait's six and the verifier's RSASSA-PSS
     "swift": ("ports/swift/Sources/EHBP/Native/{}.swift", {"crypto": 50, "http": 170, "session": 40, "pump": 185}, {"seq", "bytes", "str", "string"}),
 }
 CAPITALIZED = {"kotlin", "swift"}  # Crypto.kt, Crypto.swift

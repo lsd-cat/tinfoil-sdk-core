@@ -1,7 +1,7 @@
 // sigstore: the Sigstore bundle verifier (sigstore/SPEC.md) through the
 // Dafny core (docs/sigstore.md): the typed policy to the core's Policy,
-// Verify over the synchronous noble crypto, the result back to native
-// values. Every decision about the bundle, the root and the policy is the
+// Verify awaited over the WebCrypto trait object (build/patch-runtime.py
+// makes the core's methods asynchronous), the result back to native values. Every decision about the bundle, the root and the policy is the
 // core's; this file converts and throws.
 import { Option, Seq, Sigstore, Tuple, int, kitHex, num } from './bundle.js';
 import { sigstoreCrypto } from './native/crypto.js';
@@ -79,8 +79,8 @@ export class TrustedRoot {
 }
 
 /** Parses and checks a trusted root (exact JSON bytes) once; throws SigstoreError (INVALID_TRUSTED_ROOT). */
-export function loadTrustedRoot(trustedRootJson: Uint8Array): TrustedRoot {
-  const r = Sigstore.__default.LoadRoot(sigstoreCrypto, seq(trustedRootJson));
+export async function loadTrustedRoot(trustedRootJson: Uint8Array): Promise<TrustedRoot> {
+  const r = await Sigstore.__default.LoadRoot(sigstoreCrypto, seq(trustedRootJson));
   if (r.is_Err) throw new SigstoreError(string(Sigstore.__default.CodeString(r.dtor_fault.dtor_code)), string(r.dtor_fault.dtor_message));
   return new TrustedRoot(r.dtor_value);
 }
@@ -90,11 +90,11 @@ export function loadTrustedRoot(trustedRootJson: Uint8Array): TrustedRoot {
  * under `policy` for `artifact`; `now` is seconds since the epoch (3.6.2), absent when the policy relies on observer times
  * alone. Throws SigstoreError.
  */
-export function verifyBundle(bundleJson: Uint8Array, trustedRoot: Uint8Array | TrustedRoot, policy: SigstorePolicy, artifact: SigstoreArtifact, now?: number): SigstoreResult {
+export async function verifyBundle(bundleJson: Uint8Array, trustedRoot: Uint8Array | TrustedRoot, policy: SigstorePolicy, artifact: SigstoreArtifact, now?: number): Promise<SigstoreResult> {
   const input = Sigstore.ArtifactInput.create_ArtifactInput(opt('bytes' in artifact ? seq(artifact.bytes) : undefined), opt('digest' in artifact ? seq(artifact.digest) : undefined));
-  const r = trustedRoot instanceof TrustedRoot
+  const r = await (trustedRoot instanceof TrustedRoot
     ? Sigstore.__default.VerifyWithRoot(sigstoreCrypto, seq(bundleJson), trustedRoot.root as never, policyOf(policy, now), input)
-    : Sigstore.__default.Verify(sigstoreCrypto, seq(bundleJson), seq(trustedRoot), policyOf(policy, now), input);
+    : Sigstore.__default.Verify(sigstoreCrypto, seq(bundleJson), seq(trustedRoot), policyOf(policy, now), input));
   if (r.is_Failure) throw new SigstoreError(string(Sigstore.__default.CodeString(r.dtor_error.dtor_code)), string(r.dtor_error.dtor_message));
   const v = r.dtor_value, s = v.dtor_signer;
   return {
