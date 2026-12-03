@@ -9,7 +9,10 @@ bundle, its DER and X.509 node helpers for the AMD material) and the kit;
 decides; `verifier/tests.dfy` the `{:test}` drivers; `verifier/fixtures.dfy`
 the fixture driver that `conformance/tools/verifier_run.py` translates to
 Python and runs over every fixture of `conformance/vectors/verifier`. Rules,
-tests and the driver are never translated.
+tests and the driver are never translated. The JavaScript port carries the
+core in its bundle (`build/program.dfy`); `ports/js/src/verifier.ts` is the
+shim ([ports.md](ports.md) section 4) and the harness runs the same fixtures
+through it ([conformance.md](conformance.md), the verifier family).
 
 Stage 1 covers the release profile end to end for SEV-SNP; stage 2 adds the
 TDX quote layer (SPEC 5.4, 5.5.25 to 5.5.32: `AuthenticateTdx`, `AssembleTdx`,
@@ -29,7 +32,8 @@ The gate: `dafny verify --verification-time-limit 120 verifier/*.dfy`,
 (all 192 fixtures match their pinned code and outputs), `python3
 verifier/spec_check.py` and
 `conformance/tools/check.py` (`rules` for the table below, `dead` for the
-compiled declarations).
+compiled declarations), and `python3 conformance/harness/run.py --family
+verifier --adapter js --adapter js-chromium` for the JavaScript port.
 
 ## 1. The native surface
 
@@ -166,7 +170,7 @@ annex, which no stage implements yet. `conformance/tools/check.py`
 | 3.2.3.2 | report_data_algorithm MUST equal https://tinfoil.sh/report-data/v1 | `Ver_3_2_3_2_ReportDataAlgorithm`; native: `e8` |
 | 3.2.4 | cpu_evidence is "format": string, "report_base64": base64, "endorsed": "crypto_m... | `Ver_3_2_4_CpuEvidenceShape`; native: `e9` |
 | 3.2.5 | cpu_evidence.format MUST be https://tinfoil.sh/format/sev-snp-report/v1 | `Ver_3_2_5_EvidenceFormat` |
-| 3.2.6 | crypto_material and device_evidence are required, non-empty | not yet proved: TODO `Ver_3_2_6_SectionsNonEmptyBase64` (`ParseDocument` returns the decoded, non-empty `crypto_material` and `device_evidence` members); obstacle: unfolding `ParseDocument` times out, and the fact as its postcondition pushes the function itself past the limit; test: `RealFrozenEnvelope`; native: `e4` |
+| 3.2.6 | crypto_material and device_evidence are required, non-empty | `Ver_3_2_6_SectionsNonEmptyBase64`; test: `RealFrozenEnvelope`; native: `e4` |
 | 3.2.7 | collateral, when present, is an array, possibly empty, of entry | `Ver_3_2_7_CollateralAbsentIsEmpty` |
 | 3.2.8 | collateral_format, when present and non-empty, MUST equal | `Ver_3_2_8_CollateralFormat` |
 | 3.2.9 | The *profile* is the config profile when collateral_format equals the | `Ver_3_2_9_ProfileSelection` |

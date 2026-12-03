@@ -494,6 +494,7 @@ module Verifier {
   /** 3.2.4, 3.2.5: cpu_evidence as (format, quote, crypto material hash, device evidence hash). */
   function ParseCpuEvidence(ms: Members): (r: Chk<(string, bytes, bytes, bytes)>)
     ensures r.Err? ==> r.fault.code == EnvelopeInvalid || r.fault.code == EnvelopeUnsupportedFormat
+    ensures r.Ok? ==> |r.value.2| == 32 && |r.value.3| == 32
   {
     var _ :- Closed(ms, ["format", "report_base64", "endorsed"], "cpu_evidence", EnvelopeInvalid);
     var format :- NonEmptyStr(ms, "format", EnvelopeInvalid);
@@ -674,10 +675,14 @@ module Verifier {
   /** Holds when no two entries share an id (3.4.1). */
   predicate DistinctEntryIds(es: seq<Entry>) { forall i, j :: 0 <= i < j < |es| ==> es[i].id != es[j].id }
 
-  /** 3.2.1 to 3.4.6, in order: the document. */
-  function {:timeLimit 300} ParseDocument(raw: bytes): (r: Chk<Doc>)
+  /** 3.2.1 to 3.2.9: the envelope members, the sections decoded, the collateral array kept for 3.4. */
+  datatype Header = Header(nonceHex: string, reportDataHex: string, cpuFormat: string, quote: bytes, cmHash: bytes, deHash: bytes,
+                           cmBytes: bytes, deBytes: bytes, config: bool, collateral: seq<Value>)
+
+  /** 3.2.1 to 3.2.9, in order: the envelope. */
+  function ParseHeader(raw: bytes): (r: Chk<Header>)
     ensures r.Err? ==> Layer(r.fault.code) == "envelope"
-    ensures r.Ok? ==> |r.value.cmHash| == 32 && |r.value.deHash| == 32
+    ensures r.Ok? ==> |r.value.cmHash| == 32 && |r.value.deHash| == 32 && |r.value.cmBytes| > 0 && |r.value.deBytes| > 0
   {
     var ms :- ParseObj(raw, EnvelopeInvalid, "document");
     var _ :- Closed(ms, ["format", "challenge", "cpu_evidence", "crypto_material", "device_evidence", "collateral", "collateral_format"], "document", EnvelopeInvalid);
@@ -696,13 +701,20 @@ module Verifier {
       else
         var cfv := if cf.Some? then cf.value else "";
         if cfv != "" && cfv != CollateralV2 && cfv != CollateralV3 then Fail(EnvelopeUnsupportedFormat, "collateral_format: " + cfv)
-        else
-          var items :- ParseCryptoSection(cm);
-          var _ :- ParseDeviceSection(de);
-          var config := cfv == CollateralV3;
-          var entries :- Collect(seq(|collateral|, i requires 0 <= i < |collateral| => ParseEntry(collateral[i], config)));
-          if !DistinctEntryIds(entries) then Fail(CollateralInvalid, "collateral: duplicate id")
-          else Ok(Doc(nonceHex, rdHex, cpuFormat, quote, cmHash, deHash, cm, de, items, config, entries))
+        else Ok(Header(nonceHex, rdHex, cpuFormat, quote, cmHash, deHash, cm, de, cfv == CollateralV3, collateral))
+  }
+
+  /** 3.2.1 to 3.4.6, in order: the document. */
+  function ParseDocument(raw: bytes): (r: Chk<Doc>)
+    ensures r.Err? ==> Layer(r.fault.code) == "envelope"
+    ensures r.Ok? ==> |r.value.cmHash| == 32 && |r.value.deHash| == 32 && |r.value.cmBytes| > 0 && |r.value.deBytes| > 0
+  {
+    var h :- ParseHeader(raw);
+    var items :- ParseCryptoSection(h.cmBytes);
+    var _ :- ParseDeviceSection(h.deBytes);
+    var entries :- Collect(seq(|h.collateral|, i requires 0 <= i < |h.collateral| => ParseEntry(h.collateral[i], h.config)));
+    if !DistinctEntryIds(entries) then Fail(CollateralInvalid, "collateral: duplicate id")
+    else Ok(Doc(h.nonceHex, h.reportDataHex, h.cpuFormat, h.quote, h.cmHash, h.deHash, h.cmBytes, h.deBytes, items, h.config, entries))
   }
 
   /** 3.4.7: the first entry of a role and format, serving the CPU when asked. */

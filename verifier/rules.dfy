@@ -81,6 +81,11 @@ module VerifierRules {
     ensures ParseCpuEvidence(ms).Ok? ==> ParseCpuEvidence(ms).value.0 in [SevFormat, TdxFormat]
   {}
 
+  /** 3.2.6 "crypto_material and device_evidence are required, non-empty base64" */
+  lemma Ver_3_2_6_SectionsNonEmptyBase64(raw: bytes)
+    ensures ParseDocument(raw).Ok? ==> |ParseDocument(raw).value.cmBytes| > 0 && |ParseDocument(raw).value.deBytes| > 0
+  {}
+
   /** 3.2.7 "collateral, when present, is an array, possibly empty ... absent reads as empty" */
   lemma Ver_3_2_7_CollateralAbsentIsEmpty(ms: Members, code: VerCode)
     ensures Member(ms, "collateral").None? ==> Arr(ms, "collateral", code) == Ok([])

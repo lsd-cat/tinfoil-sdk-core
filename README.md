@@ -6,7 +6,7 @@ The verified core of the Tinfoil SDKs. One Dafny source per protocol, compiled i
 | --- | --- | --- | --- |
 | EHBP | encrypts HTTP bodies end to end; proxies route on the metadata | [ehbp/SPEC.md](ehbp/SPEC.md) | verified, six ports, 130 fixtures |
 | Sigstore | verifies a Sigstore bundle against a pinned trusted root | [sigstore/SPEC.md](sigstore/SPEC.md) | verified, 133 fixtures; JavaScript port |
-| Verifier | verifies a Tinfoil attestation document: enclave quote, provenance, policy | [verifier/SPEC.md](verifier/SPEC.md) | verified for the release profile (SEV-SNP and TDX), 192 fixtures; config profile annex next |
+| Verifier | verifies a Tinfoil attestation document: enclave quote, provenance, policy | [verifier/SPEC.md](verifier/SPEC.md) | verified for the release profile (SEV-SNP and TDX), 192 fixtures; JavaScript port, the others next; config profile annex next |
 
 Each core is a pure state machine or function. Every native call goes through a small trait: crypto, one HTTP transaction, a mutex. The ports implement those traits and nothing else. [docs/surface.md](docs/surface.md) is the API an SDK calls.
 
@@ -49,7 +49,7 @@ CI runs the proofs, the tests, every port and the harness: `.github/workflows/ci
 | --- | --- | --- | --- | --- |
 | EHBP | 79 | 67 | 10 | 0 |
 | Sigstore | 162 | 119 | 12 | 8 |
-| Verifier | 311 | 173 | 2 | 50 (48 in the config profile annex) |
+| Verifier | 311 | 174 | 2 | 49 (48 in the config profile annex) |
 
 The rule tables are in `docs/core.md`, `docs/sigstore.md` and `docs/verifier.md`.
 
