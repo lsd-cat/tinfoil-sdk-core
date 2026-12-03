@@ -107,7 +107,7 @@ It rewrites one verbatim anchor per patch. It fails when an anchor is in neither
 
 | Patched file | Patch |
 | --- | --- |
-| `ports/js/generated/ehbp.js` | `require('bignumber.js')` replaced by `build/bigint-shim.js` inlined (the same BigNumber API: an integer is a native number below 2^53 and a `bigint` beyond, no dependency; `node build/bigint-shim.test.mjs` is its self-test, run by `npm test`); a `seq<uint8>` built from native bytes is `_dafny.Bytes`, a `Uint8Array` whose slices are views and whose concatenations stay bytes; no array spread anywhere (`Seq.Concat`, `Seq.UnicodeFromString`, `Seq#slice` loop, the generated `Seq.of(...a.slice())` becomes `Seq.from`), so a 200,000-element sequence passes |
+| `ports/js/generated/ehbp.js` | `require('bignumber.js')` replaced by `build/bigint-shim.js` inlined (the same BigNumber API: an integer is a native number below 2^53 and a `bigint` beyond, no dependency; `node build/bigint-shim.test.mjs` is its self-test, run by `npm test`); a `seq<uint8>` built from native bytes is `_dafny.Bytes`, a `Uint8Array` whose slices are views and whose concatenations stay bytes; no array spread anywhere (`Seq.Concat`, `Seq.UnicodeFromString`, `Seq#slice` loop, the generated `Seq.of(...a.slice())` becomes `Seq.from`), so a 200,000-element sequence passes; `asyncify`: every static member of the `Sigstore` and `Verifier` modules that reaches a `Crypto` trait method (`Sha256` .. `VerifyRsaPssSha384`), directly or through another member, becomes `static async` and each call site of one (the `_outN = X(...)` statements Dafny emits for method calls) gets `await`, so the trait object is WebCrypto; the pass computes the set backward from the trait calls, prints its size, and fails when a call of an async member is left unawaited (an expression, a function, another module) or an `await` lands outside an async member; the EHBP modules and the kit stay synchronous |
 | `ports/python/generated/_dafny/__init__.py` | a `seq<uint8>` built from `bytes` stays `bytes` |
 | `ports/go/generated/dafny/dafny.go` and `ports/go/generated/dafny/dafnyFromDafny.go` | a `[]byte`-backed `GoByteArray` |
 
@@ -135,7 +135,7 @@ After a checkout run `./build/generate.sh && ./build/generate-events.sh`. Then e
 | Kotlin | `cd ports/kotlin && ./gradlew -PnoAndroid assemble` |
 | Swift | `./ports/swift/build-core.sh && swift build` |
 
-Besides the three performance patches, `build/patch-runtime.py` redacts the printers of every secret-bearing constructor.
+Besides the three performance patches and `asyncify`, `build/patch-runtime.py` redacts the printers of every secret-bearing constructor.
 Every backend generates a string rendering for each datatype.
 
 | Backend | Printer |

@@ -312,7 +312,7 @@ builds with one command ([generated.md](generated.md) section 2).
 | `ports/go/generated/{EHBPEvents,EHBPServer,Kit_Utf8,Kit_Json,Kit_Hkdf,Std_Math,Std_Relations,Std_Collections_Seq}` | `ehbp/server.dfy` | `build/generate-events.sh` |
 | `ports/js/generated`, `ports/python/generated`, `ports/rust/generated`, `ports/kotlin/generated` | `ehbp/events.dfy` (client only, no tests) | `build/generate-events.sh` |
 
-Both scripts end in `build/patch-runtime.py`. It applies three runtime
+Both scripts end in `build/patch-runtime.py`. It applies four runtime
 patches. It also rewrites the printer of every secret-bearing constructor
 (`SECRET_TYPES`) to `<redacted>`. Each patch anchors on verbatim runtime text
 and fails if a Dafny upgrade moves it. In CI a missing anchor fails the
@@ -321,6 +321,7 @@ and fails if a Dafny upgrade moves it. In CI a missing anchor fails the
 | Patch | Runtime |
 | --- | --- |
 | `Seq` without argument spreading | JS |
+| the Sigstore and Verifier methods that reach the `Crypto` trait made `async`, their call sites awaited (`asyncify`) | JS |
 | byte sequences kept as `bytes` | Python |
 | byte sequences unboxed | Go |
 

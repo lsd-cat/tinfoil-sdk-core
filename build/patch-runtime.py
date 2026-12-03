@@ -22,6 +22,14 @@ Running it twice is a no-op.
       the seq<uint8> the port builds from native bytes: a slice is a view, a
       concatenation of two Bytes is one typed array, and the boundary copy is
       a memcpy. Seq.update copies a Bytes before writing (a view aliases).
+      asyncify: the Sigstore and Verifier cores reach their Crypto trait
+      (WebCrypto, asynchronous) only through Dafny methods, so every static
+      member of those two modules that calls a trait method, directly or
+      through another member, becomes `static async` and each of its call
+      sites gets `await`. Dafny emits a method call as the statement
+      `_outN = X(...)`, so those are the lines rewritten; a call of an async
+      member anywhere else (an expression, a function, another module) fails
+      the run. EHBP, EHBPEvents and the kit stay synchronous.
   py: Seq holds every sequence as a list, so bytes cross the boundary as boxed
       ints and every slice or concat is a list<->bytes conversion (~300x per
       frame). For byte input the backing store stays `bytes`; indexing and
@@ -414,6 +422,67 @@ def unspread(path: Path) -> None:
     path.write_text(text)
 
 
+# The modules whose static members may await, and the trait methods they reach
+# (Sigstore.Crypto and Verifier.Crypto in sigstore/core.dfy and verifier/core.dfy).
+ASYNC_MODULES = ("Sigstore", "Verifier")
+TRAIT_METHODS = ("Sha256", "Sha384", "VerifyEcdsa", "VerifyEcdsaSha256", "VerifyEcdsaSha384", "VerifyEd25519", "VerifyRsaPssSha384")
+HEADER = re.compile(r"^    static (?:async )?(\w+)\(")
+CALL_LINE = re.compile(r"^(\s*(?:_out\d+|let _outcollector\d+) = )(?:await )?((\w+)\.__default\.(\w+)\(|\(\w+\)\.(\w+)\()")
+TRAIT_CALL = re.compile(r"\(\w+\)\.(" + "|".join(TRAIT_METHODS) + r")\(")
+
+
+def asyncify(path: Path) -> None:
+    lines = path.read_text().split("\n")
+    # The __default class of each async module: (module, name) -> [first line, last line).
+    members, module, start = {}, None, None
+    for i, line in enumerate(lines):
+        m = re.match(r"^let (\w+) = \(function\(\) \{$", line)
+        if m:
+            module = m.group(1) if m.group(1) in ASYNC_MODULES else None
+        if module and line == "  $module.__default = class __default {":
+            start = i
+        if start is not None and line == "  };":
+            start = None
+        if start is not None and (m := HEADER.match(line)):
+            end = next(j for j in range(i + 1, len(lines)) if lines[j] in ("    }", "    };"))
+            members[(module, m.group(1))] = (i, end)
+    if len(members) < 100:
+        sys.exit(f"{path}: {len(members)} members found in {ASYNC_MODULES}; the Dafny backend changed, update build/patch-runtime.py")
+    # Backward reachability from the trait calls.
+    calls = {k: re.findall(r"(\w+)\.__default\.(\w+)\(", "\n".join(lines[a:b])) for k, (a, b) in members.items()}
+    is_async = {k for k, (a, b) in members.items() if any(TRAIT_CALL.search(l) for l in lines[a:b])}
+    while True:
+        more = {k for k in members if k not in is_async and any(c in is_async for c in calls[k])}
+        if not more:
+            break
+        is_async |= more
+    # Rewrite the headers and the statement-form call sites.
+    for k, (a, _) in members.items():
+        if k in is_async:
+            lines[a] = lines[a].replace("static ", "static async ", 1) if "static async " not in lines[a] else lines[a]
+    sites = 0
+    for i, line in enumerate(lines):
+        m = CALL_LINE.match(line)
+        if not m:
+            continue
+        callee = (m.group(3), m.group(4)) if m.group(3) else None
+        if (callee in is_async) or (m.group(5) in TRAIT_METHODS and any(a <= i < b for (mod, _), (a, b) in members.items())):
+            lines[i] = m.group(1) + "await " + line[m.end(1):].removeprefix("await ")
+            sites += 1
+    # Every call of an async member and every trait call is awaited; every await lies in an async member.
+    for i, line in enumerate(lines):
+        for m in re.finditer(r"(await )?(\w+)\.__default\.(\w+)\(", line):
+            if (m.group(2), m.group(3)) in is_async and not m.group(1):
+                sys.exit(f"{path}:{i + 1}: a call of the asynchronous {m.group(2)}.{m.group(3)} is not awaited; update build/patch-runtime.py")
+        for m in TRAIT_CALL.finditer(line):
+            if not line[:m.start()].endswith("await "):
+                sys.exit(f"{path}:{i + 1}: a Crypto trait call is not awaited; update build/patch-runtime.py")
+        if "await " in line and not any(a <= i < b and k in is_async for k, (a, b) in members.items()):
+            sys.exit(f"{path}:{i + 1}: await outside an asynchronous member; update build/patch-runtime.py")
+    path.write_text("\n".join(lines))
+    print(f"asyncify: {len(is_async)} of {len(members)} members of {'/'.join(ASYNC_MODULES)} are async, {sites} call sites awaited")
+
+
 def redact(path: Path, backend: str, names) -> None:
     if not path.exists():
         return
@@ -454,6 +523,7 @@ if __name__ == "__main__":
     here = Path(__file__).resolve().parent.parent / "ports"
     patch(here / "js/generated/ehbp.js", JS)
     unspread(here / "js/generated/ehbp.js")
+    asyncify(here / "js/generated/ehbp.js")
     patch(here / "python/generated/_dafny/__init__.py", PY)
     patch(here / "go/generated/dafny/dafny.go", GO)
     patch(here / "go/generated/dafny/dafnyFromDafny.go", GO_FROM_DAFNY)

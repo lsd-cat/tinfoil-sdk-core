@@ -86,7 +86,7 @@ Native and trusted, per language:
 | Five crypto primitives | one per `Action` constructor: `RandomBytes`, `X25519`, `HmacSha256`, `AeadSeal` (AES-256-GCM, empty AAD), `AeadOpen` |
 | One HTTP transaction | `send`, `write`, `read`, `close`, and `emitPlaintext` for its caller ([ports.md](ports.md) section 1) |
 | A mutex | around one `SessionStore` value |
-| The Dafny backends and their runtimes | `generated/{go,js,python,rust,java}` and the runtime patches of `build/patch-runtime.py` ([generated.md](generated.md) section 2) |
+| The Dafny backends and their runtimes | `generated/{go,js,python,rust,java}` and the runtime patches of `build/patch-runtime.py` ([generated.md](generated.md) section 2), including `asyncify`, which makes the JavaScript Sigstore and verifier methods `async` so their trait object can be WebCrypto |
 | For Swift, the Rust bundle | behind the C ABI of `ports/rust/ffi`, and the coders on both sides of it ([swift-ffi.md](swift-ffi.md)) |
 
 A port's native files inspect no status code, header value, nonce, frame
