@@ -112,7 +112,7 @@ the rationale are here. "Both" means Go and TS agree.
 | 5.3.15 | reads 72 bytes into `big.Int` | bytes 48..71 must be zero (`report.ts:288`) | `r`, `s` below the curve order (equivalent; the explicit zero check was redundant) |
 | 5.3.17, 5.5.3 | the 0..127 bound comes from the KDS REST parameter table (`kds.go:292`), applied to the selected policy at assembly | same, at assembly | at assembly (5.5.3, policy layer); AMD's layouts give 8 bits per level and no bound is applied to report TCBs |
 | 5.4.2 | PCE SVN at 8, QE SVN at 10 (`abi.go:99-103`) | same (`abi.ts:128`) | same (rev 0.1 had them swapped) |
-| 5.4.7 | Platform or Processor CA | Platform only | Platform only (question 3) |
+| 5.4.7 | Platform or Processor CA | Platform only | the core (stage 2) accepts both as Go does, `ca=processor` for the PCK CRL URL; the text still says Platform only (question 3) |
 | 5.4.10 | `pcsCollateralKey` re-encodes with `url.Values.Encode()` (sorted) | `collateralKey` sorts | drop `tcbEvaluationDataNumber`, sort, lowercase |
 | 5.4.10 root CRL | the QE identity issuer root's CDP (go-tdx-guest) | the trusted root's CDP (`authenticate.ts:1048`) | the trusted root's |
 | 5.4.13.1 | `checkSignedCollateralBody` requires exactly two members | reads the member and `signature`, ignores others | exactly two (Go) |
@@ -121,10 +121,14 @@ the rationale are here. "Both" means Go and TS agree.
 | 5.4.14 `tcbStatus` | — | validated against the seven strings at decode | same |
 | 5.4.15 `isvsvn` | `uint32` (`pcs.go:121`) | 32-bit (`pcs.ts:356`) | 0..2^32-1 |
 | 5.4.17 | `tcbEvaluationRecorder.checkIssueDates` (`authenticate.go:391`) | `verifyStatement` (`authenticate.ts:1148`) | both ends (go-tdx-guest alone checks `nextUpdate` only) |
-| 5.4.19 FMSPC/PCEID | go-tdx-guest `verify.go:968` compares lowercase cert hex to the JSON string case-sensitively | same (`authenticate.ts:278-281`) | decoded bytes (more lenient than both; a PCS body with uppercase `fmspc` would fail both references) |
-| 5.4.20 module identity | go-tdx-guest `verify.go:898-915` matches `id` and `isvsvn` only | also `mrsigner` and `attributes` | TS (a tightening, stated as a Choice) |
-| 5.4.20 `TDX_` id | `fmt.Sprintf("TDX_%02X")` (uppercase) | uppercase two digits | uppercase, two digits |
+| 5.4.19 FMSPC/PCEID | go-tdx-guest `verify.go:968` compares lowercase cert hex to the JSON string case-sensitively | same (`authenticate.ts:278-281`) | the core (stage 2) compares as Go: lowercase hex of the certificate bytes against the text; the text says decoded bytes |
+| 5.4.20 module identity | go-tdx-guest `verify.go:898-915` matches `id` and `isvsvn` only | also `mrsigner` and `attributes` | the core (stage 2) matches `id` and `isvsvn` only, as Go (the members are still parsed); the text keeps TS's tightening |
+| 5.4.20 `TDX_` id | go-tdx-guest v0.3.1 `hex.EncodeToString(teeTcbSvn[1:2])` (lowercase two digits) | uppercase two digits | the core (stage 2) builds the id as Go, lowercase (`TDX_0a`); the text says uppercase; equal for every id below `TDX_0A` |
 | 5.4.21 | `UpToDate` only | same | same; `advisoryIDs` unread |
+| 5.4.9 extensions | go-tdx-guest `pcs.go:422` requires exactly six extensions on the PCK leaf | not checked | the core (stage 2) requires six, as Go |
+| 5.4.11 PCK CRL chain | go-tdx-guest `checkCollateralExpiration` rejects `now` past either certificate's `notAfter`, tinfoil-go folds both into the expiry | not used | the core (stage 2) does both, as Go (`QUOTE_COLLATERAL_EXPIRED`, 4.6.3); the text parses the chain only |
+| 5.4.13.1 signed bytes | `json.RawMessage` of the member | same | the core (stage 2) takes the member's span of the ASCII text; a non-ASCII body is `QUOTE_COLLATERAL_INVALID` (Intel emits ASCII) |
+| 5.5.6 TDX pins | `MeasurementPin` per platform | same | the core (stage 2) has only the SEV-SNP launch pin; any pin under a TDX quote is `POLICY_PIN_CONFLICT` (5.5.6 platform rule); TDX pins are a later input |
 | 5.5.3, 5.5.6 | pin conflict reported before the product rules | same | the SPEC's written order (5.5.3 before 5.5.6) differs; same layer (question 14) |
 | 5.5.7 | `ResolvePlatformMeasurement` | `resolvePlatformMeasurement` | same; `gpus` compared only when the measurement declares it |
 | 5.5.8 | `copy(configID[:], hash)` (48-byte MRCONFIGID, first 32 the digest) | `configId.set(r.hash)` | same |
@@ -134,7 +138,7 @@ the rationale are here. "Both" means Go and TS agree.
 | 5.5.19 | policy layer, equality | policy layer, equality | equality, bits 63:8 zero |
 | 5.5.20 | reads the actual bytes (`validate.go:778,784`) | reads the bytes | reads the bytes (zero below v5 by 5.3.4) |
 | 5.5.22 | the fork (`validate.go:451-452`) slices CHIP_ID to 8 bytes for Turin | HWID width (`expectations.ts:1151`) | HWID width (both) |
-| 5.5.26, 5.5.27 TUD.DEBUG | `expectations.go` equality with `td_attributes` | equality; `authenticate.ts:61-62` allows bit 0 in FIXED0 | equality (both); `t11-td-debug` rejects because the golden policy pins bit 0 clear |
+| 5.5.26, 5.5.27 TUD.DEBUG | tinfoil-go `tdx/expectations.go` `Validate` refuses a set DEBUG bit whatever the policy says, then equality | equality; `authenticate.ts:61-62` allows bit 0 in FIXED0 | the core (stage 2) refuses DEBUG as Go, `POLICY_FIELD_MISMATCH`; the text says equality; `t11-td-debug` rejects either way |
 | 5.5.31 | go-tdx-guest `validate.go:33-45,326-331` enforces `xfamFixed0 = 0x0006DBE7`, `tdAttributesFixed0 = 0x1\|1<<28\|1<<30\|1<<63` | `authenticate.ts:975-978,1299-1305` same masks | same (both) |
 | 6.1.3 | no error codes, a `Layer` and a message | a `layer` and a message | nest the Sigstore code under `PROVENANCE_BUNDLE` |
 | 6.1.6 | four coarse codes in the adapter | same | every fine code maps to its layer's coarse code |
@@ -241,7 +245,8 @@ the rationale are here. "Both" means Go and TS agree.
    today no Tinfoil workflow file contains `@`.
 3. **Processor CA.** Should a PCK chain through `Intel SGX PCK Processor CA`
    be accepted? TS rejects, Go accepts. The fleet uses Platform CA
-   certificates.
+   certificates. The Dafny core (stage 2) accepts both, following Go; SPEC
+   5.4.7.2 still reads Platform only and should follow at the next revision.
 4. **Config syntax.** JSON (Go) or YAML (TS)? The registry serves
    `tinfoil-config.yml`. If YAML is authoritative the Dafny core needs the
    YAML subset the configs use, or the registry must publish a JSON rendering
@@ -335,7 +340,9 @@ root) before the chain step, so the nested cause is `LOG_NOT_TRUSTED`. The
 synthetic bundles of tinfoil-conformance 81d1b81 also carried Rekor bodies
 that were not in JCS form (`sigstore/SPEC.md` 5.3.5); the fixtures here
 come from a regeneration with that one-line generator fix
-(`verifier/FIXTURES.md`).
+(`verifier/FIXTURES.md`). Stage 2 of the core runs the 38 TDX fixtures too:
+every one reproduces the rule and code pinned below, with the Go-following
+deviations of section 2 changing no fixture's outcome.
 
 #### `v3-check-envelope` (21 fixtures: 4 accept, 17 reject)
 

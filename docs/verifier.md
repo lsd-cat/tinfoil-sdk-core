@@ -11,23 +11,23 @@ the fixture driver that `conformance/tools/verifier_run.py` translates to
 Python and runs over every fixture of `conformance/vectors/verifier`. Rules,
 tests and the driver are never translated.
 
-Stage 1 covers the release profile end to end for SEV-SNP. The config profile
-annex (SPEC 5.2.20 to 5.2.35) and TDX (5.4, 5.5.25 to 5.5.32) are stage 2: a
-config-profile document fails 3.6.2 under a repository pin, a TDX quote is
-`INTERNAL` at the quote layer. Stage 2 slots in as `AuthenticateTdx` and a
-project pin without touching the stage 1 layers.
+Stage 1 covers the release profile end to end for SEV-SNP; stage 2 adds the
+TDX quote layer (SPEC 5.4, 5.5.25 to 5.5.32: `AuthenticateTdx`, `AssembleTdx`,
+`ValidateTdx`) over the same X.509 subset, following tinfoil-go where the text
+leaves a choice (NOTES section 2). The config profile annex (5.2.20 to 5.2.35)
+is stage 3: a config-profile document fails 3.6.2 under a repository pin.
 
 | File | Role |
 |---|---|
-| `verifier/core.dfy` | Module `Verifier`: the 44 codes (`VerCode`, `CodeString`, `Codes`, `Layer`), `VerFault` with its nested Sigstore cause, the inputs (3.5 to 3.7: `Pin`, `Policy`, `Trust`), the document (3.2 to 3.4: `Doc`, `Entry`, `Item`), the envelope (5.1: `CheckEnvelope`, `EnvelopeBound`), the provenance layer over `Sigstore.Verify` (5.2: `VerifyBundle`, `AuthenticateCode`, `AuthenticatePlatform`, `VerifyWitness`, `AuthenticateProvenance`), the X.509 subset, CRLs and PEM (3.8.4 to 3.8.6: `XCert`, `Crl`, `VerifyChain`), the SEV-SNP quote layer (5.3: `CheckReport`, `ParseVcek`, `ReadVcekExts`, `AuthenticateSev`), policy assembly and validation (5.5: `AssembleSev`, `ValidateSev`), the channel keys (5.6: `BindChannel`) and `Verify` with its ghost postcondition `Proves`. |
+| `verifier/core.dfy` | Module `Verifier`: the 44 codes (`VerCode`, `CodeString`, `Codes`, `Layer`), `VerFault` with its nested Sigstore cause, the inputs (3.5 to 3.7: `Pin`, `Policy`, `Trust`), the document (3.2 to 3.4: `Doc`, `Entry`, `Item`), the envelope (5.1: `CheckEnvelope`, `EnvelopeBound`), the provenance layer over `Sigstore.Verify` (5.2: `VerifyBundle`, `AuthenticateCode`, `AuthenticatePlatform`, `VerifyWitness`, `AuthenticateProvenance`), the X.509 subset, CRLs and PEM (3.8.4 to 3.8.6: `XCert`, `Crl`, `VerifyChain`), the SEV-SNP quote layer (5.3: `CheckReport`, `ParseVcek`, `ReadVcekExts`, `AuthenticateSev`), the TDX quote layer (5.4: `ParseTdxQuote`, `PckChain`, `ReadPckExts`, `Collateral`, `Statements`, `CheckTdBody`, `CheckQeReport`, `AuthenticateTdx`), policy assembly and validation (5.5: `AssembleSev`, `ValidateSev`, `AssembleTdx`, `ValidateTdx`), the channel keys (5.6: `BindChannel`) and `Verify` with its ghost postcondition `Proves`. |
 | `verifier/rules.dfy` | One lemma per SPEC rule the core decides, named `Ver_<section>_<slug>`, quoting the rule. |
-| `verifier/tests.dfy` | Thirteen `{:test}` drivers on real fixture material: the real-frozen production document piece by piece under the production Genoa chain, the synthetic `sev-happy` quote stage, `golden-happy` end to end with its policy mutations; reference RSASSA-PSS written in Dafny for the tests only, over `sigstore/refcrypto.dfy`. |
+| `verifier/tests.dfy` | Eighteen `{:test}` drivers on real fixture material: the real-frozen production document piece by piece under the production Genoa chain, the synthetic `sev-happy` and `tdx-happy` quote stages (the TDX quote layout, PCK extensions, collateral and TCB evaluation pinned with Python), `golden-happy` and `tdx-golden-happy` end to end with their policy mutations; reference RSASSA-PSS written in Dafny for the tests only, over `sigstore/refcrypto.dfy`. |
 | `verifier/fixtures.dfy` | `RunStage`: one fixture's stage in, `ok` or `<CODE>: <detail>` and the verified facts out; translated to Python by the runner only. |
 
 The gate: `dafny verify --verification-time-limit 120 verifier/*.dfy`,
 `dafny test verifier/tests.dfy`, `python3 conformance/tools/verifier_run.py`
-(every fixture of a covered stage matches its pinned code and outputs; TDX
-quote and full cases are skipped), `python3 verifier/spec_check.py` and
+(all 192 fixtures match their pinned code and outputs), `python3
+verifier/spec_check.py` and
 `conformance/tools/check.py` (`rules` for the table below, `dead` for the
 compiled declarations).
 
@@ -84,11 +84,29 @@ VerFault>` and is total. On `Success`, the ghost predicate `Proves`
   endorsed, its policy is `sev-snp`, and the report's REPORT_DATA equals the
   envelope's expected REPORT_DATA, its MEASUREMENT equals the release's launch
   measurement, and every floor and field of 5.5.12 to 5.5.23 held;
-- the result carries that measurement as the enclave, expected and code
-  measurement, the code artifact of the release, the items as sent, the TLS
-  key fingerprint and HPKE key the document's `crypto_material` endorsed
-  (`TlsKey`, `HpkeKey`), and the expiry `min(freshness deadline, collateral
-  deadline)`.
+- or, for a TDX document (`TdxCase`), the quote passed its rules (`TdxProven`):
+  the version-4 quote parsed at its offsets; the PCK chain `[leaf, CA, root]`
+  verified against the Intel root from `trust` at `now` (`ChainOk`), the PCK
+  extensions read and the identity the PPID's hex; the captured PCS collateral
+  located by key, both CRLs verified under the root and the PCK CA, holding
+  `now` and revoking neither CA nor leaf; the TCB info and QE identity
+  statements parsed strictly, their signing chains verified against the root
+  at `now`, unrevoked, their signatures verified over the members' exact bytes
+  and `now` inside both windows; the QE report signature verified under the
+  PCK leaf and its REPORTDATA binding the attestation key; the quote signature
+  verified under that attestation key over `H(quote[0 .. 632))`; the TD body
+  and the QE report accepted by the TCB info and the QE identity (`UpToDate`);
+  and the policy resolved and held (`AssembleTdx`, `ValidateTdx`): the machine
+  is endorsed with a `tdx` policy, a platform measurement of the code shape
+  carries the quote's MRTD and RTMR0, REPORTDATA equals the envelope's expected
+  REPORT_DATA, the five registers equal the expected ones (RTMR1 and RTMR2 the
+  release's, RTMR3 zero), and every field, floor and fixed mask of 5.5.27 to
+  5.5.32 held;
+- the result carries the quote's registers as the enclave and expected
+  measurement, the code measurement (its unfixed registers empty), the code
+  artifact of the release, the items as sent, the TLS key fingerprint and HPKE
+  key the document's `crypto_material` endorsed (`TlsKey`, `HpkeKey`), and the
+  expiry `min(freshness deadline, collateral deadline)`.
 
 Not proven: the native primitives and the Dafny backends (as for EHBP and
 Sigstore). The Sigstore core's own `Proves` is what `Passed` names; what it
@@ -100,20 +118,20 @@ Every numbered rule of `verifier/SPEC.md`. A lemma is in `verifier/rules.dfy`;
 `test:` names a `{:test}` of `verifier/tests.dfy`; `native:` names fixtures of
 `conformance/vectors/verifier` that the Python run decides through the real
 primitives (the first three of NOTES section 6); `informative:` rows define
-terms or state scope; `not yet proved: stage 2` rows are the config profile
-annex and TDX, which stage 1 does not implement. `conformance/tools/check.py`
+terms or state scope; `not yet proved: stage 3` rows are the config profile
+annex, which no stage implements yet. `conformance/tools/check.py`
 (`rules`) checks every name exists and every `Ver_*` lemma is listed.
 
 | SPEC | Rule | Proof |
 | --- | --- | --- |
 | 1.1.1 | This document specifies how a verifier decides whether a Tinfoil v3 | informative: scope |
 | 1.1.2 | Verification only. Fetching the document, generating the nonce | informative: verification only |
-| 1.1.3 | In scope are both collateral profiles of the v3 document: the *release | informative: the config profile is stage 2 |
+| 1.1.3 | In scope are both collateral profiles of the v3 document: the *release | informative: the config profile is stage 3 |
 | 1.1.4 | Out of scope, by choice: device evidence appraisal (NVIDIA GPU | informative: out of scope |
 | 1.1.5 | Sigstore bundles inside the document are verified by sigstore/SPEC.md | informative: the delegation is `VerifyBundle` |
 | 1.1.6 | The key words MUST, MUST NOT, SHOULD and MAY are to be interpreted as in | informative: BCP 14 |
 | 1.1.7 | Where the two reference verifiers (tinfoil-go verify/, tinfoil-js | informative: choices in NOTES |
-| 1.1.8 | Byte layouts, offsets and OIDs in sections 5.3 and 5.4 are normative | informative: offsets in `ReadReport` |
+| 1.1.8 | Byte layouts, offsets and OIDs in sections 5.3 and 5.4 are normative | informative: offsets in `ReadReport`, `ReadTdBody`, `ReadQeReport` |
 | 2.1.1 | *Document*: the v3 attestation document, a JSON object of format | informative: `Doc` |
 | 2.1.2 | *Endorsed section*: crypto_material or device_evidence, each a | informative: `Doc.cmBytes`, `Doc.deBytes` |
 | 2.1.3 | *Quote*: the CPU evidence of the document, decoded from | informative: `Doc.quote` |
@@ -125,7 +143,7 @@ annex and TDX, which stage 1 does not implement. `conformance/tools/check.py`
 | 2.1.9 | *Code measurement*: the registers the workload release fixes: for | informative: `CodeValues` |
 | 2.1.10 | *Register*: a 48-byte measurement value; its text form is lowercase | informative: `Register` |
 | 2.1.11 | *Expected measurement*: a register set with every register fixed, the | informative: `Expected` |
-| 2.1.12 | *Observer time* and *statement*: as sigstore/SPEC.md 2.1.7 and | informative: stage 2 |
+| 2.1.12 | *Observer time* and *statement*: as sigstore/SPEC.md 2.1.7 and | informative: stage 3 |
 | 2.1.13 | *Witness*: the freshness-witness bundle of the release profile, a | informative: `VerifyWitness` |
 | 2.1.14 | *Verification time* now: the instant every window of 4.6 is judged | informative: `now` |
 | 2.1.15 | *Instant*, *strict DER*, *canonical base64*, *hex*: as | informative: `IsLowerHex` |
@@ -174,8 +192,8 @@ annex and TDX, which stage 1 does not implement. `conformance/tools/check.py`
 | 3.6.2 | The pin kind MUST agree with the profile: a repo pin with the config | `Ver_3_6_2_PinKindMatchesProfile` |
 | 3.6.3 | *Pinned registers* (optional): an expected measurement for one | `Ver_3_6_3_PinnedRegisters` |
 | 3.6.4 | *Freshness maximum age* maxAge: a non-negative duration; 0 or absent | `Ver_3_6_4_MaxAgeAndSkew` |
-| 3.6.5 | *Registry ids* (config profile, optional): a non-empty list of distinct | not yet proved: stage 2 (config profile annex) |
-| 3.6.6 | *Trusted keys*. The *config keys*, *freshness keys* and *registry | not yet proved: stage 2 (config profile annex) |
+| 3.6.5 | *Registry ids* (config profile, optional): a non-empty list of distinct | not yet proved: stage 3 (config profile annex) |
+| 3.6.6 | *Trusted keys*. The *config keys*, *freshness keys* and *registry | not yet proved: stage 3 (config profile annex) |
 | 3.6.7 | Every policy input is validated before the document is read (5.0.1) | informative: `VerifyChk` checks the inputs first |
 | 3.7.1 | The caller supplies the verification time now, an instant. The | informative: `Verify` takes `now` |
 | 3.7.2 | now is the instant every certificate validity period, CRL window | `Ver_3_7_2_WindowsJudgedAtNow` |
@@ -187,36 +205,36 @@ annex and TDX, which stage 1 does not implement. `conformance/tools/check.py`
 | 3.8.6 | PEM: a CERTIFICATE block is -----BEGIN CERTIFICATE-----, base64 | `Ver_3_8_6_PemBlocks` |
 | 4.1.1 | The verifier embeds the Sigstore public-good trusted_root.json | informative: `Trust.sigstoreRoot`, parsed by the Sigstore core on every call |
 | 4.1.2 | Conformance builds MAY replace the root with a supplied one | informative: `Trust` is an input; a port embeds the production roots |
-| 4.1.3 | The root MUST list at least one tlog instance (the approval bundles | not yet proved: stage 2 (config profile annex) |
+| 4.1.3 | The root MUST list at least one tlog instance (the approval bundles | not yet proved: stage 3 (config profile annex) |
 | 4.2.1 | The verifier embeds, per product line, the AMD KDS cert_chain | `Ver_4_2_1_AmdChainShape` |
 | 4.2.2 | The embedded chains are those of Genoa (ASK serial 020002, ARK | `Ver_4_2_2_ArkIsTheAnchor` |
 | 4.2.3 | Conformance builds MAY replace a product line's chain with a supplied | informative: `Trust.amdChains` |
-| 4.3.1 | The verifier embeds the Intel SGX Provisioning Certification Root CA | not yet proved: stage 2 (TDX) |
+| 4.3.1 | The verifier embeds the Intel SGX Provisioning Certification Root CA | `Ver_4_3_1_IntelRootIsTheAnchor` (the root is the trust material of the port, compared byte for byte); test: `TdxHappyQuote` |
 | 4.3.2 | Conformance builds MAY replace it (intel_sgx_root_pem); a production | informative: `Trust.intelRootPem` |
-| 4.4.1 | The *signing key* is the ECDSA P-256 public key whose PEM is | not yet proved: stage 2 (config profile annex) |
-| 4.4.2 | By default the key is the only config key, the only freshness key and | not yet proved: stage 2 (config profile annex) |
+| 4.4.1 | The *signing key* is the ECDSA P-256 public key whose PEM is | not yet proved: stage 3 (config profile annex) |
+| 4.4.2 | By default the key is the only config key, the only freshness key and | not yet proved: stage 3 (config profile annex) |
 | 4.5.1 | Every certificate-signed bundle of 5.2 is verified under the Sigstore | `Ver_4_5_1_EndorsementIdentity` |
 | 4.5.2 | Code release (release profile), for the pinned repository R | `Ver_4_5_2_CodeSan` |
 | 4.5.3 | Platform endorsements (both profiles): the exact repository | `Ver_4_5_3_PlatformSan` |
 | 4.5.4 | Freshness witness (release profile): the exact value | `Ver_4_5_4_WitnessSan` |
-| 4.5.5 | Runtime release (config profile), for the canonical runtime tag T | not yet proved: stage 2 (config profile annex) |
-| 4.5.6 | Container build (config profile), for the config's requirement | not yet proved: stage 2 (config profile annex) |
+| 4.5.5 | Runtime release (config profile), for the canonical runtime tag T | not yet proved: stage 3 (config profile annex) |
+| 4.5.6 | Container build (config profile), for the config's requirement | not yet proved: stage 3 (config profile annex) |
 | 4.5.7 | Repository ids: a bundle from tinfoilsh/cvmimage MUST carry Fulcio | `Ver_4_5_7_RepositoryIds` |
-| 4.6.1 | Judged at now: the VCEK, pinned ASK and ARK validity periods and the | `Ver_4_6_1_WindowsAtNow` |
+| 4.6.1 | Judged at now: the VCEK, pinned ASK and ARK validity periods and the | `Ver_4_6_1_WindowsAtNow`, `Ver_4_6_1_TdxWindowsAtNow` |
 | 4.6.2 | Judged by the Sigstore core at the bundle's observer times, not at | informative: the Sigstore core's |
-| 4.6.3 | The *collateral deadline* is the earliest of: the VCEK, pinned ASK and | `Ver_4_6_3_CollateralDeadline` |
+| 4.6.3 | The *collateral deadline* is the earliest of: the VCEK, pinned ASK and | `Ver_4_6_3_CollateralDeadline`, `Ver_4_6_3_TdxCollateralDeadline` (with the PCK CRL chain, as Go) |
 | 5.0.1 | The steps run in this order: policy inputs (3.5 to 3.7, usage errors) | informative: `VerifyChk` |
 | 5.0.2 | Verification succeeds only when every applicable rule holds. The result | informative: `Proves` |
 | 5.0.3 | Every code of section 6 belongs to one layer; a rejection reports the | informative: `VerFault`, `Layer` |
-| 5.0.4 | A failure inside a step that is not a rule of this document (a bug, an | informative: `AuthenticateTdx` returns `Internal` |
+| 5.0.4 | A failure inside a step that is not a rule of this document (a bug, an | informative: `VerifyChk` returns `Internal` for a platform it does not know (none today) |
 | 5.1.1 | Parse the document under 3.1 and 3.2 (3.2.1 to 3.2.10 in order), then | test: `RealFrozenEnvelope` |
 | 5.1.3 | challenge.nonce MUST equal the lowercase hex of the caller's nonce | `Ver_5_1_3_NonceEcho`; native: `e14`, `fr1-nonce-stale` |
 | 5.1.4 | cpu_evidence.endorsed.crypto_material_hash MUST equal the crypto | `Ver_5_1_4_HashesBound`; native: `e15`, `e16` |
 | 5.1.5 | The *expected REPORT_DATA* is the 64 bytes | `Ver_5_1_5_ExpectedReportData` |
 | 5.1.6 | challenge.report_data MUST equal the expected REPORT_DATA | `Ver_5_1_6_ChallengeReportData`; native: `e17` |
 | 5.2.1 | A *certificate-signed bundle* is verified by calling the Sigstore core | `Ver_5_2_1_CertificateBundlePolicy`; native: `embedded-sigstore-rejects-synthetic`, `p-no-subject`, `p10` |
-| 5.2.2 | A *key-signed approval* is verified by calling the Sigstore core with | not yet proved: stage 2 (config profile annex) |
-| 5.2.3 | A *certificate-signed approval* (the certified config approval | not yet proved: stage 2 (config profile annex) |
+| 5.2.2 | A *key-signed approval* is verified by calling the Sigstore core with | not yet proved: stage 3 (config profile annex) |
+| 5.2.3 | A *certificate-signed approval* (the certified config approval | not yet proved: stage 3 (config profile annex) |
 | 5.2.4 | Every digest D handed to the core comes from the document (a | `Ver_5_2_4_DigestsLowercase` |
 | 5.2.5 | On success of 5.2.1 the *authenticated artifact* of a bundle is read | informative: sub-rules |
 | 5.2.5.1 | A Fulcio extension a rule of this document reads MUST be present in | `Ver_5_2_5_1_FulcioExtensions`; native: `p-code-bad-commit`, `p-code-ref-not-tag`, `p13-missing-shape` |
@@ -242,42 +260,42 @@ annex and TDX, which stage 1 does not implement. `conformance/tools/check.py`
 | 5.2.18.1 | It MUST have predicateType | `Ver_5_2_18_1_WitnessStatementShape`; native: `fr2-witness-wrong-predicate` |
 | 5.2.18.2 | format MUST equal the predicate type; subject[0].name MUST | `Ver_5_2_18_2_WitnessEndorses`; native: `fr2-mismatched-endorsement`, `fr2-witness-subject-mismatch` |
 | 5.2.19 | The witness's *log time* is the earliest Rekor v1 integrated time | `Ver_5_2_19_WitnessLogTime`, `Ver_5_2_19_LogTimesAreCounted` |
-| 5.2.20 | An approval statement's *canonical core* is the statement with the | not yet proved: stage 2 (config profile annex) |
-| 5.2.21 | Approval bundle layout, checked before 5.2.2 or 5.2.3 | not yet proved: stage 2 (config profile annex) |
-| 5.2.22 | Inner timestamp verification. The inner timestamp MUST be a granted | not yet proved: stage 2 (config profile annex) |
-| 5.2.23 | The approval time MUST satisfy 5.7.3 | not yet proved: stage 2 (config profile annex) |
-| 5.2.24 | The config entry. The rules of this subsection run in the order | not yet proved: stage 2 (config profile annex) |
-| 5.2.24.1 | Under the config profile the document MUST carry the | not yet proved: stage 2 (config profile annex) |
-| 5.2.24.2 | C MUST be at most 1 MiB (PROVENANCE_APPROVAL). A config/v1 | not yet proved: stage 2 (config profile annex) |
-| 5.2.25 | Certified path. Decode the issuer_certificate_der (I) and the | not yet proved: stage 2 (config profile annex) |
-| 5.2.26 | The config statement (5.2.6, parsed from the bundle payload before | not yet proved: stage 2 (config profile annex) |
-| 5.2.26.1 | It MUST have predicateType | not yet proved: stage 2 (config profile annex) |
-| 5.2.26.2 | identity MUST equal pins.identity when set, revision | not yet proved: stage 2 (config profile annex) |
-| 5.2.26.3 | When C is absent the predicate MUST be /v2; when present H(C) | not yet proved: stage 2 (config profile annex) |
-| 5.2.27 | Config runtime pin. When C is present it MUST parse under 3.1 as a | not yet proved: stage 2 (config profile annex) |
-| 5.2.28 | A runtime reference is valid when repo equals tinfoilsh/cvmimage | not yet proved: stage 2 (config profile annex) |
-| 5.2.29 | Registry id and signing key, after 5.2.2 or 5.2.3 | not yet proved: stage 2 (config profile annex) |
-| 5.2.29.1 | The approval's *registry id* is: the certificate's registry id | not yet proved: stage 2 (config profile annex) |
-| 5.2.29.2 | Then 5.2.22 and 5.2.23 apply to the inner timestamp; on the | not yet proved: stage 2 (config profile annex) |
-| 5.2.29.3 | The entry's endorsement_ref MUST equal | not yet proved: stage 2 (config profile annex) |
-| 5.2.30 | Runtime | not yet proved: stage 2 (config profile annex) |
-| 5.2.30.1 | The document MUST carry the runtime entry | not yet proved: stage 2 (config profile annex) |
-| 5.2.30.2 | Its repo, tag, digest MUST equal the expected runtime | not yet proved: stage 2 (config profile annex) |
-| 5.2.31 | The runtime bundle | not yet proved: stage 2 (config profile annex) |
-| 5.2.31.1 | Verify it under 5.2.1 with the exact SAN of 4.5.5 for | not yet proved: stage 2 (config profile annex) |
-| 5.2.31.2 | Then 5.2.5 with tag = T and 4.5.7 (PROVENANCE_IDENTITY); the | not yet proved: stage 2 (config profile annex) |
-| 5.2.32 | Container builds, when C is present | not yet proved: stage 2 (config profile annex) |
-| 5.2.32.1 | C's containers member, when present, MUST be an array of | not yet proved: stage 2 (config profile annex) |
-| 5.2.32.2 | For each such requirement the document MUST carry a | not yet proved: stage 2 (config profile annex) |
-| 5.2.32.3 | Verify it under 5.2.1 with the exact SAN of 4.5.6 and D = | not yet proved: stage 2 (config profile annex) |
-| 5.2.32.4 | Fulcio extensions .1.12 (source repository URI) MUST equal | not yet proved: stage 2 (config profile annex) |
-| 5.2.33 | Platform endorsements (config profile) | not yet proved: stage 2 (config profile annex) |
-| 5.2.33.1 | The entry with id platform MUST exist | not yet proved: stage 2 (config profile annex) |
-| 5.2.33.2 | The authenticated artifact's subjectName MUST equal | not yet proved: stage 2 (config profile annex) |
-| 5.2.34 | Artifact freshness approvals (config profile), for kind runtime | not yet proved: stage 2 (config profile annex) |
-| 5.2.34.1 | The entry MUST exist (PROVENANCE_COLLATERAL_MISSING) | not yet proved: stage 2 (config profile annex) |
-| 5.2.34.2 | The statement (5.2.6) MUST have predicateType | not yet proved: stage 2 (config profile annex) |
-| 5.2.34.3 | kind, repo, tag, subject[0].name, subject[0].digest.sha256 | not yet proved: stage 2 (config profile annex) |
+| 5.2.20 | An approval statement's *canonical core* is the statement with the | not yet proved: stage 3 (config profile annex) |
+| 5.2.21 | Approval bundle layout, checked before 5.2.2 or 5.2.3 | not yet proved: stage 3 (config profile annex) |
+| 5.2.22 | Inner timestamp verification. The inner timestamp MUST be a granted | not yet proved: stage 3 (config profile annex) |
+| 5.2.23 | The approval time MUST satisfy 5.7.3 | not yet proved: stage 3 (config profile annex) |
+| 5.2.24 | The config entry. The rules of this subsection run in the order | not yet proved: stage 3 (config profile annex) |
+| 5.2.24.1 | Under the config profile the document MUST carry the | not yet proved: stage 3 (config profile annex) |
+| 5.2.24.2 | C MUST be at most 1 MiB (PROVENANCE_APPROVAL). A config/v1 | not yet proved: stage 3 (config profile annex) |
+| 5.2.25 | Certified path. Decode the issuer_certificate_der (I) and the | not yet proved: stage 3 (config profile annex) |
+| 5.2.26 | The config statement (5.2.6, parsed from the bundle payload before | not yet proved: stage 3 (config profile annex) |
+| 5.2.26.1 | It MUST have predicateType | not yet proved: stage 3 (config profile annex) |
+| 5.2.26.2 | identity MUST equal pins.identity when set, revision | not yet proved: stage 3 (config profile annex) |
+| 5.2.26.3 | When C is absent the predicate MUST be /v2; when present H(C) | not yet proved: stage 3 (config profile annex) |
+| 5.2.27 | Config runtime pin. When C is present it MUST parse under 3.1 as a | not yet proved: stage 3 (config profile annex) |
+| 5.2.28 | A runtime reference is valid when repo equals tinfoilsh/cvmimage | not yet proved: stage 3 (config profile annex) |
+| 5.2.29 | Registry id and signing key, after 5.2.2 or 5.2.3 | not yet proved: stage 3 (config profile annex) |
+| 5.2.29.1 | The approval's *registry id* is: the certificate's registry id | not yet proved: stage 3 (config profile annex) |
+| 5.2.29.2 | Then 5.2.22 and 5.2.23 apply to the inner timestamp; on the | not yet proved: stage 3 (config profile annex) |
+| 5.2.29.3 | The entry's endorsement_ref MUST equal | not yet proved: stage 3 (config profile annex) |
+| 5.2.30 | Runtime | not yet proved: stage 3 (config profile annex) |
+| 5.2.30.1 | The document MUST carry the runtime entry | not yet proved: stage 3 (config profile annex) |
+| 5.2.30.2 | Its repo, tag, digest MUST equal the expected runtime | not yet proved: stage 3 (config profile annex) |
+| 5.2.31 | The runtime bundle | not yet proved: stage 3 (config profile annex) |
+| 5.2.31.1 | Verify it under 5.2.1 with the exact SAN of 4.5.5 for | not yet proved: stage 3 (config profile annex) |
+| 5.2.31.2 | Then 5.2.5 with tag = T and 4.5.7 (PROVENANCE_IDENTITY); the | not yet proved: stage 3 (config profile annex) |
+| 5.2.32 | Container builds, when C is present | not yet proved: stage 3 (config profile annex) |
+| 5.2.32.1 | C's containers member, when present, MUST be an array of | not yet proved: stage 3 (config profile annex) |
+| 5.2.32.2 | For each such requirement the document MUST carry a | not yet proved: stage 3 (config profile annex) |
+| 5.2.32.3 | Verify it under 5.2.1 with the exact SAN of 4.5.6 and D = | not yet proved: stage 3 (config profile annex) |
+| 5.2.32.4 | Fulcio extensions .1.12 (source repository URI) MUST equal | not yet proved: stage 3 (config profile annex) |
+| 5.2.33 | Platform endorsements (config profile) | not yet proved: stage 3 (config profile annex) |
+| 5.2.33.1 | The entry with id platform MUST exist | not yet proved: stage 3 (config profile annex) |
+| 5.2.33.2 | The authenticated artifact's subjectName MUST equal | not yet proved: stage 3 (config profile annex) |
+| 5.2.34 | Artifact freshness approvals (config profile), for kind runtime | not yet proved: stage 3 (config profile annex) |
+| 5.2.34.1 | The entry MUST exist (PROVENANCE_COLLATERAL_MISSING) | not yet proved: stage 3 (config profile annex) |
+| 5.2.34.2 | The statement (5.2.6) MUST have predicateType | not yet proved: stage 3 (config profile annex) |
+| 5.2.34.3 | kind, repo, tag, subject[0].name, subject[0].digest.sha256 | not yet proved: stage 3 (config profile annex) |
 | 5.2.35 | Freshness expiry. Let W be the set of witnessed times (release | `Ver_5_2_35_FreshnessDeadline` |
 | 5.2.36 | On passing 5.2 the *reference values* are: the platform endorsements | informative: `Prov` |
 | 5.3.1 | This step applies when cpu_evidence.format is the SEV-SNP format | informative: sub-rules |
@@ -306,55 +324,55 @@ annex and TDX, which stage 1 does not implement. `conformance/tools/check.py`
 | 5.3.16 | The report's *platform identity* is the lowercase hex of CHIP_ID (128 | `Ver_5_3_16_PlatformIdentity` |
 | 5.3.17 | TCB_VERSION layouts ([AMD-ABI] section 2.2, Turin addendum). A | `Ver_5_3_17_TcbLayouts` |
 | 5.3.18 | On passing 5.3 the quote is *authenticated*: its platform is | informative: `Quote` |
-| 5.4.1 | This step applies when cpu_evidence.format is the TDX format. The | not yet proved: stage 2 (TDX); native: `t24-missing-pcs` |
-| 5.4.2 | Quote layout ([TDX-DCAP] Appendix A.3, version 4). The quote MUST be at | not yet proved: stage 2 (TDX) |
-| 5.4.3 | Header | not yet proved: stage 2 (TDX) |
-| 5.4.3.1 | version MUST be 4, attestation key type 2 (ECDSA P-256) and | not yet proved: stage 2 (TDX); native: `t1-quote-version` |
-| 5.4.3.2 | Bytes 8..11 MUST be zero and every extra byte MUST be zero | not yet proved: stage 2 (TDX); native: `t3-extra-bytes`, `t3-reserved-bytes` |
-| 5.4.4 | TD report body, at offset 48 + the offsets below | not yet proved: stage 2 (TDX) |
-| 5.4.5 | Signature data (n bytes at 636; a declared length past the end of | not yet proved: stage 2 (TDX) |
-| 5.4.6 | QE report ([TDX-DCAP] A.4, the SGX REPORT body), read at its own | not yet proved: stage 2 (TDX) |
-| 5.4.7 | The PCK chain | not yet proved: stage 2 (TDX) |
-| 5.4.7.1 | The PCK chain bytes, after dropping one trailing NUL byte if | not yet proved: stage 2 (TDX) |
-| 5.4.7.2 | Each MUST parse (3.8.4) with signatureAlgorithm | not yet proved: stage 2 (TDX) |
-| 5.4.8 | Chain verification (3.8.4) of [leaf, PCK CA, root] against the | not yet proved: stage 2 (TDX) |
-| 5.4.8.1 | It MUST succeed (QUOTE_CHAIN_INVALID), except as 5.4.8.2 says | not yet proved: stage 2 (TDX); native: `embedded-tdx-rejects-synthetic`, `t25-wrong-root` |
-| 5.4.8.2 | When the only failing condition is a validity period the code is | not yet proved: stage 2 (TDX) |
-| 5.4.8.3 | The leaf's keyUsage, when present, MUST include digitalSignature | not yet proved: stage 2 (TDX) |
-| 5.4.9 | PCK extensions ([PCK] section 3). The leaf's SGX extension | not yet proved: stage 2 (TDX) |
-| 5.4.10 | PCS collateral lookup. The *collateral key* of a URL is the URL with | not yet proved: stage 2 (TDX) |
-| 5.4.11 | Issuer chains. The TCB info response MUST carry exactly one header | not yet proved: stage 2 (TDX) |
-| 5.4.12 | The CRLs | not yet proved: stage 2 (TDX) |
-| 5.4.12.1 | Both CRL bodies MUST parse under 3.8.5; the root CA CRL MUST verify | not yet proved: stage 2 (TDX) |
-| 5.4.12.2 | now MUST lie inside each CRL's [thisUpdate, nextUpdate] | not yet proved: stage 2 (TDX); native: `t24-crl-expired`, `t24-crl-not-yet-valid` |
-| 5.4.12.3 | The PCK CA's serial MUST NOT be revoked by the root CA CRL and the | not yet proved: stage 2 (TDX) |
-| 5.4.13 | Statement signatures | not yet proved: stage 2 (TDX) |
-| 5.4.13.1 | A statement response body MUST parse under 3.1 as an object with | not yet proved: stage 2 (TDX) |
-| 5.4.13.2 | For each statement, chain verification (3.8.4) of [signing, root] | not yet proved: stage 2 (TDX) |
-| 5.4.13.3 | When the only failing condition of 5.4.13.2's chain verification is | not yet proved: stage 2 (TDX) |
-| 5.4.13.4 | The signing certificate's serial MUST NOT be revoked by the root CA | not yet proved: stage 2 (TDX) |
-| 5.4.13.5 | The signature, as raw r then s, MUST verify under the signing | not yet proved: stage 2 (TDX) |
-| 5.4.14 | TCB info ([PCS] TCB info v3): members read from tcbInfo, unlisted | not yet proved: stage 2 (TDX) |
-| 5.4.15 | QE identity ([PCS] enclave identity v2): members read from | not yet proved: stage 2 (TDX) |
-| 5.4.17 | For each statement now MUST lie inside [issueDate, nextUpdate] | not yet proved: stage 2 (TDX); native: `t24-qe-identity-issued-later`, `t24-tcb-info-issued-later` |
-| 5.4.18 | The QE report signature (5.4.5), as raw r then s, MUST verify under | not yet proved: stage 2 (TDX); native: `t21-signature` |
-| 5.4.19 | TD body against the TCB info: the PCK FMSPC bytes MUST equal the | not yet proved: stage 2 (TDX); native: `t8-mr-signer-seam`, `t9-seam-attributes` |
-| 5.4.20 | TCB level. Let cpu be the sixteen PCK TCB components (5.4.9) | not yet proved: stage 2 (TDX); native: `t22-pcesvn` |
-| 5.4.21 | The platform level's tcbStatus MUST equal UpToDate, and so MUST | not yet proved: stage 2 (TDX) |
-| 5.4.22 | QE report against the QE identity: MISCSELECT AND miscselectMask | not yet proved: stage 2 (TDX); native: `t21-qe-mrsigner` |
-| 5.4.23 | The quote's *evaluation number* is | not yet proved: stage 2 (TDX) |
-| 5.4.24 | On passing 5.4 the quote is authenticated: platform tdx, identity | not yet proved: stage 2 (TDX) |
+| 5.4.1 | This step applies when cpu_evidence.format is the TDX format. The | `Ver_5_4_1_PcsEntry`; native: `t24-missing-pcs` |
+| 5.4.2 | Quote layout ([TDX-DCAP] Appendix A.3, version 4). The quote MUST be at | `Ver_5_4_2_QuoteLayout`; test: `TdxHappyQuoteLayout` |
+| 5.4.3 | Header | informative: sub-rules |
+| 5.4.3.1 | version MUST be 4, attestation key type 2 (ECDSA P-256) and | `Ver_5_4_3_1_HeaderVersion`; native: `t1-quote-version` |
+| 5.4.3.2 | Bytes 8..11 MUST be zero and every extra byte MUST be zero | `Ver_5_4_3_2_ReservedAndExtraZero`; native: `t3-extra-bytes`, `t3-reserved-bytes` |
+| 5.4.4 | TD report body, at offset 48 + the offsets below | `Ver_5_4_4_BodyOffsets` |
+| 5.4.5 | Signature data (n bytes at 636; a declared length past the end of | `Ver_5_4_5_SignatureData`; test: `TdxHappyQuoteLayout` |
+| 5.4.6 | QE report ([TDX-DCAP] A.4, the SGX REPORT body), read at its own | `Ver_5_4_6_QeReportOffsets` |
+| 5.4.7 | The PCK chain | informative: sub-rules |
+| 5.4.7.1 | The PCK chain bytes, after dropping one trailing NUL byte if | `Ver_5_4_7_1_ThreeBlocks` |
+| 5.4.7.2 | Each MUST parse (3.8.4) with signatureAlgorithm | `Ver_5_4_7_2_IntelCertificates` (the Processor CA accepted as Go does, NOTES 2) |
+| 5.4.8 | Chain verification (3.8.4) of [leaf, PCK CA, root] against the | informative: sub-rules |
+| 5.4.8.1 | It MUST succeed (QUOTE_CHAIN_INVALID), except as 5.4.8.2 says | `Ver_5_4_8_1_ChainVerified`; native: `embedded-tdx-rejects-synthetic`, `t25-wrong-root` |
+| 5.4.8.2 | When the only failing condition is a validity period the code is | `Ver_5_4_8_2_ExpiredChain`; test: `TdxHappyQuote` |
+| 5.4.8.3 | The leaf's keyUsage, when present, MUST include digitalSignature | `Ver_5_4_8_3_LeafKeyUsage` |
+| 5.4.9 | PCK extensions ([PCK] section 3). The leaf's SGX extension | `Ver_5_4_9_PckExtensions`; test: `TdxHappyQuoteLayout` |
+| 5.4.10 | PCS collateral lookup. The *collateral key* of a URL is the URL with | `Ver_5_4_10_CollateralKey`; test: `TdxHappyCollateral` |
+| 5.4.11 | Issuer chains. The TCB info response MUST carry exactly one header | `Ver_5_4_11_IssuerChains`; test: `TdxHappyCollateral` |
+| 5.4.12 | The CRLs | informative: sub-rules |
+| 5.4.12.1 | Both CRL bodies MUST parse under 3.8.5; the root CA CRL MUST verify | `Ver_5_4_12_1_CrlsVerify` |
+| 5.4.12.2 | now MUST lie inside each CRL's [thisUpdate, nextUpdate] | `Ver_5_4_12_2_CrlWindows`; native: `t24-crl-expired`, `t24-crl-not-yet-valid` |
+| 5.4.12.3 | The PCK CA's serial MUST NOT be revoked by the root CA CRL and the | `Ver_5_4_12_3_NotRevoked` |
+| 5.4.13 | Statement signatures | informative: sub-rules |
+| 5.4.13.1 | A statement response body MUST parse under 3.1 as an object with | `Ver_5_4_13_1_StatementBody` |
+| 5.4.13.2 | For each statement, chain verification (3.8.4) of [signing, root] | `Ver_5_4_13_2_StatementChains` |
+| 5.4.13.3 | When the only failing condition of 5.4.13.2's chain verification is | `Ver_5_4_13_3_ExpiredStatementChain` |
+| 5.4.13.4 | The signing certificate's serial MUST NOT be revoked by the root CA | `Ver_5_4_13_4_SigningNotRevoked` |
+| 5.4.13.5 | The signature, as raw r then s, MUST verify under the signing | `Ver_5_4_13_5_StatementSignatures` |
+| 5.4.14 | TCB info ([PCS] TCB info v3): members read from tcbInfo, unlisted | `Ver_5_4_14_TcbInfo`; test: `TdxHappyCollateral` |
+| 5.4.15 | QE identity ([PCS] enclave identity v2): members read from | `Ver_5_4_15_QeIdentity`; test: `TdxHappyCollateral` |
+| 5.4.17 | For each statement now MUST lie inside [issueDate, nextUpdate] | `Ver_5_4_17_StatementWindows`; native: `t24-qe-identity-issued-later`, `t24-tcb-info-issued-later` |
+| 5.4.18 | The QE report signature (5.4.5), as raw r then s, MUST verify under | `Ver_5_4_18_Signatures`; native: `t21-signature` |
+| 5.4.19 | TD body against the TCB info: the PCK FMSPC bytes MUST equal the | `Ver_5_4_19_BodyAgainstTcbInfo` (FMSPC and PCEID as lowercase hex against the text, NOTES 2); native: `t8-mr-signer-seam`, `t9-seam-attributes` |
+| 5.4.20 | TCB level. Let cpu be the sixteen PCK TCB components (5.4.9) | `Ver_5_4_20_TcbLevel` (module identity by id and isvsvn alone, NOTES 2); test: `TdxHappyCollateral`; native: `t22-pcesvn` |
+| 5.4.21 | The platform level's tcbStatus MUST equal UpToDate, and so MUST | `Ver_5_4_21_UpToDate` |
+| 5.4.22 | QE report against the QE identity: MISCSELECT AND miscselectMask | `Ver_5_4_22_QeReport`; native: `t21-qe-mrsigner` |
+| 5.4.23 | The quote's *evaluation number* is | `Ver_5_4_23_EvaluationNumber` |
+| 5.4.24 | On passing 5.4 the quote is authenticated: platform tdx, identity | `Ver_5_4_24_Authenticated` |
 | 5.5.1 | Assembly resolves every value the quote must attest before any | informative: `AssembleSev` resolves everything before `ValidateSev` |
 | 5.5.2 | Machine lookup | informative: sub-rules |
-| 5.5.2.1 | The platform identity (5.3.16 or 5.4.9) MUST be a key of the | `Ver_5_5_2_1_MachineLookup`; native: `i5-not-endorsed` |
-| 5.5.2.2 | The named policy's platform MUST equal the quote's platform | `Ver_5_5_2_2_PlatformMatches` |
+| 5.5.2.1 | The platform identity (5.3.16 or 5.4.9) MUST be a key of the | `Ver_5_5_2_1_MachineLookup`, `Ver_5_5_2_1_TdxMachineLookup`; native: `i5-not-endorsed` |
+| 5.5.2.2 | The named policy's platform MUST equal the quote's platform | `Ver_5_5_2_2_PlatformMatches`, `Ver_5_5_2_2_TdxPlatformMatches` |
 | 5.5.3 | SEV-SNP product rules. For a Genoa quote the policy MUST have no | `Ver_5_5_3_ProductRules`; native: `pl-iommu-required` |
-| 5.5.5 | Code measurement. Release profile: 5.2.11 (SEV-SNP: launch; TDX | `Ver_5_5_5_CodeMeasurement` |
-| 5.5.6 | Pins. When pinned registers (3.6.3) are given their platform MUST equal | `Ver_5_5_6_Pins` |
-| 5.5.7 | Release-profile TDX platform registers. Let shape be the code | not yet proved: stage 2 (TDX); native: `st1-shape-filter`, `t14-mrtd`, `t17-rtmr0` |
-| 5.5.8 | HOST_DATA and MRCONFIGID. Release profile: the SEV-SNP expected | `Ver_5_5_8_HostData` |
-| 5.5.9 | Completeness. Every register of the platform (SEV-SNP: launch; TDX | `Ver_5_5_9_Completeness` |
-| 5.5.10 | The *expected REPORT_DATA* is 5.1.5. Assembly uses the quote | `Ver_5_5_10_ExpectedReportData` |
+| 5.5.5 | Code measurement. Release profile: 5.2.11 (SEV-SNP: launch; TDX | `Ver_5_5_5_CodeMeasurement`, `Ver_5_5_5_TdxCodeMeasurement` |
+| 5.5.6 | Pins. When pinned registers (3.6.3) are given their platform MUST equal | `Ver_5_5_6_Pins`, `Ver_5_5_6_TdxPins` (TDX pinned registers are not an input yet: a launch pin under a TDX quote conflicts); test: `TdxGoldenVerify` |
+| 5.5.7 | Release-profile TDX platform registers. Let shape be the code | `Ver_5_5_7_PlatformRegisters`; test: `TdxGoldenPolicyCases`; native: `st1-shape-filter`, `t14-mrtd`, `t17-rtmr0` |
+| 5.5.8 | HOST_DATA and MRCONFIGID. Release profile: the SEV-SNP expected | `Ver_5_5_8_HostData`, `Ver_5_5_8_TdxMrConfigId` |
+| 5.5.9 | Completeness. Every register of the platform (SEV-SNP: launch; TDX | `Ver_5_5_9_Completeness`, `Ver_5_5_9_TdxCompleteness` |
+| 5.5.10 | The *expected REPORT_DATA* is 5.1.5. Assembly uses the quote | `Ver_5_5_10_ExpectedReportData`, `Ver_5_5_10_TdxExpectedReportData` |
 | 5.5.11 | The rules 5.5.12 to 5.5.24 apply to an SEV-SNP quote, in this order | informative: `ValidateSev` |
 | 5.5.12 | GUEST_SVN MUST be >= minimum_guest_svn (POLICY_FLOOR) | `Ver_5_5_12_GuestSvn`; native: `s2-guest-svn` |
 | 5.5.13 | Guest policy | informative: sub-rules |
@@ -371,13 +389,13 @@ annex and TDX, which stage 1 does not implement. `conformance/tools/check.py`
 | 5.5.22 | CHIP_ID MUST equal the VCEK HWID when it is 64 bytes, or its first 8 | `Ver_5_5_22_Hwid` |
 | 5.5.23 | Signer: AUTHOR_KEY_EN MUST be 0, ID_KEY_DIGEST and AUTHOR_KEY_DIGEST | `Ver_5_5_23_Signer`; native: `s16-id-key-digest` |
 | 5.5.24 | REPORT_ID and REPORT_ID_MA are not compared (7.2.4) | informative: not compared: `ValidateSev` never reads REPORT_ID |
-| 5.5.25 | The rules 5.5.27 to 5.5.32 apply to a TDX quote, in this order | not yet proved: stage 2 (TDX) |
-| 5.5.27 | The quote's QE vendor id MUST equal qe_vendor_id; MRSEAM | not yet proved: stage 2 (TDX); native: `t10-td-attributes`, `t11-td-debug`, `t12-xfam` |
-| 5.5.28 | MRTD, RTMR0, RTMR1, RTMR2 and RTMR3 MUST equal the expected | not yet proved: stage 2 (TDX); native: `t18-rtmr1`, `t18-rtmr2`, `t19-rtmr3` |
-| 5.5.29 | REPORTDATA MUST equal the expected REPORT_DATA | not yet proved: stage 2 (TDX); native: `t20-report-data` |
-| 5.5.30 | Every byte i of TEE_TCB_SVN MUST be >= byte i of | not yet proved: stage 2 (TDX); native: `t6-tee-tcb-svn` |
-| 5.5.31 | Fixed masks, with XFAM and TDATTRIBUTES read as LE64: XFAM MUST have | not yet proved: stage 2 (TDX) |
-| 5.5.32 | The evaluation number (5.4.23) MUST be >= | not yet proved: stage 2 (TDX); native: `t23-tcb-eval` |
+| 5.5.25 | The rules 5.5.27 to 5.5.32 apply to a TDX quote, in this order | `Ver_5_5_25_TdxOrder` |
+| 5.5.27 | The quote's QE vendor id MUST equal qe_vendor_id; MRSEAM | `Ver_5_5_27_TdxFields` (DEBUG refused whatever the policy says, NOTES 2); native: `t10-td-attributes`, `t11-td-debug`, `t12-xfam` |
+| 5.5.28 | MRTD, RTMR0, RTMR1, RTMR2 and RTMR3 MUST equal the expected | `Ver_5_5_28_TdxMeasurement`; native: `t18-rtmr1`, `t18-rtmr2`, `t19-rtmr3` |
+| 5.5.29 | REPORTDATA MUST equal the expected REPORT_DATA | `Ver_5_5_29_TdxReportData`; native: `t20-report-data` |
+| 5.5.30 | Every byte i of TEE_TCB_SVN MUST be >= byte i of | `Ver_5_5_30_TeeTcbSvnFloor`; native: `t6-tee-tcb-svn` |
+| 5.5.31 | Fixed masks, with XFAM and TDATTRIBUTES read as LE64: XFAM MUST have | `Ver_5_5_31_FixedMasks`; test: `TdxGoldenPolicyCases` |
+| 5.5.32 | The evaluation number (5.4.23) MUST be >= | `Ver_5_5_32_EvaluationFloor`; native: `t23-tcb-eval` |
 | 5.6.1 | There MUST be a crypto_material item with id tls and format | `Ver_5_6_1_TlsKey`; native: `e-missing-tls-key` |
 | 5.6.2 | There MUST be an item with id hpke and format | `Ver_5_6_2_HpkeKey`; native: `e-hpke-wrong-format` |
 | 5.6.3 | Both are bound to the hardware only through 5.1.4, 5.1.5 and 5.5.14 or | informative: no other binding exists in the core |
@@ -386,9 +404,9 @@ annex and TDX, which stage 1 does not implement. `conformance/tools/check.py`
 | 5.7.2 | A witness log time t (5.2.19) | informative: sub-rules |
 | 5.7.2.1 | t MUST satisfy t <= now + skew (FRESHNESS_FUTURE) | `Ver_5_7_2_1_WitnessNotFuture`; native: `fr2-future-skew` |
 | 5.7.2.2 | t MUST satisfy now - t <= maxAge (FRESHNESS_STALE). A time | `Ver_5_7_2_2_WitnessNotStale`; native: `fr2-stale` |
-| 5.7.3 | An approval time t (5.2.22) | not yet proved: stage 2 (config profile annex) |
-| 5.7.3.1 | t MUST satisfy t <= now + skew (FRESHNESS_FUTURE) | not yet proved: stage 2 (config profile annex) |
-| 5.7.3.2 | t MUST satisfy t >= now - maxAge (FRESHNESS_STALE) | not yet proved: stage 2 (config profile annex) |
+| 5.7.3 | An approval time t (5.2.22) | not yet proved: stage 3 (config profile annex) |
+| 5.7.3.1 | t MUST satisfy t <= now + skew (FRESHNESS_FUTURE) | not yet proved: stage 3 (config profile annex) |
+| 5.7.3.2 | t MUST satisfy t >= now - maxAge (FRESHNESS_STALE) | not yet proved: stage 3 (config profile annex) |
 | 5.7.4 | The freshness deadline is 5.2.35; it is derived from authenticated | `Ver_5_7_4_DeadlineFromWitnessedTimes` |
 | 5.7.5 | The *expiry* reported in 5.8.2 is min(freshness deadline, collateral deadline) | `Ver_5_7_5_Expiry` |
 | 5.7.6 | The document's nonce binding (5.1.3, 5.5.14, 5.5.29) is what proves | informative: `EnvelopeBound`, `Ver_5_5_14_ReportData` |
