@@ -5,8 +5,8 @@ verifier/fixtures-py, rebuilt when a source is newer), the Crypto trait is
 implemented here with `cryptography` (NOTES section 5: SHA-256/384, ECDSA over
 a digest, Ed25519, RSASSA-PSS SHA-384 salt 48), and RunStage's outcome is
 compared with the fixture's expectation: the pinned `error_code` and `cause`,
-else the layer of `tinfoil_code`, and the pinned outputs. TDX quote and full
-cases are skipped in stage 1. Exit 1 on any divergence.
+else the layer of `tinfoil_code`, and the pinned outputs. Exit 1 on any
+divergence.
 
     conformance/.venv/bin/python conformance/tools/verifier_run.py [--only id-substring] [-v]
 """
@@ -111,12 +111,6 @@ def anchor(a: dict) -> dict:
     return json.loads((VECTORS / "trust" / f"{a['ref']}.json").read_text()) if "ref" in a else a
 
 
-def skip_reason(fx: dict) -> str | None:
-    if "tdx" in fx["tags"] and fx["operation"] in ("v3-authenticate-quote", "verify-attestation-v3"):
-        return "TDX quote verification is stage 2"
-    return None
-
-
 def run_one(fx: dict, crypto, _dafny, VerifierMain, Std_Wrappers) -> tuple[str, dict]:
     inp = fx["inputs"]
     document = base64.b64decode(inp["document_json"])
@@ -154,8 +148,6 @@ def check(fx: dict, got: str, facts: dict) -> list[str]:
                 want = exp["outputs"][key]
                 want = want["registers"] if isinstance(want, dict) else want
                 have = facts.get(name)
-                if key == "code_measurement" and fx["operation"] == "verify-attestation-v3":
-                    have = have[:1] if have else have  # the full stage reports the expected register of the platform
                 if have != want:
                     problems.append(f"{key}: expected {want}, got {have}")
         return problems
@@ -195,11 +187,6 @@ def main() -> int:
         if a.only not in fx["id"]:
             continue
         stage = per_stage[fx["operation"]]
-        if (why := skip_reason(fx)):
-            stage["skipped"] += 1
-            if a.verbose:
-                print(f"skip {fx['id']}: {why}")
-            continue
         got, facts = run_one(fx, crypto, _dafny, VerifierMain, Std_Wrappers)
         problems = check(fx, got, facts)
         stage["run"] += 1
@@ -209,8 +196,8 @@ def main() -> int:
         if a.verbose or problems:
             print(f"{'ok  ' if not problems else 'FAIL'} {fx['id']}: {got}")
     for op, c in sorted(per_stage.items()):
-        print(f"{op:28} run {c['run']:3} divergences {c['divergences']:3} skipped {c['skipped']:3}")
-    print(f"{sum(c['run'] for c in per_stage.values())} fixtures run, {len(bad)} divergences, {sum(c['skipped'] for c in per_stage.values())} skipped")
+        print(f"{op:28} run {c['run']:3} divergences {c['divergences']:3}")
+    print(f"{sum(c['run'] for c in per_stage.values())} fixtures run, {len(bad)} divergences")
     return 1 if bad else 0
 
 

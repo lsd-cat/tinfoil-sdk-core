@@ -14,6 +14,9 @@ module VerifierMain {
   /** The outcome text of a result. */
   function Outcome<T>(r: Chk<T>): string { match r case Ok(_) => "ok" case Err(f) => FaultString(f) }
 
+  /** Registers as comma-separated lowercase hex, an unfixed one empty. */
+  function Regs(rs: seq<bytes>): string { if |rs| == 0 then "" else if |rs| == 1 then EncodeHex(rs[0]) else EncodeHex(rs[0]) + "," + Regs(rs[1..]) }
+
   /** One stage of a fixture: the outcome text and the facts as `name=value;...`. */
   method RunStage(c: Crypto, stage: string, document: bytes, nonce: Option<bytes>, repo: string, trust: Trust, now: int) returns (outcome: string, facts: string)
   {
@@ -24,8 +27,7 @@ module VerifierMain {
       var r := Verify(c, document, nonce.value, trust, policy, now);
       match r {
         case Success(o) =>
-          var m := EncodeHex(o.expectedMeasurement);
-          return "ok", "code_digest=" + EncodeHex(o.code.digest) + ";code_measurement=" + m + ";enclave_measurement=" + EncodeHex(o.enclaveMeasurement)
+          return "ok", "code_digest=" + EncodeHex(o.code.digest) + ";code_measurement=" + Regs(o.codeMeasurement) + ";enclave_measurement=" + Regs(o.enclaveMeasurement)
                        + ";tls_public_key_fp=" + EncodeHex(o.tlsKey) + ";hpke_public_key=" + EncodeHex(o.hpkeKey);
         case Failure(f) => return FaultString(f), "";
       }
@@ -48,10 +50,15 @@ module VerifierMain {
       return Outcome(r), "";
     }
     if stage == "v3-authenticate-quote" {
-      var r: Chk<Quote>;
-      if doc.cpuFormat == SevFormat { r := AuthenticateSev(c, doc, trust, now); } else { r := AuthenticateTdx(c, doc, trust, now); }
-      if r.Err? { return Outcome(r), ""; }
-      return "ok", "enclave_measurement=" + EncodeHex(r.value.report.measurement);
+      if doc.cpuFormat == SevFormat {
+        var r := AuthenticateSev(c, doc, trust, now);
+        if r.Err? { return Outcome(r), ""; }
+        return "ok", "enclave_measurement=" + EncodeHex(r.value.report.measurement);
+      }
+      if doc.cpuFormat != TdxFormat { return "INTERNAL: cpu_evidence.format: not a known platform", ""; }
+      var t := AuthenticateTdx(c, doc, trust, now);
+      if t.Err? { return Outcome(t), ""; }
+      return "ok", "enclave_measurement=" + Regs(Registers(t.value.quote));
     }
     return "INVALID_INPUT: unknown stage " + stage, "";
   }

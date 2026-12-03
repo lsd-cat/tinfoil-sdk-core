@@ -4,9 +4,11 @@
 // provenance layer over Sigstore.Verify (5.2.1 to 5.2.19 with 5.7), the SEV-SNP
 // quote layer (5.3) with its own X.509 subset (3.8.4 to 3.8.6) over Kit.Der,
 // policy assembly and validation (5.5), the channel keys (5.6) and the outputs
-// (5.8). The config profile annex (5.2.20 to 5.2.35) and TDX (5.4) are stage 2:
-// a config-profile document fails 3.6.2 under a repository pin, a TDX quote is
-// INTERNAL. The native surface is Crypto, the Sigstore trait plus RSASSA-PSS.
+// (5.8). Stage 2 adds the TDX quote layer (5.4, 5.5.25 to 5.5.32) over the same
+// X.509 subset, following tinfoil-go where the text leaves a choice. The config
+// profile annex (5.2.20 to 5.2.35) is stage 3: a config-profile document fails
+// 3.6.2 under a repository pin. The native surface is Crypto, the Sigstore trait
+// plus RSASSA-PSS.
 // Verify is the entry point; its postcondition Proves states what a Success
 // proves. verifier/rules.dfy pins the rules, verifier/tests.dfy drives the
 // fixtures; neither is translated.
@@ -2441,11 +2443,973 @@ module Verifier {
     return Ok(Quote(rp, product, tcbs, vcekTcb, hwid, deadline));
   }
 
-  /** 5.4: the TDX quote layer is stage 2; a TDX document is rejected at the quote layer (5.0.4). */
-  method AuthenticateTdx(c: Crypto, doc: Doc, trust: Trust, now: int) returns (r: Chk<Quote>)
-    ensures r.Err?
+  // ---------------------------------------------------------------------------
+  // SPEC 5.4: the TDX quote. Where the text and tinfoil-go (go-tdx-guest v0.3.1)
+  // differ the core follows Go; NOTES section 2 records each deviation.
+
+  /** 5.4.2: the minimum quote length. */
+  const TdxMinLen: nat := 0x3FC
+  /** 5.4.2, 5.4.18: the signed part of the quote, header and TD body. */
+  const TdxSignedLen: nat := 632
+  /** 5.4.3.1: the TEE type of a TDX quote. */
+  const TeeTdx: nat := 0x81
+  /** 5.4.13.5, 5.4.18: the P-256 group order. */
+  const P256Order: nat := 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+  /** The Intel subject CNs of 5.4.7.2 and 5.4.11; the Processor CA as Go accepts it. */
+  const CnPck := "Intel SGX PCK Certificate"
+  const CnPlatformCa := "Intel SGX PCK Platform CA"
+  const CnProcessorCa := "Intel SGX PCK Processor CA"
+  const CnIntelRoot := "Intel SGX Root CA"
+  const CnTcbSigning := "Intel SGX TCB Signing"
+  /** 5.4.9: the SGX extension arc. */
+  const SgxArc := "1.2.840.113741.1.13.1"
+  /** cRLDistributionPoints. */
+  const OidCdp := "2.5.29.31"
+  /** 5.4.10: the PCS bases. */
+  const PcsTdx := "https://api.trustedservices.intel.com/tdx/certification/v4/"
+  const PcsSgx := "https://api.trustedservices.intel.com/sgx/certification/v4/"
+  /** 5.4.14, 5.4.15: the TCB statuses. */
+  const TcbStatuses: seq<string> := ["UpToDate", "SWHardeningNeeded", "ConfigurationNeeded", "ConfigurationAndSWHardeningNeeded", "OutOfDate", "OutOfDateConfigurationNeeded", "Revoked"]
+  /** DER of the OIDs id-ecPublicKey and prime256v1 (5.4.18). */
+  const OidEcPublicKeyDer: bytes := [0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01]
+  const OidP256Der: bytes := [0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07]
+
+  /** The TD report body (5.4.4). */
+  datatype TdBody = TdBody(teeTcbSvn: bytes, mrSeam: bytes, mrSignerSeam: bytes, seamAttributes: bytes, tdAttributes: bytes, xfam: bytes, mrTd: bytes,
+                           mrConfigId: bytes, mrOwner: bytes, mrOwnerConfig: bytes, rtmrs: seq<bytes>, reportData: bytes)
+
+  /** 5.4.4: the body read at offset 48. */
+  function ReadTdBody(b: bytes): (body: TdBody)
+    requires |b| >= TdxSignedLen
+    ensures |body.teeTcbSvn| == 16 && |body.seamAttributes| == 8 && |body.tdAttributes| == 8 && |body.xfam| == 8 && |body.mrTd| == 48 && |body.rtmrs| == 4 && |body.reportData| == 64
   {
-    return Fail(Internal, "TDX quote verification is not implemented in stage 1");
+    var o := 48;
+    TdBody(b[o .. o + 0x10], b[o + 0x10 .. o + 0x40], b[o + 0x40 .. o + 0x70], b[o + 0x70 .. o + 0x78], b[o + 0x78 .. o + 0x80], b[o + 0x80 .. o + 0x88], b[o + 0x88 .. o + 0xB8],
+           b[o + 0xB8 .. o + 0xE8], b[o + 0xE8 .. o + 0x118], b[o + 0x118 .. o + 0x148],
+           [b[o + 0x148 .. o + 0x178], b[o + 0x178 .. o + 0x1A8], b[o + 0x1A8 .. o + 0x1D8], b[o + 0x1D8 .. o + 0x208]], b[o + 0x208 .. o + 0x248])
+  }
+
+  /** The SGX REPORT body of the QE (5.4.6); MISCSELECT kept as its four bytes. */
+  datatype QeReport = QeReport(cpuSvn: bytes, miscSelect: bytes, attributes: bytes, mrEnclave: bytes, mrSigner: bytes, isvProdId: nat, isvSvn: nat, reportData: bytes)
+
+  /** 5.4.6: the QE report read at its own offsets. */
+  function ReadQeReport(b: bytes): (qe: QeReport)
+    requires |b| == 384
+    ensures |qe.miscSelect| == 4 && |qe.attributes| == 16 && |qe.mrSigner| == 32 && |qe.reportData| == 64
+  {
+    QeReport(b[0 .. 0x10], b[0x10 .. 0x14], b[0x30 .. 0x40], b[0x40 .. 0x60], b[0x80 .. 0xA0], LE(b, 0x100, 2), LE(b, 0x102, 2), b[0x140 .. 0x180])
+  }
+
+  /** A parsed TDX quote (5.4.2 to 5.4.6): the header's QE vendor id, the TD body and the signature data members. */
+  datatype TdxQuote = TdxQuote(qeVendorId: bytes, body: TdBody, signature: bytes, attestationKey: bytes, qeReportBytes: bytes, qeReport: QeReport,
+                               qeReportSignature: bytes, qeAuthData: bytes, pckChain: bytes)
+
+  /** 5.4.2 to 5.4.6: a version-4 TDX quote at the table's offsets. */
+  function ParseTdxQuote(b: bytes): (r: Chk<TdxQuote>)
+    ensures r.Err? ==> r.fault.code == QuoteInvalid || r.fault.code == QuoteUnsupported
+    ensures r.Ok? ==> |b| >= TdxMinLen && r.value.body == ReadTdBody(b) && r.value.qeVendorId == b[12 .. 28] && |r.value.qeVendorId| == 16
+                      && |r.value.signature| == 64 && |r.value.attestationKey| == 64 && |r.value.qeReportBytes| == 384 && r.value.qeReport == ReadQeReport(r.value.qeReportBytes)
+  {
+    if |b| < TdxMinLen then Fail(QuoteInvalid, "quote: below 1020 bytes")
+    else if LE(b, 0, 2) != 4 || LE(b, 2, 2) != 2 || LE(b, 4, 4) != TeeTdx then Fail(QuoteUnsupported, "quote: not version 4, ECDSA P-256, TDX")
+    else if !IsZero(b, 8, 12) then Fail(QuoteInvalid, "quote: reserved header bytes set")
+    else
+      var n := LE(b, TdxSignedLen, 4);
+      if n > |b| - 636 then Fail(QuoteInvalid, "quote: signature data length past the end")
+      else if !IsZero(b, 636 + n, |b|) then Fail(QuoteInvalid, "quote: non-zero extra bytes")
+      else
+        var s := b[636 .. 636 + n];
+        if |s| < 134 then Fail(QuoteInvalid, "signature data: too short")
+        else if LE(s, 128, 2) != 6 then Fail(QuoteInvalid, "signature data: certification data type is not 6")
+        else if LE(s, 130, 4) != |s| - 134 then Fail(QuoteInvalid, "signature data: certification data size")
+        else if |s| < 584 then Fail(QuoteInvalid, "QE report certification data: too short")
+        else
+          var a := LE(s, 582, 2);
+          if |s| < 584 + a + 6 then Fail(QuoteInvalid, "QE authentication data: past the end")
+          else if LE(s, 584 + a, 2) != 5 then Fail(QuoteInvalid, "certification data type is not 5")
+          else if LE(s, 584 + a + 2, 4) != |s| - (584 + a + 6) then Fail(QuoteInvalid, "PCK chain size")
+          else Ok(TdxQuote(b[12 .. 28], ReadTdBody(b), s[0 .. 64], s[64 .. 128], s[134 .. 518], ReadQeReport(s[134 .. 518]), s[518 .. 582], s[584 .. 584 + a], s[584 + a + 6 ..]))
+  }
+
+  // --- 4.3, 5.4.7 to 5.4.9: the Intel certificates ------------------------------
+
+  /** The subject CN of a certificate, "" when absent. */
+  function SubjectCn(c: XCert): string
+  {
+    match NameAttrs(c.subject, QuoteCollateralInvalid) { case Ok(a) => (match AttrValue(a, OidCn) case Some(v) => v case None => "") case Err(_) => "" }
+  }
+
+  /** 5.4.7.2, 5.4.11 (and Go's validateCertificate): ecdsa-with-SHA256 under a P-256 key with the subject CN. */
+  function IntelCert(der: bytes, cn: string, code: VerCode): (r: Chk<XCert>)
+    ensures r.Err? ==> r.fault.code == code
+    ensures r.Ok? ==> ParseCert(der, code) == Ok(r.value) && r.value.alg == XEcdsa256 && r.value.spki.kind == Sigstore.P256 && SubjectCn(r.value) == cn
+  {
+    var c :- ParseCert(der, code);
+    if c.alg != XEcdsa256 then Fail(code, "Intel certificate: not ecdsa-with-SHA256")
+    else if c.spki.kind != Sigstore.P256 then Fail(code, "Intel certificate: key not P-256")
+    else if SubjectCn(c) != cn then Fail(code, "Intel certificate: subject CN is not " + cn)
+    else Ok(c)
+  }
+
+  /** 5.4.7.1: the chain bytes without one trailing NUL. */
+  function TrimNul(b: bytes): bytes { if |b| > 0 && b[|b| - 1] == 0 then b[.. |b| - 1] else b }
+
+  /** 5.4.7: the PCK leaf, its CA (Platform, or Processor as Go accepts) and the root block. */
+  function PckChain(chainBytes: bytes): (r: Chk<(XCert, XCert, XCert)>)
+    ensures r.Err? ==> r.fault.code == QuoteInvalid || r.fault.code == QuoteCollateralInvalid
+    ensures r.Ok? ==> SubjectCn(r.value.0) == CnPck && (SubjectCn(r.value.1) == CnPlatformCa || SubjectCn(r.value.1) == CnProcessorCa) && SubjectCn(r.value.2) == CnIntelRoot
+  {
+    match PemBlocks(TrimNul(chainBytes)) {
+      case None => Fail(QuoteInvalid, "PCK chain: not PEM")
+      case Some(blocks) =>
+        if |blocks| != 3 then Fail(QuoteInvalid, "PCK chain: not exactly three CERTIFICATE blocks")
+        else
+          var leaf :- IntelCert(blocks[0], CnPck, QuoteCollateralInvalid);
+          var platform := IntelCert(blocks[1], CnPlatformCa, QuoteCollateralInvalid);
+          var ca :- (if platform.Ok? then platform else IntelCert(blocks[1], CnProcessorCa, QuoteCollateralInvalid));
+          var root :- IntelCert(blocks[2], CnIntelRoot, QuoteCollateralInvalid);
+          Ok((leaf, ca, root))
+    }
+  }
+
+  /** 4.3: the trusted Intel root from the trust material. */
+  function IntelRoot(trust: Trust): (r: Chk<XCert>)
+    ensures r.Err? ==> r.fault.code == InvalidInput
+  {
+    match PemBlocks(trust.intelRootPem) {
+      case Some(blocks) => if |blocks| != 1 then Fail(InvalidInput, "trust: the Intel root is not one PEM block") else ParseCert(blocks[0], InvalidInput)
+      case None => Fail(InvalidInput, "trust: the Intel root is not PEM")
+    }
+  }
+
+  /** 5.4.8.3, 5.4.13.2: keyUsage, when present, includes digitalSignature or nonRepudiation. */
+  function SigningUsage(c: XCert, code: VerCode): (r: Chk<()>)
+    ensures r.Err? ==> r.fault.code == code
+  {
+    var ku :- KeyUsageByte(c.exts, code);
+    if ku.Some? && ku.value / 64 % 4 == 0 then Fail(code, "keyUsage: neither digitalSignature nor nonRepudiation") else Ok(())
+  }
+
+  /** The PCK extensions (5.4.9): PPID, the sixteen CPU SVN components, PCESVN, CPUSVN, PCEID, FMSPC. */
+  datatype PckExt = PckExt(ppid: bytes, cpu: seq<nat>, pcesvn: nat, cpusvn: bytes, pceid: bytes, fmspc: bytes)
+
+  /** One SEQUENCE { OID, value } pair. */
+  function OidPair(b: bytes, n: Der.Node): (r: Chk<(string, Der.Node)>)
+    requires Der.Valid(b, n)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+    ensures r.Ok? ==> Der.Valid(b, r.value.1)
+  {
+    var ks :- SeqOf(b, n, QuoteCollateralInvalid);
+    if |ks| != 2 then Fail(QuoteCollateralInvalid, "SGX extension: a pair is not two elements")
+    else var oid :- Oid(b, ks[0], QuoteCollateralInvalid); Ok((oid, ks[1]))
+  }
+
+  /** The (OID, value node) pairs of a SEQUENCE of pairs. */
+  function OidPairs(b: bytes, n: Der.Node): (r: Chk<seq<(string, Der.Node)>>)
+    requires Der.Valid(b, n)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+    ensures r.Ok? ==> forall k :: 0 <= k < |r.value| ==> Der.Valid(b, r.value[k].1)
+  {
+    var ks :- SeqOf(b, n, QuoteCollateralInvalid);
+    Collect(seq(|ks|, i requires 0 <= i < |ks| => OidPair(b, ks[i])))
+  }
+
+  /** Holds when no OID repeats. */
+  predicate DistinctOids(ps: seq<(string, Der.Node)>) { forall i, j :: 0 <= i < j < |ps| ==> ps[i].0 != ps[j].0 }
+
+  /** The value node at an OID, when present. */
+  function PairNode(b: bytes, ps: seq<(string, Der.Node)>, oid: string): (r: Option<Der.Node>)
+    requires forall k :: 0 <= k < |ps| ==> Der.Valid(b, ps[k].1)
+    ensures r.Some? ==> Der.Valid(b, r.value)
+  {
+    if |ps| == 0 then None else if ps[0].0 == oid then Some(ps[0].1) else PairNode(b, ps[1..], oid)
+  }
+
+  /** 5.4.9: the OCTET STRING of n bytes at an OID. */
+  function OctetOf(b: bytes, ps: seq<(string, Der.Node)>, oid: string, n: nat, what: string): (r: Chk<bytes>)
+    requires forall k :: 0 <= k < |ps| ==> Der.Valid(b, ps[k].1)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+    ensures r.Ok? ==> |r.value| == n
+  {
+    match PairNode(b, ps, oid) {
+      case None => Fail(QuoteCollateralInvalid, "SGX extension: " + what + " missing")
+      case Some(node) =>
+        if node.tag != Der.OctetString then Fail(QuoteCollateralInvalid, "SGX extension: " + what + " not an OCTET STRING")
+        else if |Der.Content(b, node)| != n then Fail(QuoteCollateralInvalid, "SGX extension: " + what + " not " + Der.NatString(n) + " bytes")
+        else Ok(Der.Content(b, node))
+    }
+  }
+
+  /** 5.4.9: the INTEGER 0..max at an OID. */
+  function IntOf(b: bytes, ps: seq<(string, Der.Node)>, oid: string, max: nat, what: string): (r: Chk<nat>)
+    requires forall k :: 0 <= k < |ps| ==> Der.Valid(b, ps[k].1)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+    ensures r.Ok? ==> r.value <= max
+  {
+    match PairNode(b, ps, oid) {
+      case None => Fail(QuoteCollateralInvalid, "SGX extension: " + what + " missing")
+      case Some(node) =>
+        var v := Der.IntegerNat(b, node);
+        if v.Failure? then Fail(QuoteCollateralInvalid, "SGX extension: " + what + ": " + v.error)
+        else if v.value > max then Fail(QuoteCollateralInvalid, "SGX extension: " + what + " above " + Der.NatString(max))
+        else Ok(v.value)
+    }
+  }
+
+  /** 5.4.9: the SGX extension of the PCK leaf; six extensions in all, as Go requires. */
+  function ReadPckExts(leaf: XCert): (r: Chk<PckExt>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+    ensures r.Ok? ==> |r.value.ppid| == 16 && |r.value.cpu| == 16 && |r.value.fmspc| == 6 && |r.value.pceid| == 2 && |r.value.cpusvn| == 16 && r.value.pcesvn <= 65535
+  {
+    if |leaf.exts| != 6 then Fail(QuoteCollateralInvalid, "PCK certificate: not six extensions")
+    else match Sigstore.FindExt(leaf.exts, SgxArc) {
+      case None => Fail(QuoteCollateralInvalid, "PCK certificate: no SGX extension")
+      case Some(e) =>
+        var b := e.value;
+        var top :- Open(b, QuoteCollateralInvalid);
+        var ps :- OidPairs(b, top);
+        if !DistinctOids(ps) then Fail(QuoteCollateralInvalid, "SGX extension: a repeated OID")
+        else
+          var ppid :- OctetOf(b, ps, SgxArc + ".1", 16, "PPID");
+          var pceid :- OctetOf(b, ps, SgxArc + ".3", 2, "PCEID");
+          var fmspc :- OctetOf(b, ps, SgxArc + ".4", 6, "FMSPC");
+          match PairNode(b, ps, SgxArc + ".2") {
+            case None => Fail(QuoteCollateralInvalid, "SGX extension: TCB missing")
+            case Some(tcbNode) =>
+              var tps :- OidPairs(b, tcbNode);
+              if |tps| != 18 || !DistinctOids(tps) then Fail(QuoteCollateralInvalid, "SGX extension: TCB is not eighteen distinct pairs")
+              else
+                var cpu :- Collect(seq(16, i requires 0 <= i < 16 => IntOf(b, tps, SgxArc + ".2." + Der.NatString(i + 1), 255, "TCB component")));
+                var pcesvn :- IntOf(b, tps, SgxArc + ".2.17", 65535, "PCESVN");
+                var cpusvn :- OctetOf(b, tps, SgxArc + ".2.18", 16, "CPUSVN");
+                Ok(PckExt(ppid, cpu, pcesvn, cpusvn, pceid, fmspc))
+          }
+    }
+  }
+
+  /** 4.3.1, 5.4.10: the URIs of a certificate's cRLDistributionPoints, in order (malformed points contribute none). */
+  function Cdps(c: XCert): seq<string>
+  {
+    match Sigstore.FindExt(c.exts, OidCdp) {
+      case None => []
+      case Some(e) =>
+        var b := e.value;
+        match Der.Open(b) {
+          case Failure(_) => []
+          case Success(top) => match Der.Children(b, top) { case Failure(_) => [] case Success(dps) => Flatten(seq(|dps|, i requires 0 <= i < |dps| => DpUris(b, dps[i]))) }
+        }
+    }
+  }
+
+  /** A GeneralName as its URI when it is a uniformResourceIdentifier [6] in ASCII, else none (a function, not a match in the comprehension: the Python backend). */
+  function UriOf(b: bytes, gn: Der.Node): seq<string>
+    requires Der.Valid(b, gn)
+  {
+    if gn.tag != Der.ContextTag(6, false) then [] else match Der.AsciiString(Der.Content(b, gn)) { case Some(s) => [s] case None => [] }
+  }
+
+  /** The URIs of one DistributionPoint: distributionPoint [0] fullName [0] GeneralNames with uniformResourceIdentifier [6]. */
+  function DpUris(b: bytes, dp: Der.Node): seq<string>
+    requires Der.Valid(b, dp)
+  {
+    match Der.Children(b, dp) {
+      case Failure(_) => []
+      case Success(ks) =>
+        if |ks| == 0 || ks[0].tag != Der.ContextTag(0, true) then []
+        else match Der.Children(b, ks[0]) {
+          case Failure(_) => []
+          case Success(ns) =>
+            if |ns| != 1 || ns[0].tag != Der.ContextTag(0, true) then []
+            else match Der.Children(b, ns[0]) {
+              case Failure(_) => []
+              case Success(gns) => Flatten(seq(|gns|, i requires 0 <= i < |gns| => UriOf(b, gns[i])))
+            }
+        }
+    }
+  }
+
+  // --- 5.4.1, 5.4.10, 5.4.11: the captured PCS responses -----------------------
+
+  /** One captured PCS response (3.4.4): the URL, the headers as (name, values) pairs and the body, when given. */
+  datatype Response = Response(url: string, headers: seq<(string, seq<string>)>, body: Option<bytes>)
+
+  /** One header member as (name, values). */
+  function ReadHeader(m: (string, Value)): (r: Chk<(string, seq<string>)>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+  {
+    // shortcut: a separate function, not a match inside the comprehension, which Dafny's Python backend miscompiles; fold back when the backend is fixed
+    match m.1 {
+      case JArray(vs) => if forall j :: 0 <= j < |vs| ==> vs[j].JString? then Ok((m.0, seq(|vs|, j requires 0 <= j < |vs| => vs[j].s))) else Fail(QuoteCollateralInvalid, "headers: a value is not a string")
+      case _ => Fail(QuoteCollateralInvalid, "headers: not an array of strings")
+    }
+  }
+
+  /** A headers object as (name, values) pairs. */
+  function ReadHeaders(ms: Members): (r: Chk<seq<(string, seq<string>)>>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+  {
+    Collect(seq(|ms|, i requires 0 <= i < |ms| => ReadHeader(ms[i])))
+  }
+
+  /** One response object; a missing url never matches. */
+  function ReadResponse(v: Value): (r: Chk<Response>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+  {
+    if !v.JObject? then Fail(QuoteCollateralInvalid, "responses: not an object")
+    else
+      var ms := v.members;
+      var url :- OptStr(ms, "url", QuoteCollateralInvalid);
+      var hs :- OptObj(ms, "headers", QuoteCollateralInvalid);
+      var headers :- (if hs.Some? then ReadHeaders(hs.value) else Ok([]));
+      var body :- OptB64(ms, "body_base64", QuoteCollateralInvalid);
+      Ok(Response(if url.Some? then url.value else "", headers, body))
+  }
+
+  /** 5.4.1, 3.4.4: the responses of the first intel-pcs/v1 entry serving the CPU. */
+  function TdxInputs(doc: Doc): (r: Chk<seq<Response>>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralMissing || r.fault.code == QuoteCollateralInvalid
+  {
+    match FindEntry(doc.entries, "endorsement", "intel-pcs/v1", true) {
+      case None => Fail(QuoteCollateralMissing, "no intel-pcs/v1 entry serving the CPU")
+      case Some(e) =>
+        var rs :- Arr(e.data, "responses", QuoteCollateralInvalid);
+        Collect(seq(|rs|, i requires 0 <= i < |rs| => ReadResponse(rs[i])))
+    }
+  }
+
+  /** The pieces of s split at c. */
+  function Split(s: string, c: char): seq<string>
+    decreases |s|
+  {
+    match IndexOf(s, c) { case None => [s] case Some(i) => [s[..i]] + Split(s[i + 1..], c) }
+  }
+
+  /** 5.4.10: the query parameters other than tcbEvaluationDataNumber, lowercased. */
+  function KeptParams(ps: seq<string>): seq<string>
+  {
+    if |ps| == 0 then [] else (if StartsWith(ps[0], "tcbEvaluationDataNumber=") || ps[0] == "tcbEvaluationDataNumber" then [] else [Sigstore.Lower(ps[0])]) + KeptParams(ps[1..])
+  }
+
+  /** 5.4.10: the collateral key: the lowercased URL before `?` and its kept parameters as a multiset (order-free, as sorting them). */
+  function CollateralKey(url: string): (string, multiset<string>)
+  {
+    match IndexOf(url, '?') {
+      case None => (Sigstore.Lower(url), multiset{})
+      case Some(i) => (Sigstore.Lower(url[..i]), multiset(KeptParams(Split(url[i + 1..], '&'))))
+    }
+  }
+
+  /** 5.4.10: the last response whose key equals the URL's. */
+  function Lookup(rs: seq<Response>, url: string): Option<Response>
+  {
+    if |rs| == 0 then None
+    else if CollateralKey(rs[|rs| - 1].url) == CollateralKey(url) then Some(rs[|rs| - 1]) else Lookup(rs[..|rs| - 1], url)
+  }
+
+  /** Holds when a response carries a non-empty body. */
+  predicate HasBody(resp: Response) { resp.body.Some? && |resp.body.value| > 0 }
+
+  /** 5.4.10: a required response with a non-empty body. */
+  function Required(rs: seq<Response>, url: string, what: string): (r: Chk<Response>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+    ensures r.Ok? ==> HasBody(r.value)
+  {
+    match Lookup(rs, url) {
+      case None => Fail(QuoteCollateralInvalid, what + ": no captured response")
+      case Some(resp) => if !HasBody(resp) then Fail(QuoteCollateralInvalid, what + ": body_base64 absent or empty") else Ok(resp)
+    }
+  }
+
+  /** 5.4.10: the root CA CRL at the first distribution point URI with a (non-empty) response. */
+  function RootCrlResponse(rs: seq<Response>, uris: seq<string>): (r: Chk<Response>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+    ensures r.Ok? ==> HasBody(r.value)
+  {
+    if |uris| == 0 then Fail(QuoteCollateralInvalid, "root CA CRL: no captured response at a distribution point of the root")
+    else match Lookup(rs, uris[0]) { case Some(resp) => if HasBody(resp) then Ok(resp) else RootCrlResponse(rs, uris[1..]) case None => RootCrlResponse(rs, uris[1..]) }
+  }
+
+  /** 5.4.11: the values of every header of the name, compared case-insensitively. */
+  function HeaderValues(hs: seq<(string, seq<string>)>, name: string): seq<seq<string>>
+  {
+    if |hs| == 0 then [] else (if Sigstore.Lower(hs[0].0) == Sigstore.Lower(name) then [hs[0].1] else []) + HeaderValues(hs[1..], name)
+  }
+
+  /** 5.4.11: exactly one header of the name with exactly one non-empty value. */
+  function HeaderValue(hs: seq<(string, seq<string>)>, name: string): (r: Chk<string>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+  {
+    var vs := HeaderValues(hs, name);
+    if |vs| != 1 then Fail(QuoteCollateralInvalid, name + ": not exactly one header")
+    else if |vs[0]| != 1 || vs[0][0] == "" then Fail(QuoteCollateralInvalid, name + ": not exactly one non-empty value")
+    else Ok(vs[0][0])
+  }
+
+  /** 5.4.11: URL percent-decoding with `+` as space, over ASCII. */
+  function PercentDecode(s: string): (r: Chk<bytes>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+    decreases |s|
+  {
+    if |s| == 0 then Ok([])
+    else if s[0] == '%' then
+      (if |s| < 3 || HexDigitValue(s[1]).None? || HexDigitValue(s[2]).None? then Fail(QuoteCollateralInvalid, "issuer chain: malformed percent escape")
+       else var rest :- PercentDecode(s[3..]); Ok([HexDigitValue(s[1]).value * 16 + HexDigitValue(s[2]).value] + rest))
+    else if s[0] as int >= 128 then Fail(QuoteCollateralInvalid, "issuer chain: not ASCII")
+    else var rest :- PercentDecode(s[1..]); Ok([(if s[0] == '+' then 32 else s[0] as int) as uint8] + rest)
+  }
+
+  /** 5.4.11: the two certificates of an issuer-chain header; with a signing CN the first MUST carry it and the second is the Intel root. */
+  function IssuerChain(resp: Response, name: string, signingCn: Option<string>): (r: Chk<(XCert, XCert)>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+  {
+    var v :- HeaderValue(resp.headers, name);
+    var text :- PercentDecode(v);
+    match PemBlocks(text) {
+      case None => Fail(QuoteCollateralInvalid, name + ": not PEM")
+      case Some(blocks) =>
+        if |blocks| != 2 then Fail(QuoteCollateralInvalid, name + ": not exactly two CERTIFICATE blocks")
+        else
+          var signing :- (if signingCn.Some? then IntelCert(blocks[0], signingCn.value, QuoteCollateralInvalid) else ParseCert(blocks[0], QuoteCollateralInvalid));
+          var root :- (if signingCn.Some? then IntelCert(blocks[1], CnIntelRoot, QuoteCollateralInvalid) else ParseCert(blocks[1], QuoteCollateralInvalid));
+          Ok((signing, root))
+    }
+  }
+
+  /** The collateral of 5.4.10 to 5.4.12.1: the statement responses with their issuer chains, the PCK CRL chain and both CRLs parsed. */
+  datatype Coll = Coll(tcb: Response, tcbChain: (XCert, XCert), qe: Response, qeChain: (XCert, XCert), crlChain: (XCert, XCert), pckCrl: Crl, rootCrl: Crl)
+
+  /** 5.4.10 to 5.4.12.1: the collateral located by key, its issuer chains and CRLs parsed. */
+  function Collateral(rs: seq<Response>, fmspc: bytes, ca: string, cdps: seq<string>): (r: Chk<Coll>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+    ensures r.Ok? ==> HasBody(r.value.tcb) && HasBody(r.value.qe)
+  {
+    var tcb :- Required(rs, PcsTdx + "tcb?fmspc=" + EncodeHex(fmspc), "TCB info");
+    var qe :- Required(rs, PcsTdx + "qe/identity", "QE identity");
+    var pckCrlResp :- Required(rs, PcsSgx + "pckcrl?ca=" + ca + "&encoding=der", "PCK CRL");
+    var rootCrlResp :- RootCrlResponse(rs, cdps);
+    var tcbChain :- IssuerChain(tcb, "Tcb-Info-Issuer-Chain", Some(CnTcbSigning));
+    var qeChain :- IssuerChain(qe, "Sgx-Enclave-Identity-Issuer-Chain", Some(CnTcbSigning));
+    var crlChain :- IssuerChain(pckCrlResp, "Sgx-Pck-Crl-Issuer-Chain", None);
+    var pckCrl :- ParseCrl(pckCrlResp.body.value, QuoteCollateralInvalid);
+    var rootCrl :- ParseCrl(rootCrlResp.body.value, QuoteCollateralInvalid);
+    Ok(Coll(tcb, tcbChain, qe, qeChain, crlChain, pckCrl, rootCrl))
+  }
+
+  // --- 5.4.13 to 5.4.15: the statements ------------------------------------------
+
+  /** The span of the value of the member named name inside a JSON object text, as the strict reader scans it. */
+  function MemberSpan(s: string, name: string): (r: Option<(nat, nat)>)
+    ensures r.Some? ==> r.value.0 <= r.value.1 <= |s|
+  {
+    var i := SkipWs(s, 0);
+    if i >= |s| || s[i] != '{' then None else SpanFrom(s, SkipWs(s, i + 1), name)
+  }
+
+  /** The member scanner of MemberSpan from a member's opening quote. */
+  function SpanFrom(s: string, i: nat, name: string): (r: Option<(nat, nat)>)
+    requires i <= |s|
+    ensures r.Some? ==> r.value.0 <= r.value.1 <= |s|
+    decreases |s| - i
+  {
+    if i >= |s| || s[i] != '"' then None
+    else match ParseString(s, i + 1, []) {
+      case None => None
+      case Some((key, j)) =>
+        var k := SkipWs(s, j);
+        if k >= |s| || s[k] != ':' then None
+        else
+          var v := SkipWs(s, k + 1);
+          match ParseValue(s, v, 1) {
+            case None => None
+            case Some((_, e)) =>
+              if key == name then Some((v, e))
+              else var n := SkipWs(s, e); if n < |s| && s[n] == ',' then SpanFrom(s, SkipWs(s, n + 1), name) else None
+          }
+    }
+  }
+
+  /** Hex of either case of n bytes (5.4.13.1, 5.4.14, 5.4.15). */
+  function HexAny(s: string, n: nat, what: string): (r: Chk<bytes>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+    ensures r.Ok? ==> |r.value| == n
+  {
+    match DecodeHex(s) { case Some(b) => if |b| == n then Ok(b) else Fail(QuoteCollateralInvalid, what + ": not " + Der.NatString(n) + " bytes") case None => Fail(QuoteCollateralInvalid, what + ": not hex") }
+  }
+
+  /** A required hex member of either case. */
+  function HexMember(ms: Members, name: string, n: nat): (r: Chk<bytes>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+    ensures r.Ok? ==> |r.value| == n
+  {
+    var s :- Str(ms, name, QuoteCollateralInvalid); HexAny(s, n, name)
+  }
+
+  /** A required RFC 3339 instant member. */
+  function TimeMember(ms: Members, name: string): (r: Chk<Sigstore.Instant>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+  {
+    var s :- Str(ms, name, QuoteCollateralInvalid);
+    match Sigstore.ParseTimestamp(s) { case Some(t) => Ok(t) case None => Fail(QuoteCollateralInvalid, name + ": not an RFC 3339 instant") }
+  }
+
+  /** 5.4.14: tcbStatus is one of the seven strings. */
+  function StatusMember(ms: Members): (r: Chk<string>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+    ensures r.Ok? ==> r.value in TcbStatuses
+  {
+    var s :- Str(ms, "tcbStatus", QuoteCollateralInvalid);
+    if s in TcbStatuses then Ok(s) else Fail(QuoteCollateralInvalid, "tcbStatus: unknown status " + s)
+  }
+
+  /** advisoryIDs, when present, is an array of strings (Go's []string). */
+  function OptAdvisories(ms: Members): (r: Chk<()>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+  {
+    match Member(ms, "advisoryIDs") {
+      case None => Ok(())
+      case Some(JArray(vs)) => if forall j :: 0 <= j < |vs| ==> vs[j].JString? then Ok(()) else Fail(QuoteCollateralInvalid, "advisoryIDs: not strings")
+      case Some(_) => Fail(QuoteCollateralInvalid, "advisoryIDs: not an array")
+    }
+  }
+
+  /** 5.4.14: the svn of one `{ "svn": 0..255 }` component. */
+  function ComponentOf(v: Value): (r: Chk<nat>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+    ensures r.Ok? ==> r.value <= 255
+  {
+    if v.JObject? then (var n :- IntIn(v.members, "svn", 0, 255, QuoteCollateralInvalid); Ok(n as nat)) else Fail(QuoteCollateralInvalid, "tcbcomponents: not an object")
+  }
+
+  /** 5.4.14: the svn of each component. */
+  function Components(vs: seq<Value>): (r: Chk<seq<nat>>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+    ensures r.Ok? ==> |r.value| == |vs|
+  {
+    Collect(seq(|vs|, i requires 0 <= i < |vs| => ComponentOf(vs[i])))
+  }
+
+  /** A TCB level of the TCB info (5.4.14). */
+  datatype TcbLevel = TcbLevel(sgx: seq<nat>, pcesvn: nat, tdx: seq<nat>, status: string)
+
+  /** 5.4.14: one element of tcbLevels. */
+  function ParseTcbLevel(v: Value): (r: Chk<TcbLevel>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+  {
+    var code := QuoteCollateralInvalid;
+    if !v.JObject? then Fail(code, "tcbLevels: not an object")
+    else
+      var ms := v.members;
+      var tcb :- Obj(ms, "tcb", code);
+      var sgxArr :- ReqArr(tcb, "sgxtcbcomponents", code);
+      var sgx :- Components(sgxArr);
+      var tdxArr :- ReqArr(tcb, "tdxtcbcomponents", code);
+      var tdx :- Components(tdxArr);
+      var pce :- IntIn(tcb, "pcesvn", 0, 65535, code);
+      var _ :- Str(ms, "tcbDate", code);
+      var st :- StatusMember(ms);
+      var _ :- OptAdvisories(ms);
+      Ok(TcbLevel(sgx, pce as nat, tdx, st))
+  }
+
+  /** A level keyed by ISVSVN (5.4.14 module identities, 5.4.15). */
+  datatype IsvLevel = IsvLevel(isvsvn: nat, status: string)
+
+  /** 5.4.14, 5.4.15: one `{ "tcb": { "isvsvn" }, "tcbDate", "tcbStatus", "advisoryIDs"? }` element. */
+  function ParseIsvLevel(v: Value): (r: Chk<IsvLevel>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+  {
+    var code := QuoteCollateralInvalid;
+    if !v.JObject? then Fail(code, "tcbLevels: not an object")
+    else
+      var ms := v.members;
+      var tcb :- Obj(ms, "tcb", code);
+      var svn :- IntIn(tcb, "isvsvn", 0, 0xFFFF_FFFF, code);
+      var _ :- Str(ms, "tcbDate", code);
+      var st :- StatusMember(ms);
+      var _ :- OptAdvisories(ms);
+      Ok(IsvLevel(svn as nat, st))
+  }
+
+  /** A TDX module identity (5.4.14): its id and levels (mrsigner and attributes are validated, not matched: Go). */
+  datatype ModuleIdentity = ModuleIdentity(id: string, levels: seq<IsvLevel>)
+
+  /** 5.4.14: one element of tdxModuleIdentities. */
+  function ParseModuleIdentity(v: Value): (r: Chk<ModuleIdentity>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+  {
+    var code := QuoteCollateralInvalid;
+    if !v.JObject? then Fail(code, "tdxModuleIdentities: not an object")
+    else
+      var ms := v.members;
+      var id :- Str(ms, "id", code);
+      var _ :- HexMember(ms, "mrsigner", 48);
+      var _ :- HexMember(ms, "attributes", 8);
+      var _ :- HexMember(ms, "attributesMask", 8);
+      var lvls :- ReqArr(ms, "tcbLevels", code);
+      var levels :- Collect(seq(|lvls|, i requires 0 <= i < |lvls| => ParseIsvLevel(lvls[i])));
+      Ok(ModuleIdentity(id, levels))
+  }
+
+  /** The TCB info (5.4.14): fmspc and pceId as written (compared as text, Go), the window, the module and the levels. */
+  datatype TcbInfo = TcbInfo(fmspc: string, pceId: string, evalNumber: nat, issue: Sigstore.Instant, next: Sigstore.Instant,
+                             moduleMrsigner: bytes, moduleAttributes: bytes, moduleMask: bytes, modules: seq<ModuleIdentity>, levels: seq<TcbLevel>)
+
+  /** 5.4.14: the tcbInfo object. */
+  function ParseTcbInfo(ms: Members): (r: Chk<TcbInfo>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+    ensures r.Ok? ==> |r.value.levels| > 0 && |r.value.moduleMrsigner| == 48 && |r.value.moduleAttributes| == 8 && |r.value.moduleMask| == 8
+  {
+    var code := QuoteCollateralInvalid;
+    var id :- Str(ms, "id", code);
+    if id != "TDX" then Fail(code, "tcbInfo.id is not TDX")
+    else
+      var _ :- IntIn(ms, "version", 3, 3, code);
+      var issue :- TimeMember(ms, "issueDate");
+      var next :- TimeMember(ms, "nextUpdate");
+      var fmspc :- Str(ms, "fmspc", code);
+      var _ :- HexAny(fmspc, 6, "fmspc");
+      var pceId :- Str(ms, "pceId", code);
+      var _ :- HexAny(pceId, 2, "pceId");
+      var _ :- OptIntIn(ms, "tcbType", 0, 0, code);
+      var eval :- IntIn(ms, "tcbEvaluationDataNumber", 0, Sigstore.Int64Max, code);
+      var tdxModule :- Obj(ms, "tdxModule", code);
+      var mrsigner :- HexMember(tdxModule, "mrsigner", 48);
+      var attrs :- HexMember(tdxModule, "attributes", 8);
+      var mask :- HexMember(tdxModule, "attributesMask", 8);
+      var mods :- Arr(ms, "tdxModuleIdentities", code);
+      var modules :- Collect(seq(|mods|, i requires 0 <= i < |mods| => ParseModuleIdentity(mods[i])));
+      var lvls :- ReqArr(ms, "tcbLevels", code);
+      var levels :- Collect(seq(|lvls|, i requires 0 <= i < |lvls| => ParseTcbLevel(lvls[i])));
+      if |levels| == 0 then Fail(code, "tcbLevels: empty")
+      else Ok(TcbInfo(fmspc, pceId, eval as nat, issue, next, mrsigner, attrs, mask, modules, levels))
+  }
+
+  /** The QE identity (5.4.15). */
+  datatype QeIdentity = QeIdentity(evalNumber: nat, issue: Sigstore.Instant, next: Sigstore.Instant, miscselect: bytes, miscselectMask: bytes,
+                                   attributes: bytes, attributesMask: bytes, mrsigner: bytes, isvprodid: nat, levels: seq<IsvLevel>)
+
+  /** 5.4.15: the enclaveIdentity object. */
+  function ParseQeIdentity(ms: Members): (r: Chk<QeIdentity>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+    ensures r.Ok? ==> |r.value.levels| > 0 && |r.value.miscselect| == 4 && |r.value.miscselectMask| == 4 && |r.value.attributes| == 16 && |r.value.attributesMask| == 16 && |r.value.mrsigner| == 32
+  {
+    var code := QuoteCollateralInvalid;
+    var id :- Str(ms, "id", code);
+    if id != "TD_QE" then Fail(code, "enclaveIdentity.id is not TD_QE")
+    else
+      var _ :- IntIn(ms, "version", 2, 2, code);
+      var issue :- TimeMember(ms, "issueDate");
+      var next :- TimeMember(ms, "nextUpdate");
+      var eval :- IntIn(ms, "tcbEvaluationDataNumber", 0, Sigstore.Int64Max, code);
+      var misc :- HexMember(ms, "miscselect", 4);
+      var miscMask :- HexMember(ms, "miscselectMask", 4);
+      var attrs :- HexMember(ms, "attributes", 16);
+      var attrsMask :- HexMember(ms, "attributesMask", 16);
+      var mrsigner :- HexMember(ms, "mrsigner", 32);
+      var prodid :- IntIn(ms, "isvprodid", 0, 65535, code);
+      var lvls :- ReqArr(ms, "tcbLevels", code);
+      var levels :- Collect(seq(|lvls|, i requires 0 <= i < |lvls| => ParseIsvLevel(lvls[i])));
+      if |levels| == 0 then Fail(code, "tcbLevels: empty")
+      else Ok(QeIdentity(eval as nat, issue, next, misc, miscMask, attrs, attrsMask, mrsigner, prodid as nat, levels))
+  }
+
+  /** 5.4.13.1: a statement body as the member's object, the member's exact bytes and the 64-byte signature. */
+  function StatementParts(body: bytes, member: string): (r: Chk<(Members, bytes, bytes)>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+    ensures r.Ok? ==> |r.value.2| == 64
+  {
+    var ms :- ParseObj(body, QuoteCollateralInvalid, member + " response");
+    if |ms| != 2 || !Has(ms, member) || !Has(ms, "signature") then Fail(QuoteCollateralInvalid, member + " response: not exactly the statement and signature members")
+    else
+      var inner :- Obj(ms, member, QuoteCollateralInvalid);
+      var sigHex :- Str(ms, "signature", QuoteCollateralInvalid);
+      var sig :- HexAny(sigHex, 64, "signature");
+      // shortcut: the member's bytes are taken from the ASCII text, so a body with non-ASCII bytes is refused; lift when a PCS body ever carries one
+      match Der.AsciiString(body) {
+        case None => Fail(QuoteCollateralInvalid, member + " response: not ASCII")
+        case Some(s) => match MemberSpan(s, member) { case None => Fail(QuoteCollateralInvalid, member + ": value not found") case Some((i, j)) => Ok((inner, AsciiBytes(s[i .. j]), sig)) }
+      }
+  }
+
+  /** The parsed statements (5.4.14, 5.4.15) with their signed bytes and signatures. */
+  datatype Stmts = Stmts(tcb: TcbInfo, tcbSigned: bytes, tcbSig: bytes, qe: QeIdentity, qeSigned: bytes, qeSig: bytes)
+
+  /** 5.4.13.1, 5.4.14, 5.4.15: both statements of the collateral. */
+  function Statements(coll: Coll): (r: Chk<Stmts>)
+    ensures r.Err? ==> r.fault.code == QuoteCollateralInvalid
+    ensures r.Ok? ==> |r.value.tcbSig| == 64 && |r.value.qeSig| == 64
+  {
+    if coll.tcb.body.None? || coll.qe.body.None? then Fail(QuoteCollateralInvalid, "statement: no body")
+    else
+      var (tcbMs, tcbSigned, tcbSig) :- StatementParts(coll.tcb.body.value, "tcbInfo");
+      var tcb :- ParseTcbInfo(tcbMs);
+      var (qeMs, qeSigned, qeSig) :- StatementParts(coll.qe.body.value, "enclaveIdentity");
+      var qe :- ParseQeIdentity(qeMs);
+      Ok(Stmts(tcb, tcbSigned, tcbSig, qe, qeSigned, qeSig))
+  }
+
+  /** 5.4.17: now lies inside [issueDate, nextUpdate]. */
+  predicate StatementWindow(issue: Sigstore.Instant, next: Sigstore.Instant, now: int) { Sigstore.Leq(issue, Sigstore.Secs(now)) && Sigstore.Leq(Sigstore.Secs(now), next) }
+
+  // --- 5.4.18 to 5.4.22: signatures and the TCB -----------------------------------
+
+  /** 5.4.13.5, 5.4.18: a raw `r || s` P-256 signature as a DER Ecdsa-Sig-Value; None when r or s is 0 or not below the order. */
+  function RawSig(sig: bytes): Option<bytes>
+  {
+    if |sig| != 64 then None
+    else
+      var r, s := Der.BE(sig, 0, 32), Der.BE(sig, 32, 32);
+      if 0 < r < P256Order && 0 < s < P256Order then Some(EcdsaSigDer(r, s)) else None
+  }
+
+  /** 5.4.18: the SPKI of an uncompressed P-256 point `x || y`; whether it lies on the curve is the native verify's refusal. */
+  function P256Spki(point: bytes): bytes
+  {
+    Sigstore.Tlv(Der.Sequence, Sigstore.Tlv(Der.Sequence, OidEcPublicKeyDer + OidP256Der) + Sigstore.Tlv(Der.BitString, [0, 4] + point))
+  }
+
+  /** Bytewise AND of two sequences of one length. */
+  function AndBytes(a: bytes, b: bytes): bytes
+    requires |a| == |b|
+  {
+    seq(|a|, i requires 0 <= i < |a| => ((a[i] as bv8) & (b[i] as bv8)) as uint8)
+  }
+
+  /** 5.4.20: a level matches the PCK components, PCESVN and TEE_TCB_SVN, the latter from index 2 when tee[1] > 0 (go-tdx-guest). */
+  predicate LevelMatches(l: TcbLevel, cpu: seq<nat>, pce: nat, tee: bytes)
+  {
+    |cpu| == 16 && |tee| == 16 && |l.sgx| == 16 && |l.tdx| == 16
+    && (forall i :: 0 <= i < 16 ==> cpu[i] >= l.sgx[i]) && pce >= l.pcesvn
+    && (var from := if tee[1] > 0 then 2 else 0; forall i :: from <= i < 16 ==> tee[i] as nat >= l.tdx[i])
+  }
+
+  /** 5.4.20: the first matching level. */
+  function PlatformLevel(levels: seq<TcbLevel>, cpu: seq<nat>, pce: nat, tee: bytes): Option<TcbLevel>
+  {
+    if |levels| == 0 then None else if LevelMatches(levels[0], cpu, pce, tee) then Some(levels[0]) else PlatformLevel(levels[1..], cpu, pce, tee)
+  }
+
+  /** 5.4.20, 5.4.22: the first level with isvsvn <= svn. */
+  function IsvLevelOf(levels: seq<IsvLevel>, svn: nat): Option<IsvLevel>
+  {
+    if |levels| == 0 then None else if levels[0].isvsvn <= svn then Some(levels[0]) else IsvLevelOf(levels[1..], svn)
+  }
+
+  /** 5.4.20: the first module identity of an id. */
+  function ModuleOf(mods: seq<ModuleIdentity>, id: string): Option<ModuleIdentity>
+  {
+    if |mods| == 0 then None else if mods[0].id == id then Some(mods[0]) else ModuleOf(mods[1..], id)
+  }
+
+  /** 5.4.20 (go-tdx-guest): the module identity id, `TDX_` then the lowercase hex of tee[1]. */
+  function ModuleId(tee: bytes): string requires |tee| == 16 { "TDX_" + EncodeHex([tee[1]]) }
+
+  /** 5.4.20, 5.4.21: the module level's status when tee[1] > 0: matched by id and ISVSVN alone (Go). */
+  function CheckModule(info: TcbInfo, tee: bytes): (r: Chk<()>)
+    requires |tee| == 16
+    ensures r.Err? ==> r.fault.code == QuoteTcbStatus
+  {
+    if tee[1] == 0 then Ok(())
+    else match ModuleOf(info.modules, ModuleId(tee)) {
+      case None => Fail(QuoteTcbStatus, "no TDX module identity " + ModuleId(tee))
+      case Some(m) => match IsvLevelOf(m.levels, tee[0] as nat) {
+        case None => Fail(QuoteTcbStatus, "no TDX module TCB level at or below the ISVSVN")
+        case Some(ml) => if ml.status != "UpToDate" then Fail(QuoteTcbStatus, "TDX module TCB status is " + ml.status) else Ok(())
+      }
+    }
+  }
+
+  /** 5.4.19 to 5.4.21: the TD body and the PCK TCB against the TCB info (FMSPC and PCEID compared as Go does, lowercase hex to the text). */
+  function CheckTdBody(body: TdBody, ext: PckExt, info: TcbInfo): (r: Chk<()>)
+    ensures r.Err? ==> r.fault.code == QuoteTcbStatus
+    ensures r.Ok? ==> |body.teeTcbSvn| == 16 && PlatformLevel(info.levels, ext.cpu, ext.pcesvn, body.teeTcbSvn).Some? && PlatformLevel(info.levels, ext.cpu, ext.pcesvn, body.teeTcbSvn).value.status == "UpToDate"
+  {
+    if EncodeHex(ext.fmspc) != info.fmspc then Fail(QuoteTcbStatus, "FMSPC differs from the TCB info's")
+    else if EncodeHex(ext.pceid) != info.pceId then Fail(QuoteTcbStatus, "PCEID differs from the TCB info's")
+    else if body.mrSignerSeam != info.moduleMrsigner then Fail(QuoteTcbStatus, "MRSIGNERSEAM differs from tdxModule.mrsigner")
+    else if |body.seamAttributes| != |info.moduleMask| || AndBytes(body.seamAttributes, info.moduleMask) != info.moduleAttributes then Fail(QuoteTcbStatus, "SEAMATTRIBUTES differ from tdxModule.attributes under the mask")
+    else if |body.teeTcbSvn| != 16 then Fail(QuoteTcbStatus, "TEE_TCB_SVN is not 16 bytes")
+    else match PlatformLevel(info.levels, ext.cpu, ext.pcesvn, body.teeTcbSvn) {
+      case None => Fail(QuoteTcbStatus, "no matching TCB level")
+      case Some(level) =>
+        var _ :- CheckModule(info, body.teeTcbSvn);
+        if level.status != "UpToDate" then Fail(QuoteTcbStatus, "TCB status is " + level.status) else Ok(())
+    }
+  }
+
+  /** 5.4.22: the QE report against the QE identity. */
+  function CheckQeReport(qe: QeReport, id: QeIdentity): (r: Chk<()>)
+    ensures r.Err? ==> r.fault.code == QuoteTcbStatus
+    ensures r.Ok? ==> qe.mrSigner == id.mrsigner && qe.isvProdId == id.isvprodid && IsvLevelOf(id.levels, qe.isvSvn).Some? && IsvLevelOf(id.levels, qe.isvSvn).value.status == "UpToDate"
+  {
+    if |qe.miscSelect| != |id.miscselectMask| || AndBytes(qe.miscSelect, id.miscselectMask) != id.miscselect then Fail(QuoteTcbStatus, "MISCSELECT differs from the QE identity's under the mask")
+    else if |qe.attributes| != |id.attributesMask| || AndBytes(qe.attributes, id.attributesMask) != id.attributes then Fail(QuoteTcbStatus, "ATTRIBUTES differ from the QE identity's under the mask")
+    else if qe.mrSigner != id.mrsigner then Fail(QuoteTcbStatus, "MRSIGNER differs from the QE identity's")
+    else if qe.isvProdId != id.isvprodid then Fail(QuoteTcbStatus, "ISVPRODID differs from the QE identity's")
+    else match IsvLevelOf(id.levels, qe.isvSvn) {
+      case None => Fail(QuoteTcbStatus, "no QE TCB level at or below ISVSVN")
+      case Some(l) => if l.status != "UpToDate" then Fail(QuoteTcbStatus, "QE TCB status is " + l.status) else Ok(())
+    }
+  }
+
+  // --- 5.4 whole ------------------------------------------------------------------
+
+  /** The authenticated TDX quote (5.4.24): the parsed quote, the platform identity (5.4.9), the evaluation number (5.4.23) and the collateral deadline (4.6.3). */
+  datatype TdxAuth = TdxAuth(quote: TdxQuote, identity: string, evalNumber: nat, deadline: int)
+
+  /** 5.4.24: the five registers of a TDX quote, MRTD then RTMR0 to RTMR3. */
+  function Registers(q: TdxQuote): seq<bytes> { [q.body.mrTd] + q.body.rtmrs }
+
+  /** 5.4.10: the PCK CRL `ca` parameter from the PCK CA's CN (Go). */
+  function CaName(ca: XCert): string { if SubjectCn(ca) == CnProcessorCa then "processor" else "platform" }
+
+  /** 4.6.3: the earliest notAfter of a non-empty chain. */
+  function ChainNotAfter(chain: seq<XCert>): int
+    requires |chain| > 0
+  {
+    if |chain| == 1 then chain[0].notAfter else Min(chain[0].notAfter, ChainNotAfter(chain[1..]))
+  }
+
+  /** The seconds of an instant, rounded down. */
+  function SecsOf(t: Sigstore.Instant): int { t.sec }
+
+  /** 4.6.3 (as Go): the collateral deadline over every chain certificate, both CRLs and both statements. */
+  function TdxDeadline(leaf: XCert, ca: XCert, root: XCert, coll: Coll, st: Stmts): int
+  {
+    Min(Min(Min(ChainNotAfter([leaf, ca, root]), ChainNotAfter([coll.tcbChain.0, coll.tcbChain.1])), Min(ChainNotAfter([coll.qeChain.0, coll.qeChain.1]), ChainNotAfter([coll.crlChain.0, coll.crlChain.1]))),
+        Min(Min(coll.rootCrl.nextUpdate, coll.pckCrl.nextUpdate), Min(SecsOf(st.tcb.next), SecsOf(st.qe.next))))
+  }
+
+  /** What the TDX quote layer proves: the quote parsed, the PCK chain to the trusted Intel root at now with the collateral located and its CRLs and statement chains verified, the QE report under the PCK leaf endorsing the attestation key, the quote signature under that key, and the TCB info and QE identity accepting the body and the QE. */
+  ghost predicate TdxProven(c: Crypto, doc: Doc, trust: Trust, now: int, t: TdxAuth)
+    reads c
+  {
+    && doc.cpuFormat == TdxFormat
+    && ParseTdxQuote(doc.quote) == Ok(t.quote)
+    && IntelRoot(trust).Ok? && PckChain(t.quote.pckChain).Ok?
+    && var anchor := IntelRoot(trust).value;
+    && var (leaf, ca, root) := PckChain(t.quote.pckChain).value;
+    && ChainOk(c, [leaf, ca, root], anchor, now) && SigningUsage(leaf, QuoteCollateralInvalid).Ok?
+    && ReadPckExts(leaf).Ok? && t.identity == EncodeHex(ReadPckExts(leaf).value.ppid)
+    && var ext := ReadPckExts(leaf).value;
+    && TdxInputs(doc).Ok? && Collateral(TdxInputs(doc).value, ext.fmspc, CaName(ca), Cdps(anchor)).Ok?
+    && var coll := Collateral(TdxInputs(doc).value, ext.fmspc, CaName(ca), Cdps(anchor)).value;
+    && CrlIssuerOk(coll.rootCrl, anchor, QuoteCollateralInvalid).Ok? && CrlSigned(c, coll.rootCrl, anchor) && CrlWindow(coll.rootCrl, now) && !Revoked(coll.rootCrl, ca.serial)
+    && CrlIssuerOk(coll.pckCrl, ca, QuoteCollateralInvalid).Ok? && CrlSigned(c, coll.pckCrl, ca) && CrlWindow(coll.pckCrl, now) && !Revoked(coll.pckCrl, leaf.serial)
+    && now <= coll.crlChain.0.notAfter && now <= coll.crlChain.1.notAfter
+    && Statements(coll).Ok?
+    && var st := Statements(coll).value;
+    && ChainOk(c, [coll.tcbChain.0, coll.tcbChain.1], anchor, now) && !Revoked(coll.rootCrl, coll.tcbChain.0.serial)
+    && RawSig(st.tcbSig).Some? && c.EcdsaOk(coll.tcbChain.0.spki.der, c.Sha256Of(st.tcbSigned), RawSig(st.tcbSig).value)
+    && ChainOk(c, [coll.qeChain.0, coll.qeChain.1], anchor, now) && !Revoked(coll.rootCrl, coll.qeChain.0.serial)
+    && RawSig(st.qeSig).Some? && c.EcdsaOk(coll.qeChain.0.spki.der, c.Sha256Of(st.qeSigned), RawSig(st.qeSig).value)
+    && StatementWindow(st.tcb.issue, st.tcb.next, now) && StatementWindow(st.qe.issue, st.qe.next, now)
+    && RawSig(t.quote.qeReportSignature).Some? && c.EcdsaOk(leaf.spki.der, c.Sha256Of(t.quote.qeReportBytes), RawSig(t.quote.qeReportSignature).value)
+    && t.quote.qeReport.reportData == c.Sha256Of(t.quote.attestationKey + t.quote.qeAuthData) + Zeros(32)
+    && RawSig(t.quote.signature).Some? && c.EcdsaOk(P256Spki(t.quote.attestationKey), c.Sha256Of(doc.quote[.. TdxSignedLen]), RawSig(t.quote.signature).value)
+    && CheckTdBody(t.quote.body, ext, st.tcb).Ok? && CheckQeReport(t.quote.qeReport, st.qe).Ok?
+    && t.evalNumber == Min(st.tcb.evalNumber, st.qe.evalNumber) && t.deadline == TdxDeadline(leaf, ca, root, coll, st)
+  }
+
+  /** 5.4.13.2 to 5.4.13.5: one statement's chain, revocation and signature. */
+  method VerifyStatement(c: Crypto, chain: (XCert, XCert), anchor: XCert, rootCrl: Crl, signed: bytes, sig: bytes, now: int) returns (r: Chk<()>)
+    ensures r.Ok? ==> ChainOk(c, [chain.0, chain.1], anchor, now) && !Revoked(rootCrl, chain.0.serial) && RawSig(sig).Some? && c.EcdsaOk(chain.0.spki.der, c.Sha256Of(signed), RawSig(sig).value)
+    ensures r.Err? ==> Layer(r.fault.code) == "quote"
+  {
+    var chainOk := VerifyChain(c, [chain.0, chain.1], anchor, now);
+    if chainOk.Err? { return Err(chainOk.fault); }
+    var usage := SigningUsage(chain.0, QuoteChainInvalid);
+    if usage.Err? { return Err(usage.fault); }
+    if Revoked(rootCrl, chain.0.serial) { return Fail(QuoteRevoked, "the statement signing certificate is revoked"); }
+    var der := RawSig(sig);
+    if der.None? { return Fail(QuoteSignatureInvalid, "statement signature: r or s out of range"); }
+    var d := c.Sha256(signed);
+    var ok := c.VerifyEcdsa(chain.0.spki.der, d, der.value);
+    if !ok { return Fail(QuoteSignatureInvalid, "statement signature does not verify under the signing certificate"); }
+    return Ok(());
+  }
+
+  /** 5.4: the TDX quote layer. */
+  method {:isolate_assertions} AuthenticateTdx(c: Crypto, doc: Doc, trust: Trust, now: int) returns (r: Chk<TdxAuth>)
+    requires doc.cpuFormat == TdxFormat
+    ensures r.Ok? ==> TdxProven(c, doc, trust, now, r.value)
+    ensures r.Err? ==> Layer(r.fault.code) == "quote" || r.fault.code == InvalidInput
+  {
+    // 5.4.1
+    var inputs := TdxInputs(doc);
+    if inputs.Err? { return Err(inputs.fault); }
+    var rs := inputs.value;
+    // 5.4.2 to 5.4.6
+    var parsed := ParseTdxQuote(doc.quote);
+    if parsed.Err? { return Err(parsed.fault); }
+    var q := parsed.value;
+    // 4.3, 5.4.7
+    var anchorR := IntelRoot(trust);
+    if anchorR.Err? { return Err(anchorR.fault); }
+    var anchor := anchorR.value;
+    var chainR := PckChain(q.pckChain);
+    if chainR.Err? { return Err(chainR.fault); }
+    var (leaf, ca, root) := chainR.value;
+    // 5.4.8
+    var chainOk := VerifyChain(c, [leaf, ca, root], anchor, now);
+    if chainOk.Err? { return Err(chainOk.fault); }
+    var usage := SigningUsage(leaf, QuoteCollateralInvalid);
+    if usage.Err? { return Err(usage.fault); }
+    // 5.4.9
+    var extR := ReadPckExts(leaf);
+    if extR.Err? { return Err(extR.fault); }
+    var ext := extR.value;
+    // 5.4.10, 5.4.11, 5.4.12.1
+    var collR := Collateral(rs, ext.fmspc, CaName(ca), Cdps(anchor));
+    if collR.Err? { return Err(collR.fault); }
+    var coll := collR.value;
+    // 5.4.12
+    var rootIssuer := CrlIssuerOk(coll.rootCrl, anchor, QuoteCollateralInvalid);
+    if rootIssuer.Err? { return Err(rootIssuer.fault); }
+    var rootSigned := VerifyCrlSignature(c, coll.rootCrl, anchor);
+    if !rootSigned { return Fail(QuoteCollateralInvalid, "root CA CRL: the signature does not verify under the Intel root"); }
+    var pckIssuer := CrlIssuerOk(coll.pckCrl, ca, QuoteCollateralInvalid);
+    if pckIssuer.Err? { return Err(pckIssuer.fault); }
+    var pckSigned := VerifyCrlSignature(c, coll.pckCrl, ca);
+    if !pckSigned { return Fail(QuoteCollateralInvalid, "PCK CRL: the signature does not verify under the PCK CA"); }
+    if !CrlWindow(coll.rootCrl, now) { return Fail(QuoteCollateralExpired, "root CA CRL: now is outside [thisUpdate, nextUpdate]"); }
+    if !CrlWindow(coll.pckCrl, now) { return Fail(QuoteCollateralExpired, "PCK CRL: now is outside [thisUpdate, nextUpdate]"); }
+    if Revoked(coll.rootCrl, ca.serial) { return Fail(QuoteRevoked, "the PCK CA is revoked"); }
+    if Revoked(coll.pckCrl, leaf.serial) { return Fail(QuoteRevoked, "the PCK leaf is revoked"); }
+    // 5.4.11 as Go: the PCK CRL issuer chain is not expired at now
+    if now > coll.crlChain.0.notAfter || now > coll.crlChain.1.notAfter { return Fail(QuoteCollateralExpired, "PCK CRL issuer chain: a certificate is expired at now"); }
+    // 5.4.13.1, 5.4.14, 5.4.15
+    var stR := Statements(coll);
+    if stR.Err? { return Err(stR.fault); }
+    var st := stR.value;
+    // 5.4.13.2 to 5.4.13.5
+    var tcbOk := VerifyStatement(c, coll.tcbChain, anchor, coll.rootCrl, st.tcbSigned, st.tcbSig, now);
+    if tcbOk.Err? { return Err(tcbOk.fault); }
+    var qeOk := VerifyStatement(c, coll.qeChain, anchor, coll.rootCrl, st.qeSigned, st.qeSig, now);
+    if qeOk.Err? { return Err(qeOk.fault); }
+    // 5.4.17
+    if !StatementWindow(st.tcb.issue, st.tcb.next, now) { return Fail(QuoteCollateralExpired, "TCB info: now is outside [issueDate, nextUpdate]"); }
+    if !StatementWindow(st.qe.issue, st.qe.next, now) { return Fail(QuoteCollateralExpired, "QE identity: now is outside [issueDate, nextUpdate]"); }
+    // 5.4.18
+    var qeSigDer := RawSig(q.qeReportSignature);
+    if qeSigDer.None? { return Fail(QuoteSignatureInvalid, "QE report signature: r or s out of range"); }
+    var qeDigest := c.Sha256(q.qeReportBytes);
+    var qeSigOk := c.VerifyEcdsa(leaf.spki.der, qeDigest, qeSigDer.value);
+    if !qeSigOk { return Fail(QuoteSignatureInvalid, "QE report signature does not verify under the PCK leaf"); }
+    var keyHash := c.Sha256(q.attestationKey + q.qeAuthData);
+    if q.qeReport.reportData != keyHash + Zeros(32) { return Fail(QuoteSignatureInvalid, "QE REPORTDATA does not bind the attestation key"); }
+    var sigDer := RawSig(q.signature);
+    if sigDer.None? { return Fail(QuoteSignatureInvalid, "quote signature: r or s out of range"); }
+    var digest := c.Sha256(doc.quote[.. TdxSignedLen]);
+    var sigOk := c.VerifyEcdsa(P256Spki(q.attestationKey), digest, sigDer.value);
+    if !sigOk { return Fail(QuoteSignatureInvalid, "quote signature does not verify under the attestation key"); }
+    // 5.4.19 to 5.4.22
+    var bodyOk := CheckTdBody(q.body, ext, st.tcb);
+    if bodyOk.Err? { return Err(bodyOk.fault); }
+    var qeReportOk := CheckQeReport(q.qeReport, st.qe);
+    if qeReportOk.Err? { return Err(qeReportOk.fault); }
+    // 5.4.23, 5.4.24, 4.6.3
+    return Ok(TdxAuth(q, EncodeHex(ext.ppid), Min(st.tcb.evalNumber, st.qe.evalNumber), TdxDeadline(leaf, ca, root, coll, st)));
   }
 
   // ---------------------------------------------------------------------------
@@ -2591,6 +3555,108 @@ module Verifier {
     else Ok(())
   }
 
+  // --- 5.5 for TDX: assembly and validation --------------------------------------
+
+  /** The expected state of a TDX quote (5.5.7 to 5.5.10): the policy block, the five registers, MRCONFIGID and REPORT_DATA. */
+  datatype ExpectedTdx = ExpectedTdx(tdx: TdxPolicy, registers: seq<bytes>, mrConfigId: bytes, reportData: bytes)
+
+  /** 5.5.7: a platform measurement's shape satisfies the code shape; gpus only when the measurement declares it. */
+  predicate ShapeMatches(m: MShape, s: Shape) { m.cpus == s.cpus && m.memoryMb == s.memoryMb && m.disks == s.disks && (m.gpus.Some? ==> m.gpus.value == s.gpus) }
+
+  /** 5.5.7: the measurements the policy names, in array order (every name is a key, 5.2.16). */
+  function Named(names: seq<string>, ms: seq<(string, Measurement)>): seq<Measurement>
+  {
+    if |names| == 0 then [] else (match Assoc(ms, names[0]) case Some(m) => [m] case None => []) + Named(names[1..], ms)
+  }
+
+  /** 5.5.7: the candidates, those whose shape satisfies the code shape. */
+  function Candidates(ms: seq<Measurement>, shape: Shape): seq<Measurement>
+  {
+    if |ms| == 0 then [] else (if ShapeMatches(ms[0].shape, shape) then [ms[0]] else []) + Candidates(ms[1..], shape)
+  }
+
+  /** 5.5.7: the first candidate carrying the quote's MRTD and RTMR0. */
+  function FirstMatching(cs: seq<Measurement>, mrtd: bytes, rtmr0: bytes): Option<Measurement>
+  {
+    if |cs| == 0 then None else if cs[0].mrtd == mrtd && cs[0].rtmr0 == rtmr0 then Some(cs[0]) else FirstMatching(cs[1..], mrtd, rtmr0)
+  }
+
+  /** 5.5.7: the resolved platform measurement. */
+  function ResolvePlatform(p: TdxPolicy, ms: seq<(string, Measurement)>, shape: Shape, mrtd: bytes, rtmr0: bytes): (r: Chk<Measurement>)
+    ensures r.Err? ==> r.fault.code == PolicyUnresolved
+    ensures r.Ok? ==> r.value.mrtd == mrtd && r.value.rtmr0 == rtmr0 && r.value in Candidates(Named(p.platformMeasurements, ms), shape)
+  {
+    var cs := Candidates(Named(p.platformMeasurements, ms), shape);
+    if |cs| == 0 then Fail(PolicyUnresolved, "no platform measurement matches the code shape")
+    else match FirstMatching(cs, mrtd, rtmr0) {
+      case None => Fail(PolicyUnresolved, "no candidate platform measurement carries the quote's MRTD and RTMR0")
+      case Some(m) => FirstMatchingIn(cs, mrtd, rtmr0); Ok(m)
+    }
+  }
+
+  /** FirstMatching returns an element of its input. */
+  lemma FirstMatchingIn(cs: seq<Measurement>, mrtd: bytes, rtmr0: bytes)
+    ensures FirstMatching(cs, mrtd, rtmr0).Some? ==> FirstMatching(cs, mrtd, rtmr0).value in cs && FirstMatching(cs, mrtd, rtmr0).value.mrtd == mrtd && FirstMatching(cs, mrtd, rtmr0).value.rtmr0 == rtmr0
+  {}
+
+  /** 5.5.2, 5.5.5 to 5.5.9 for TDX: the expected state under the endorsements and the code release; a pinned SEV-SNP launch is a platform conflict (5.5.6). */
+  function AssembleTdx(e: Endorsements, t: TdxAuth, code: CodeValues, pinnedLaunch: Option<bytes>, reportData: bytes): (r: Chk<ExpectedTdx>)
+    ensures r.Err? ==> Layer(r.fault.code) == "policy"
+    ensures r.Ok? ==> Assoc(e.machines, t.identity).Some? && Assoc(e.policies, Assoc(e.machines, t.identity).value) == Some(TdxBlock(r.value.tdx)) && pinnedLaunch.None?
+                      && |r.value.registers| == 5 && r.value.registers[0] == t.quote.body.mrTd && |t.quote.body.rtmrs| == 4 && r.value.registers[1] == t.quote.body.rtmrs[0]
+                      && r.value.registers[2] == code.rtmr1 && r.value.registers[3] == code.rtmr2 && r.value.registers[4] == Zeros(48)
+                      && r.value.mrConfigId == Zeros(48) && r.value.reportData == reportData
+  {
+    match Assoc(e.machines, t.identity) {
+      case None => Fail(PolicyNotEndorsed, "the machine is not in the endorsed machines")
+      case Some(name) =>
+        var block := Assoc(e.policies, name);
+        if block.None? || !block.value.TdxBlock? then Fail(PolicyPlatformMismatch, "the machine's policy is not tdx")
+        else if pinnedLaunch.Some? then Fail(PolicyPinConflict, "a pinned SEV-SNP launch register under a TDX quote")
+        else if |t.quote.body.rtmrs| != 4 then Fail(PolicyUnresolved, "the quote does not carry four RTMRs")
+        else
+          var p := block.value.tdx;
+          var m :- ResolvePlatform(p, e.measurements, code.shape, t.quote.body.mrTd, t.quote.body.rtmrs[0]);
+          Ok(ExpectedTdx(p, [m.mrtd, m.rtmr0, code.rtmr1, code.rtmr2, Zeros(48)], Zeros(48), reportData))
+    }
+  }
+
+  /** 5.5.31: XFAM bits that may be set. */
+  const XfamFixed0: nat := 0x0006DBE7
+  /** 5.5.31: XFAM bits that must be set. */
+  const XfamFixed1: nat := 0x3
+  /** 5.5.31: TDATTRIBUTES bits that may be set: 0, 28, 30, 63. */
+  const TdAttributesFixed0: nat := 0x8000_0000_5000_0001
+
+  /** `(have AND NOT mask) == 0` on the low 64 bits: no bit outside the mask (5.5.31). */
+  opaque predicate Within(have: nat, mask: nat) { (((have % TwoTo64) as bv64) & !((mask % TwoTo64) as bv64)) == 0 }
+
+  /** 5.5.30: every byte of a is at least the same byte of b. */
+  predicate SvnAtLeast(a: bytes, b: bytes) { |a| == |b| && forall i :: 0 <= i < |a| ==> a[i] >= b[i] }
+
+  /** 5.5.27 to 5.5.32, in order: the TDX quote against the expected state; a debuggable TD is refused whatever the policy says (tinfoil-go). */
+  function {:isolate_assertions} ValidateTdx(t: TdxAuth, e: ExpectedTdx): (r: Chk<()>)
+    ensures r.Err? ==> Layer(r.fault.code) == "policy"
+    ensures r.Ok? ==> t.quote.body.reportData == e.reportData && Registers(t.quote) == e.registers && t.evalNumber >= e.tdx.minTcbEval
+  {
+    var b, p := t.quote.body, e.tdx;
+    if t.quote.qeVendorId != p.qeVendorId then Fail(PolicyFieldMismatch, "QE vendor id differs from the policy")
+    else if b.mrSeam != p.mrSeam then Fail(PolicyFieldMismatch, "MRSEAM differs from the policy")
+    else if |b.tdAttributes| != 8 || |b.xfam| != 8 then Fail(PolicyFieldMismatch, "TDATTRIBUTES or XFAM not 8 bytes")
+    else if Bit(LE(b.tdAttributes, 0, 8), 0) then Fail(PolicyFieldMismatch, "TDATTRIBUTES: DEBUG set")
+    else if b.tdAttributes != p.tdAttributes then Fail(PolicyFieldMismatch, "TDATTRIBUTES differ from the policy")
+    else if b.xfam != p.xfam then Fail(PolicyFieldMismatch, "XFAM differs from the policy")
+    else if b.mrConfigId != e.mrConfigId then Fail(PolicyFieldMismatch, "MRCONFIGID differs from the expected MRCONFIGID")
+    else if b.mrOwner != Zeros(48) || b.mrOwnerConfig != Zeros(48) then Fail(PolicyFieldMismatch, "MROWNER or MROWNERCONFIG not zero")
+    else if Registers(t.quote) != e.registers then Fail(PolicyMeasurementMismatch, "a register differs from the expected measurement")
+    else if b.reportData != e.reportData then Fail(PolicyReportDataMismatch, "REPORTDATA differs from the expected REPORT_DATA")
+    else if !SvnAtLeast(b.teeTcbSvn, p.minTeeTcbSvn) then Fail(PolicyFloor, "TEE_TCB_SVN below minimum_tee_tcb_svn")
+    else if !Covers(LE(b.xfam, 0, 8), XfamFixed1) || !Within(LE(b.xfam, 0, 8), XfamFixed0) then Fail(PolicyFieldMismatch, "XFAM outside the fixed masks")
+    else if !Within(LE(b.tdAttributes, 0, 8), TdAttributesFixed0) then Fail(PolicyFieldMismatch, "TDATTRIBUTES outside the fixed mask")
+    else if t.evalNumber < p.minTcbEval then Fail(PolicyFloor, "tcbEvaluationDataNumber below the minimum")
+    else Ok(())
+  }
+
   // ---------------------------------------------------------------------------
   // SPEC 5.6 to 5.8: the channel keys, the expiry and the result.
 
@@ -2624,30 +3690,53 @@ module Verifier {
     }
   }
 
-  /** The result of a successful verification (5.8.1, 5.8.3). */
-  datatype Outcome = Outcome(platform: string, enclaveMeasurement: bytes, expectedMeasurement: bytes, codeMeasurement: bytes, items: seq<Item>,
+  /** The result of a successful verification (5.8.1, 5.8.3); measurements are register lists (SEV-SNP: the launch; TDX: MRTD, RTMR0 to RTMR3), an unfixed code register is empty. */
+  datatype Outcome = Outcome(platform: string, enclaveMeasurement: seq<bytes>, expectedMeasurement: seq<bytes>, codeMeasurement: seq<bytes>, items: seq<Item>,
                              tlsKey: bytes, hpkeKey: bytes, expiry: int, now: int, code: Artifact)
 
-  /** What a Success proves (7.1.1): a strict envelope bound to the nonce, every endorsement through the Sigstore core, the SEV-SNP report under a VCEK chaining to the product's ARK, REPORT_DATA equal to the nonce binding, the measurement equal to the report's and the release's, and the channel keys the document endorsed. */
+  /** The SEV-SNP case of Proves: the report under a VCEK chaining to the product's ARK, REPORT_DATA equal to the nonce binding, the measurement equal to the report's and the release's. */
+  ghost predicate SevCase(c: Crypto, doc: Doc, trust: Trust, policy: Policy, now: int, rd: bytes, prov: Prov, out: Outcome)
+    requires |prov.witnessed| > 0
+    reads c
+  {
+    exists q, exp ::
+      && SevProven(c, doc, trust, now, q)
+      && AssembleSev(prov.platform.endorsements, q, prov.code.values, policy.pinnedLaunch, rd) == Ok(exp)
+      && ValidateSev(q, exp).Ok?
+      && q.report.reportData == rd
+      && out.enclaveMeasurement == [q.report.measurement] && out.expectedMeasurement == [exp.launch] && out.codeMeasurement == [prov.code.values.launch]
+      && out.platform == "sev-snp" && out.expiry == Min(FreshnessDeadline(prov, MaxAgeOf(policy)), q.deadline)
+  }
+
+  /** The TDX case of Proves: the quote signature under an attestation key endorsed by a QE report signed under a PCK leaf that chains to the trusted Intel root, REPORTDATA equal to the nonce binding, the five registers equal to the quote's and the policy's (RTMR1 and RTMR2 the release's). */
+  ghost predicate TdxCase(c: Crypto, doc: Doc, trust: Trust, policy: Policy, now: int, rd: bytes, prov: Prov, out: Outcome)
+    requires |prov.witnessed| > 0
+    reads c
+  {
+    exists t, exp ::
+      && TdxProven(c, doc, trust, now, t)
+      && AssembleTdx(prov.platform.endorsements, t, prov.code.values, policy.pinnedLaunch, rd) == Ok(exp)
+      && ValidateTdx(t, exp).Ok?
+      && t.quote.body.reportData == rd
+      && out.enclaveMeasurement == Registers(t.quote) && out.expectedMeasurement == exp.registers && out.codeMeasurement == [[], [], prov.code.values.rtmr1, prov.code.values.rtmr2, []]
+      && out.platform == "tdx" && out.expiry == Min(FreshnessDeadline(prov, MaxAgeOf(policy)), t.deadline)
+  }
+
+  /** What a Success proves (7.1.1): a strict envelope bound to the nonce, every endorsement through the Sigstore core, the quote layer of the document's platform (SevCase or TdxCase), the measurement equal to the quote's and the expected one, and the channel keys the document endorsed. */
   ghost predicate Proves(c: Crypto, document: bytes, nonce: bytes, trust: Trust, policy: Policy, now: int, out: Outcome)
     reads c
   {
     && |nonce| == 32 && CheckInputs(Some(nonce), policy).Ok?
     && ParseDocument(document).Ok?
     && var doc := ParseDocument(document).value;
-    && (exists env, prov, q, exp ::
-          && EnvelopeBound(c, doc, Some(nonce), env)
+    && (exists env, prov ::
+          && EnvelopeBound(c, doc, Some(nonce), env) && env.reportData.Some?
           && ProvenancePassed(c, doc, policy, trust.sigstoreRoot, now, prov)
-          && SevProven(c, doc, trust, now, q)
-          && AssembleSev(prov.platform.endorsements, q, prov.code.values, policy.pinnedLaunch, env.reportData.value) == Ok(exp)
-          && ValidateSev(q, exp).Ok?
-          && q.report.reportData == env.reportData.value
-          && out.enclaveMeasurement == q.report.measurement && out.expectedMeasurement == exp.launch && out.codeMeasurement == prov.code.values.launch
           && out.code == prov.code.artifact
-          && out.expiry == Min(FreshnessDeadline(prov, MaxAgeOf(policy)), q.deadline))
-    && out.enclaveMeasurement == out.expectedMeasurement && out.expectedMeasurement == out.codeMeasurement
+          && (SevCase(c, doc, trust, policy, now, env.reportData.value, prov, out) || TdxCase(c, doc, trust, policy, now, env.reportData.value, prov, out)))
+    && out.enclaveMeasurement == out.expectedMeasurement
     && TlsKey(doc.items) == Some(out.tlsKey) && HpkeKey(doc.items) == Some(out.hpkeKey)
-    && out.items == doc.items && out.platform == "sev-snp" && out.now == now
+    && out.items == doc.items && out.now == now
   }
 
   /** 5.0.1: the whole procedure, usage errors first, then the four layers, the binding and the result. */
@@ -2676,24 +3765,37 @@ module Verifier {
     var provR := AuthenticateProvenance(c, doc, policy, trust.sigstoreRoot, now);
     if provR.Err? { return Err(provR.fault); }
     var prov := provR.value;
-    // 5.3 or 5.4
-    var qR: Chk<Quote>;
-    if doc.cpuFormat == SevFormat { qR := AuthenticateSev(c, doc, trust, now); } else { qR := AuthenticateTdx(c, doc, trust, now); }
-    if qR.Err? { return Err(qR.fault); }
-    var q := qR.value;
-    // 5.5
-    var expR := AssembleSev(prov.platform.endorsements, q, prov.code.values, policy.pinnedLaunch, env.reportData.value);
-    if expR.Err? { return Err(expR.fault); }
-    var exp := expR.value;
-    var valR := ValidateSev(q, exp);
-    if valR.Err? { return Err(valR.fault); }
+    var code := prov.code.values;
+    // 5.3 or 5.4, then 5.5
+    var enclave: seq<bytes>, expected: seq<bytes>, codeM: seq<bytes>, platform: string, deadline: int;
+    if doc.cpuFormat == SevFormat {
+      var qR := AuthenticateSev(c, doc, trust, now);
+      if qR.Err? { return Err(qR.fault); }
+      var q := qR.value;
+      var expR := AssembleSev(prov.platform.endorsements, q, code, policy.pinnedLaunch, env.reportData.value);
+      if expR.Err? { return Err(expR.fault); }
+      var valR := ValidateSev(q, expR.value);
+      if valR.Err? { return Err(valR.fault); }
+      enclave, expected, codeM, platform, deadline := [q.report.measurement], [expR.value.launch], [code.launch], "sev-snp", q.deadline;
+    } else {
+      if doc.cpuFormat != TdxFormat { return Fail(Internal, "cpu_evidence.format: not a known platform"); }
+      var tR := AuthenticateTdx(c, doc, trust, now);
+      if tR.Err? { return Err(tR.fault); }
+      var t := tR.value;
+      var expR := AssembleTdx(prov.platform.endorsements, t, code, policy.pinnedLaunch, env.reportData.value);
+      if expR.Err? { return Err(expR.fault); }
+      var valR := ValidateTdx(t, expR.value);
+      if valR.Err? { return Err(valR.fault); }
+      enclave, expected, codeM, platform, deadline := Registers(t.quote), expR.value.registers, [[], [], code.rtmr1, code.rtmr2, []], "tdx", t.deadline;
+    }
     // 5.6
     var keysR := BindChannel(doc.items);
     if keysR.Err? { return Err(keysR.fault); }
     var (tls, hpke) := keysR.value;
     // 5.7.5, 5.8
-    var expiry := Min(FreshnessDeadline(prov, MaxAgeOf(policy)), q.deadline);
-    var out := Outcome("sev-snp", q.report.measurement, exp.launch, prov.code.values.launch, doc.items, tls, hpke, expiry, now, prov.code.artifact);
+    var expiry := Min(FreshnessDeadline(prov, MaxAgeOf(policy)), deadline);
+    var out := Outcome(platform, enclave, expected, codeM, doc.items, tls, hpke, expiry, now, prov.code.artifact);
+    assert SevCase(c, doc, trust, policy, now, env.reportData.value, prov, out) || TdxCase(c, doc, trust, policy, now, env.reportData.value, prov, out);
     assert Proves(c, document, nonce, trust, policy, now, out);
     return Ok(out);
   }
