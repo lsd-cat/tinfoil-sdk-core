@@ -66,7 +66,7 @@ NATIVE = {
     "python": ("ports/python/src/ehbp/native/{}.py", {"crypto": 90, "http": 125, "session": 60, "pump": 155}, set()),
     "kotlin": ("ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/{}.kt", {"crypto": 75, "http": 165, "session": 50, "pump": 160}, set()),
     "rust": ("ports/rust/src/native/{}.rs", {"crypto": 90, "http": 165, "session": 90, "pump": 280}, set()),
-    "js": ("ports/js/src/native/{}.ts", {"crypto": 110, "http": 150, "session": 50, "pump": 195}, set()),  # crypto: EHBP's five plus the Sigstore trait's four
+    "js": ("ports/js/src/native/{}.ts", {"crypto": 170, "http": 150, "session": 50, "pump": 195}, set()),  # crypto: EHBP's five, the Sigstore trait's four and the verifier's RSASSA-PSS
     "swift": ("ports/swift/Sources/EHBP/Native/{}.swift", {"crypto": 50, "http": 170, "session": 40, "pump": 185}, {"seq", "bytes", "str", "string"}),
 }
 CAPITALIZED = {"kotlin", "swift"}  # Crypto.kt, Crypto.swift
@@ -87,7 +87,7 @@ ROLES = {
                "errors": "ports/python/src/ehbp/errors.py", "protocol": "ports/python/src/ehbp/protocol.py"},
     "js": {"client": "ports/js/src/client.ts", "core": "ports/js/src/core.ts",
            "errors": "ports/js/src/errors.ts", "protocol": "ports/js/src/protocol.ts",
-           "sigstore": "ports/js/src/sigstore.ts"},  # the Sigstore verifier shim (ports.md section 4), JavaScript only
+           "sigstore": "ports/js/src/sigstore.ts", "verifier": "ports/js/src/verifier.ts"},  # the Sigstore and attestation verifier shims (ports.md section 4), JavaScript only
     "rust": {"client": "ports/rust/src/client.rs", "core": "ports/rust/src/core.rs",
              "errors": "ports/rust/src/error.rs", "protocol": "ports/rust/src/protocol.rs"},
     "kotlin": {"client": "ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/client/Client.kt",

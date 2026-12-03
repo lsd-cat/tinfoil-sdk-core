@@ -12,6 +12,7 @@ for the codes.
 | the verified client core | `ehbp/core.dfy`, `ehbp/events.dfy` | translated into `ports/<lang>/generated/` by `build/generate.sh` and `build/generate-events.sh` |
 | the verified server core (Go only) | `ehbp/server.dfy` | translated with the client core |
 | the verified Sigstore verifier (JavaScript only) | `sigstore/core.dfy` | translated with the client core into the JavaScript bundle (`build/program.dfy`); the shim is `ports/js/src/sigstore.ts`: `verifyBundle(bundleJson, trustedRoot, policy, artifact, now?)` with `trustedRoot` the JSON bytes or a `TrustedRoot` from `loadTrustedRoot(trustedRootJson)` (the core's `LoadRoot` once, `VerifyWithRoot` per bundle), a `SigstoreError` with the SPEC section 6 `code` on failure, the four trait methods in `ports/js/src/native/crypto.ts` |
+| the verified attestation verifier (JavaScript only) | `verifier/core.dfy` | translated into the same bundle; the shim is `ports/js/src/verifier.ts`: `verifyAttestation(document, nonce, trust, policy, now)` returning the SPEC 5.8 facts, a `VerifierError` with the section 6 `code` and the nested Sigstore `cause` on failure, the fifth trait method `verifyRsaPss` in `ports/js/src/native/crypto.ts` |
 | the kit | `shared/kit/` | translated with the core; the modules a core includes |
 | the error codes and constants | the core's code list and constants | rendered into the port's `errors` and `protocol` files by `conformance/tools/gen.py` |
 | the `core` accessor region | the core's byte and string operations | rendered into the port's `core` file by `conformance/tools/gen.py` |
@@ -63,7 +64,8 @@ The spelling of every member per language is the `| Member |` table of
 ### The attestation verifier
 
 A third core, [verifier.md](verifier.md), verifies a Tinfoil v3 attestation
-document. Its entry point is `verify(document, nonce, trust, policy, now)`:
+document. Its entry point is `verify(document, nonce, trust, policy, now)`
+(JavaScript: `verifyAttestation` in `ports/js/src/verifier.ts`):
 the document bytes, the caller's 32-byte nonce, the trust material (the
 Sigstore trusted root, the AMD KDS chains, the Intel root; a production port
 embeds them), the policy (the repository pin, the freshness maximum age, the
@@ -92,7 +94,7 @@ asserts the code, never the detail. How each SDK exposes the code is the
 | Swift | `ports/swift/Sources/EHBP/Native/` | `ports/swift/Sources/EHBP/Client.swift` | `ports/swift/Sources/EHBP/Core.swift` | `ports/swift/Sources/EHBP/Errors.swift` | `ports/swift/Sources/EHBP/Protocol.swift` |
 
 Go adds the server: `ports/go/identity/` and `ports/go/internal/native/server.go`.
-JavaScript adds the Sigstore shim: `ports/js/src/sigstore.ts` (the `sigstore` role).
+JavaScript adds the Sigstore shim, `ports/js/src/sigstore.ts` (the `sigstore` role), and the attestation verifier shim, `ports/js/src/verifier.ts` (the `verifier` role).
 `NATIVE` and `ROLES` in `conformance/tools/check.py` are these lists; `check.py layout` fails on a missing file.
 
 ## 7. Adding a language

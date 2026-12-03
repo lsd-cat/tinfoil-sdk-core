@@ -33,7 +33,7 @@ are in `NATIVE` in `check.py`:
 | --- | --- | --- | --- | --- | --- |
 | Go | `ports/go/internal/native/` (package `native`; `server.go` beside the four is the server, section 4) | 120 | 170 | 60 | 225 |
 | Python | `ports/python/src/ehbp/native/` | 90 | 125 | 60 | 155 |
-| JavaScript | `ports/js/src/native/` | 110 | 150 | 50 | 195 |
+| JavaScript | `ports/js/src/native/` | 170 | 150 | 50 | 195 |
 | Rust | `ports/rust/src/native/` (`mod.rs` declares the four) | 90 | 165 | 90 | 280 |
 | Kotlin | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/` (`Crypto.kt` ..) | 75 | 165 | 50 | 160 |
 | Swift | `ports/swift/Sources/EHBP/Native/` (`Crypto.swift` ..) | 50 | 170 | 40 | 185 |
@@ -55,6 +55,12 @@ synchronous Dafny method and WebCrypto is asynchronous, so these four are
 @noble/hashes and @noble/curves (the hashes package was already installed
 under the curves one and is now declared directly); the key is parsed to its
 curve and raw point by the core's own `ParseSpki`, so no DER lives here.
+The verifier core's trait (`verifier/core.dfy`, `Verifier.Crypto`) adds
+`verifyRsaPss` (RSASSA-PSS, SHA-384, MGF1-SHA-384, salt 48, over a digest):
+neither noble package has RSA, so it is RFC 8017 9.1.2 on `bigint` with
+@noble/hashes, and the only DER the file walks is the RSAPublicKey inside the
+SPKI `ParseSpki` hands back, which the core does not read. `verifierCrypto`
+is `sigstoreCrypto` plus that method; `verifier.ts` hands it `Verifier.Verify`.
 
 `check.py` fails on four things. A native or role file is missing
 (`layout`). A declaration is missing or misordered (`bindings`). A file is
@@ -221,6 +227,7 @@ Some ports add files:
 | Go | `ports/go/identity/`, `ports/go/internal/native/server.go` | the server |
 | JavaScript | `ports/js/src/bundle.ts` | the typed view of the Dafny bundle |
 | JavaScript | `ports/js/src/sigstore.ts` | the Sigstore verifier shim: `verifyBundle(bundleJson, trustedRoot, policy, artifact, now?)` over `Sigstore.Verify` of the same bundle, or over `Sigstore.VerifyWithRoot` when `trustedRoot` is a `TrustedRoot` from `loadTrustedRoot(trustedRootJson)` (`Sigstore.LoadRoot` once per root) ([generated.md](generated.md) section 2), a `SigstorePolicy` in the fixture shape, `SigstoreError` carrying the SPEC section 6 code; the `sigstore` role of `ROLES` |
+| JavaScript | `ports/js/src/verifier.ts` | the attestation verifier shim ([verifier.md](verifier.md)): `verifyAttestation(document, nonce, trust, policy, now)` over `Verifier.Verify`, a `VerifierTrust` (the Sigstore root bytes, the AMD chain PEMs, the Intel root PEM), a `VerifierPolicy` (the pin, the maximum age, the pinned launch), a `VerifierResult` of the SPEC 5.8 facts, `VerifierError` carrying the section 6 `code` and the nested Sigstore `cause`; `verifierStage` runs one conformance stage as `RunStage` of `verifier/fixtures.dfy` for the harness; the `verifier` role of `ROLES` |
 | Swift | the `ffi` region of `Core.swift` | the same typed view |
 | Kotlin | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/identity/Identity.kt` | the public token type stays here because its package name is API |
 

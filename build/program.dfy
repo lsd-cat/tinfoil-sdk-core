@@ -4,3 +4,4 @@
 // verified from its own directory.
 include "../ehbp/events.dfy"
 include "../sigstore/core.dfy"
+include "../verifier/core.dfy"

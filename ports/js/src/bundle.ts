@@ -1,8 +1,8 @@
 // Typed view of the Dafny-generated bundle (ports/js/generated/ehbp.js, one
 // program of both cores, copied to ./gen by the build, runtime patches
 // included): the pure module `core` (EHBP), the event-driven module `ev`
-// (EHBPEvents), the Sigstore verifier (`Sigstore`, driven by sigstore.ts) and
-// the kit modules `kit` (Kit_Bytes), `kitHex` (Kit_Hex) and `hkdf` (Kit_Hkdf).
+// (EHBPEvents), the Sigstore verifier (`Sigstore`, driven by sigstore.ts), the
+// attestation verifier (`Verifier`, driven by verifier.ts) and the kit modules `kit` (Kit_Bytes), `kitHex` (Kit_Hex) and `hkdf` (Kit_Hkdf).
 // Every protocol decision is made there; the conversions between JS and Dafny
 // values live in native/pump.ts.
 // @ts-expect-error the generated CommonJS module has no declarations; the parts used are typed below.
@@ -90,8 +90,21 @@ interface SigstoreCore {
   ParseSpki(der: Bytes): Datatype;
   ParseTimestamp(s: Str): Option<Datatype>;
 }
+/** The verifier core's entry point, the block entry points of the conformance stages and the code accessors (docs/verifier.md). */
+interface VerifierCore {
+  Verify(c: unknown, document: Bytes, nonce: Bytes, trust: Datatype, policy: Datatype, now: BigNumber): { is_Failure: boolean; dtor_value: Datatype; dtor_error: Datatype };
+  CheckEnvelope(c: unknown, raw: Bytes, nonce: Option<Bytes>): Datatype;
+  ParsePin(s: Str): Datatype;
+  AuthenticateCode(c: unknown, doc: Datatype, pin: Datatype, root: Bytes): Datatype;
+  AuthenticatePlatform(c: unknown, doc: Datatype, root: Bytes): Datatype;
+  AuthenticateSev(c: unknown, doc: Datatype, trust: Datatype, now: BigNumber): Datatype;
+  AuthenticateTdx(c: unknown, doc: Datatype, trust: Datatype, now: BigNumber): Datatype;
+  Registers(q: Datatype): Seq<Bytes>;
+  CodeString(c: Code): Str;
+  SevFormat: Str; TdxFormat: Str;
+}
 type Ctors = Record<string, (...args: unknown[]) => Datatype>;
-export const { EHBP, EHBPEvents, Sigstore, Kit_Bytes, Kit_Hex, Kit_Hkdf, Std_Wrappers, _dafny } = gen as {
+export const { EHBP, EHBPEvents, Sigstore, Verifier, Kit_Bytes, Kit_Hex, Kit_Hkdf, Std_Wrappers, _dafny } = gen as {
   Kit_Bytes: { __default: KitBytes };
   Kit_Hex: { __default: KitHex };
   Kit_Hkdf: { __default: KitHkdf };
@@ -132,6 +145,7 @@ export const { EHBP, EHBPEvents, Sigstore, Kit_Bytes, Kit_Hex, Kit_Hkdf, Std_Wra
     Policy: Ctors; PolicyKind: Ctors; Identity: Ctors; SanSpec: Ctors; SanType: Ctors; TrustedKey: Ctors;
     Selector: Ctors; Instant: Ctors; Window: Ctors; ArtifactInput: Ctors;
   };
+  Verifier: { __default: VerifierCore; Pin: Ctors; Policy: Ctors; Trust: Ctors };
   _dafny: { Seq: SeqClass; Bytes: new (b: Uint8Array | number) => Uint8Array; Tuple: { of<T>(...items: T[]): T[] }; CodePoint: new (value: number) => unknown };
 };
 export const core = EHBP.__default;

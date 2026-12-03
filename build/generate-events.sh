@@ -9,8 +9,8 @@
 # and Std modules they include, no server, no tests) for Python
 # (ports/python/generated), Rust (ports/rust/generated, crate ehbp-events-core)
 # and Java (ports/kotlin/generated). JavaScript (ports/js/generated) gets
-# build/program.dfy: the client core and the Sigstore core (sigstore/core.dfy)
-# in one bundle. Tests live in ehbp/tests.dfy and are never translated. Pass
+# build/program.dfy: the client core, the Sigstore core (sigstore/core.dfy)
+# and the verifier core (verifier/core.dfy) in one bundle. Tests live in ehbp/tests.dfy and are never translated. Pass
 # --no-verify to skip verification.
 set -eu
 cd "$(dirname "$0")/.."
@@ -34,12 +34,12 @@ done
 
 dafny translate js --no-verify --include-runtime --output "$TMP/program" build/program.dfy
 mkdir -p "$OUT/js/generated"
-{ cat "$TMP/program.js"; echo 'module.exports = { EHBP, EHBPEvents, Sigstore, Kit_Bytes, Kit_Hex, Kit_Hkdf, Std_Wrappers, _dafny };'; } > "$OUT/js/generated/ehbp.js"
+{ cat "$TMP/program.js"; echo 'module.exports = { EHBP, EHBPEvents, Sigstore, Verifier, Kit_Bytes, Kit_Hex, Kit_Hkdf, Std_Wrappers, _dafny };'; } > "$OUT/js/generated/ehbp.js"
 cat > "$OUT/js/generated/package.json" <<'JSON'
 {
   "name": "ehbp-dafny-gen",
   "private": true,
-  "description": "Dafny-generated EHBP and Sigstore cores for JavaScript (integers over the native bigint shim of build/bigint-shim.js); regenerate with build/generate-events.sh"
+  "description": "Dafny-generated EHBP, Sigstore and verifier cores for JavaScript (integers over the native bigint shim of build/bigint-shim.js); regenerate with build/generate-events.sh"
 }
 JSON
 
