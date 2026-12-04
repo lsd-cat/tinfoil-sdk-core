@@ -1,16 +1,17 @@
 // The Kotlin API shim over the event-driven EHBP core (ehbp/events.dfy),
-// the five entry points of docs/ports.md section 3: every
-// exchange is driven by the pump in sh.tinfoil.ehbp.native and every protocol
-// decision is the core's.
+// the five entry points of docs/ports.md section 3: every exchange is one
+// native Http fed to the core's Run and every protocol decision is the core's.
 package sh.tinfoil.ehbp.client
 
 import EHBP.Origin
 import EHBP.__default.CheckPublicKey
 import EHBP.__default.MakeOrigin
 import EHBP.__default.ParseConfig
+import EHBPEvents.Action
 import EHBPEvents.Event
 import EHBPEvents.__default.Initial
 import Std.Wrappers.Option
+import dafny.DafnySequence
 import dafny.TypeDescriptor
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType
@@ -26,15 +27,15 @@ import sh.tinfoil.ehbp.identity.SessionRecoveryToken
 import sh.tinfoil.ehbp.protocol.Code
 import sh.tinfoil.ehbp.protocol.ProtocolError
 import sh.tinfoil.ehbp.protocol.codeOf
+import sh.tinfoil.ehbp.protocol.unwrap
+import sh.tinfoil.ehbp.bytes
 import sh.tinfoil.ehbp.native.BodyReader
+import sh.tinfoil.ehbp.native.Crypto
 import sh.tinfoil.ehbp.native.Http
 import sh.tinfoil.ehbp.native.Session
-import sh.tinfoil.ehbp.native.bytes
-import sh.tinfoil.ehbp.native.feed
+import sh.tinfoil.ehbp.native.headerPairs
 import sh.tinfoil.ehbp.native.headerSeq
-import sh.tinfoil.ehbp.native.seq
-import sh.tinfoil.ehbp.native.str
-import sh.tinfoil.ehbp.native.unwrap
+import sh.tinfoil.ehbp.native.headersOf
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -65,8 +66,8 @@ class Transport(server: String, keys: KeySource, httpClient: OkHttpClient = OkHt
     private val httpClient = httpClient.singleTransaction()
     private val publicKey = when (keys) {
         is KeySource.Discover -> discover(origin, this.httpClient)
-        is KeySource.Config -> bytes(unwrap(ParseConfig(seq(keys.bytes))))
-        is KeySource.PublicKey -> bytes(unwrap(CheckPublicKey(seq(keys.bytes))))
+        is KeySource.Config -> bytes(unwrap(ParseConfig(DafnySequence.fromBytes(keys.bytes))))
+        is KeySource.PublicKey -> bytes(unwrap(CheckPublicKey(DafnySequence.fromBytes(keys.bytes))))
     }
     private val session = Session()
 
@@ -88,12 +89,11 @@ class Transport(server: String, keys: KeySource, httpClient: OkHttpClient = OkHt
         // OkHttp would add the body's media type itself; the core owns the header list.
         val contentType = body?.contentType()?.takeIf { req.header("Content-Type") == null }?.let { "Content-Type" to it.toString() }
         val u = req.url // HttpUrl already lowercases and resolves the default port
-        val start = Event.create_Start(str(req.method), str(u.toString()), str(u.scheme), str(u.host), BigInteger.valueOf(u.port.toLong()), true,
+        val start = Event.create_Start(DafnySequence.asUnicodeString(req.method), DafnySequence.asUnicodeString(u.toString()), DafnySequence.asUnicodeString(u.scheme), DafnySequence.asUnicodeString(u.host), BigInteger.valueOf(u.port.toLong()), true,
             u.username.isNotEmpty() || u.password.isNotEmpty(), headerSeq(req.headers + listOfNotNull(contentType)), body != null)
-        val x = Http(Initial(origin, seq(publicKey)), session, httpClient, body)
-        x.feed(start)
-        x.failure?.let { throw if (codeOf(it) == Code.KeyConfigMismatch) KeyConfigError(it) else it }
-        return outcome(x)
+        val x = Http(Initial(origin, DafnySequence.fromBytes(publicKey)), session, httpClient, body)
+        val a = try { x.feed(start) } catch (e: Throwable) { throw if (codeOf(e) == Code.KeyConfigMismatch) KeyConfigError(e) else e }
+        return outcome(x, a)
     }
 }
 
@@ -103,16 +103,14 @@ class Transport(server: String, keys: KeySource, httpClient: OkHttpClient = OkHt
 fun discover(server: String, httpClient: OkHttpClient = OkHttpClient()): ByteArray = discover(parseOrigin(server), httpClient.singleTransaction())
 
 private fun discover(origin: Origin, httpClient: OkHttpClient): ByteArray {
-    val x = Http(Initial(origin, seq(ByteArray(0))), Session(), httpClient, null)
-    x.feed(Event.create_DiscoverStart())
-    x.failure?.let { throw it }
-    return x.publicKey
+    val x = Http(Initial(origin, DafnySequence.fromBytes(ByteArray(0))), Session(), httpClient, null)
+    return bytes(x.feed(Event.create_DiscoverStart())!!.dtor_publicKey())
 }
 
 // selfCheck: the core's primitive vectors through this port's Crypto.
 
 /** selfCheck runs the core's primitive vectors through this language's bindings; empty means pass. */
-fun selfCheck(): List<String> = sh.tinfoil.ehbp.native.selfCheck()
+fun selfCheck(): List<String> = EHBPEvents.__default.SelfCheck(Crypto).map { it.verbatimString() }
 
 // No HTTP cache either: ciphertext and recovery-bound responses are never written to disk or replayed.
 private fun OkHttpClient.singleTransaction() = newBuilder().followRedirects(false).followSslRedirects(false).cache(null).build()
@@ -121,19 +119,20 @@ private fun OkHttpClient.singleTransaction() = newBuilder().followRedirects(fals
 private fun parseOrigin(server: String): Origin {
     val u = server.toHttpUrlOrNull() ?: throw ProtocolError(Code.InvalidInput, "base URL must include an HTTP origin")
     val port = Option.create_Some(TypeDescriptor.BIG_INTEGER, BigInteger.valueOf(u.port.toLong()))
-    return unwrap(MakeOrigin(str(u.scheme), str(u.host), port, u.username.isNotEmpty() || u.password.isNotEmpty()))
+    return unwrap(MakeOrigin(DafnySequence.asUnicodeString(u.scheme), DafnySequence.asUnicodeString(u.host), port, u.username.isNotEmpty() || u.password.isNotEmpty()))
 }
 
 /**
- * outcome is the response of an exchange the core has run to Passthrough or
- * Done: the native response with its body replaced, as Go's eventclient does.
+ * outcome is the response of an exchange the core has run to the terminal
+ * action [a], Passthrough or Done: the native response with its body replaced.
  */
-internal fun outcome(x: Http): Response {
+internal fun outcome(x: Http, a: Action?): Response {
     val resp = x.response!!
     val type = resp.body!!.contentType()
     return when {
-        x.passthrough -> if (x.prefix.isEmpty()) resp else resp.newBuilder().body(responseBody(type, SequenceInputStream(ByteArrayInputStream(x.prefix), resp.body!!.byteStream()))).build()
-        x.done -> resp.newBuilder().headers(x.headers!!).body(responseBody(type, BodyReader(x))).build()
+        a == null -> throw IOException("exchange ended without an outcome")
+        a.is_Passthrough -> bytes(a.dtor_prefix()).let { prefix -> if (prefix.isEmpty()) resp else resp.newBuilder().body(responseBody(type, SequenceInputStream(ByteArrayInputStream(prefix), resp.body!!.byteStream()))).build() }
+        a.is_Done -> resp.newBuilder().headers(headersOf(headerPairs(a.dtor_headers()))).body(responseBody(type, BodyReader(x))).build()
         else -> throw IOException("exchange ended without an outcome")
     }
 }

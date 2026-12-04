@@ -1,6 +1,7 @@
 // {{ header }}.
 package sh.tinfoil.ehbp.protocol
 
+import Std.Wrappers.Result
 import java.io.IOException
 
 /** Code is the canonical, cross-SDK error class (SPEC 5.5). */
@@ -24,3 +25,17 @@ class ProtocolError(val code: Code, detail: String, cause: Throwable? = null) :
 /** codeOf returns the canonical code found anywhere in err's cause chain, or null if none. */
 fun codeOf(err: Throwable?): Code? =
     generateSequence(err) { it.cause }.filterIsInstance<ProtocolError>().firstOrNull()?.code
+
+// mapping: from the core's CodeString; no table of strings.
+
+/** code maps a core code to the canonical protocol code; Transport has none. */
+internal fun code(c: EHBP.Code): Code? = EHBP.__default.CodeString(c).verbatimString().let { s -> Code.entries.firstOrNull { it.value == s } }
+
+/** error turns a core failure into a Kotlin exception: a coded ProtocolError, or the native cause of a Transport failure. */
+internal fun error(c: EHBP.Code, message: String, cause: Throwable?): Throwable = code(c)?.let { ProtocolError(it, message, cause) } ?: cause ?: IOException(message)
+
+/** unwrap returns a Success result's value or throws its Fault. */
+internal fun <T> unwrap(r: Result<T, EHBP.Fault>): T {
+    if (r.is_Failure) throw error(r.dtor_error().dtor_code(), r.dtor_error().dtor_message().verbatimString(), null)
+    return r.dtor_value()
+}

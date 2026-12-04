@@ -1,6 +1,6 @@
 package sh.tinfoil.ehbp
 
-import sh.tinfoil.ehbp.native.seq
+import dafny.DafnySequence
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -10,9 +10,9 @@ import kotlin.test.assertTrue
 class RedactionTest {
     @Test
     fun generatedPrintersRedactSecrets() {
-        val secret = seq(ByteArray(32) { 0xAB.toByte() })
+        val secret = DafnySequence.fromBytes(ByteArray(32) { 0xAB.toByte() })
         val token = EHBP.Token.create(secret, secret)
-        val ctx = EHBPEvents.Ctx.create(secret, seq(ByteArray(12)), secret, 0L)
+        val ctx = EHBPEvents.Ctx.create(secret, DafnySequence.fromBytes(ByteArray(12)), secret, 0L)
         val store = EHBPEvents.SessionStore.create(1L, Std.Wrappers.Option.create_Some(EHBP.Token._typeDescriptor(), token))
         for (value in listOf(token, ctx, store, EHBPEvents.Action.create_PublishToken(1L, secret, secret))) {
             val rendered = value.toString()

@@ -4,12 +4,15 @@ import org.bouncycastle.crypto.digests.SHA256Digest
 import org.bouncycastle.crypto.macs.HMac
 import org.bouncycastle.crypto.params.KeyParameter
 import org.bouncycastle.math.ec.rfc7748.X25519
+import dafny.DafnySequence
 import dafny.Tuple2
 import java.math.BigInteger
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import sh.tinfoil.ehbp.Bytes
+import sh.tinfoil.ehbp.bytes
 
 // crypto: one native call each, bytes in, bytes out. A failure is an empty
 // result (or ok false for aeadOpen), which the core rejects by length.
@@ -55,9 +58,9 @@ internal fun randomBytes(length: Int): ByteArray {
 
 /** The core's Crypto: each method converts at the runtime boundary and calls one binding. */
 internal object Crypto : EHBPEvents.Crypto {
-    override fun X25519(scalar: Bytes, point: Bytes): Bytes = seq(x25519(bytes(scalar), bytes(point)))
-    override fun HmacSha256(key: Bytes, data: Bytes): Bytes = seq(hmacSha256(bytes(key), bytes(data)))
-    override fun AeadSeal(key: Bytes, nonce: Bytes, plaintext: Bytes): Bytes = seq(aeadSeal(bytes(key), bytes(nonce), bytes(plaintext)))
-    override fun AeadOpen(key: Bytes, nonce: Bytes, ciphertext: Bytes): Tuple2<Boolean, Bytes> = aeadOpen(bytes(key), bytes(nonce), bytes(ciphertext)).let { (ok, plaintext) -> Tuple2.create(ok, seq(plaintext)) }
-    override fun RandomBytes(length: BigInteger): Bytes = seq(randomBytes(length.toInt()))
+    override fun X25519(scalar: Bytes, point: Bytes): Bytes = DafnySequence.fromBytes(x25519(bytes(scalar), bytes(point)))
+    override fun HmacSha256(key: Bytes, data: Bytes): Bytes = DafnySequence.fromBytes(hmacSha256(bytes(key), bytes(data)))
+    override fun AeadSeal(key: Bytes, nonce: Bytes, plaintext: Bytes): Bytes = DafnySequence.fromBytes(aeadSeal(bytes(key), bytes(nonce), bytes(plaintext)))
+    override fun AeadOpen(key: Bytes, nonce: Bytes, ciphertext: Bytes): Tuple2<Boolean, Bytes> = aeadOpen(bytes(key), bytes(nonce), bytes(ciphertext)).let { (ok, plaintext) -> Tuple2.create(ok, DafnySequence.fromBytes(plaintext)) }
+    override fun RandomBytes(length: BigInteger): Bytes = DafnySequence.fromBytes(randomBytes(length.toInt()))
 }

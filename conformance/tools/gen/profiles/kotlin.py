@@ -19,11 +19,11 @@ core = dict(
     returns={"Result<bytes, Fault>": "ByteArray", "string": "String", "Option<bytes>": "ByteArray?", "Result<Token, Fault>": "SessionRecoveryToken"},
     ret={
         "Result<bytes, Fault>": "return bytes(unwrap($expr))",
-        "string": "return string($expr)",
+        "string": "return $expr.verbatimString()",
         "Option<bytes>": "return $expr.takeIf { it.is_Some }?.let { bytes(it.dtor_value()) }",
         "Result<Token, Fault>": "val t = unwrap($expr)\nreturn SessionRecoveryToken(bytes(t.dtor_exportedSecret()), bytes(t.dtor_requestEnc()))",
     },
-    wrap={"bytes": "seq($x)", "string": "str($x)", "uint64": "$x.toLong()"},
+    wrap={"bytes": "DafnySequence.fromBytes($x)", "string": "DafnySequence.asUnicodeString($x)", "uint64": "$x.toLong()"},
     call={"EHBP": "EHBP.__default.$fn($args)", "EHBPEvents": "EHBPEvents.__default.$fn($args)", "Kit.Hex": "Kit.Hex.__default.$fn($args)"},
     param="$name: $type",
     overrides={

@@ -3,6 +3,9 @@ package sh.tinfoil.ehbp.native
 import EHBP.Token
 import EHBPEvents.SessionAction
 import EHBPEvents.SessionStore
+import dafny.DafnySequence
+import sh.tinfoil.ehbp.Bytes
+import sh.tinfoil.ehbp.bytes
 
 // session: a mutex around one SessionStore value; every rule is SessionApply (SPEC 6).
 
@@ -18,7 +21,7 @@ internal class Session : EHBPEvents.Session {
     fun beginSession(): Long = apply(SessionAction.create_Begin()).dtor_generation()
 
     fun publishToken(generation: Long, exportedSecret: ByteArray, requestEnc: ByteArray) {
-        apply(SessionAction.create_Publish(generation, Token.create(seq(exportedSecret), seq(requestEnc))))
+        apply(SessionAction.create_Publish(generation, Token.create(DafnySequence.fromBytes(exportedSecret), DafnySequence.fromBytes(requestEnc))))
     }
 
     fun clearToken(generation: Long) {
