@@ -333,7 +333,7 @@ Every `Step` carries `ensures Contract(s, e, r)` ([`ehbp/events.dfy#L628`](../eh
 
 **3. Nonces never repeat under a key** (SPEC 4.4.1)
 - **Property:** two `AeadSeal` actions (or two `AeadOpen`) in one run under the same key carry different nonces.
-- **Lemma(s):** [`RequestNoncesDistinct` `#L1615`](../ehbp/events.dfy#L1795) on the client. [`ResponseNoncesDistinct` `#L1632`](../ehbp/events.dfy#L1812) likewise. The server has the same two lemmas. The first is at [`#L754`](../ehbp/server.dfy#L817). The second is at [`#L772`](../ehbp/server.dfy#L817). They are built from `ComputeNonceInjective` ([`ehbp/core.dfy#L586`](../ehbp/core.dfy#L583)): the nonce is injective in the sequence number for a fixed base. `SealView`/`OpenView` ([`#L1526`](../ehbp/events.dfy#L1730)) project each step onto the key, base and sequence number it issued. `MarksIncrease` ([`#L1495`](../ehbp/events.dfy#L1653)) says the sequence number strictly increases per direction. `StepInv` ([`#L1421`](../ehbp/events.dfy#L1597)) is the invariant `Step` preserves. Then `Spec_4_4_1_NoncesNeverRepeat`, `Spec_4_4_1_NoncesNeverRepeatOnTheServer`, `Spec_4_4_1_NonceIsBaseXorSequence`, `Spec_4_4_1_SequenceStartsAtZero`, `Spec_6_2_1_SequenceFromZeroPerNonEmptyFrame`.
+- **Lemma(s):** [`RequestNoncesDistinct` `#L1615`](../ehbp/events.dfy#L1811) on the client. [`ResponseNoncesDistinct` `#L1632`](../ehbp/events.dfy#L1828) likewise. The server has the same two lemmas. The first is at [`#L754`](../ehbp/server.dfy#L817). The second is at [`#L772`](../ehbp/server.dfy#L817). They are built from `ComputeNonceInjective` ([`ehbp/core.dfy#L586`](../ehbp/core.dfy#L583)): the nonce is injective in the sequence number for a fixed base. `SealView`/`OpenView` ([`#L1526`](../ehbp/events.dfy#L1746)) project each step onto the key, base and sequence number it issued. `MarksIncrease` ([`#L1495`](../ehbp/events.dfy#L1669)) says the sequence number strictly increases per direction. `StepInv` ([`#L1421`](../ehbp/events.dfy#L1613)) is the invariant `Step` preserves. Then `Spec_4_4_1_NoncesNeverRepeat`, `Spec_4_4_1_NoncesNeverRepeatOnTheServer`, `Spec_4_4_1_NonceIsBaseXorSequence`, `Spec_4_4_1_SequenceStartsAtZero`, `Spec_6_2_1_SequenceFromZeroPerNonEmptyFrame`.
 - **Means:** AES-GCM is only safe while no nonce is reused under a key. The core cannot issue a repeat in either direction on either side.
 
 **4. The two directions use different keys** (SPEC 4.4.1)
@@ -343,17 +343,17 @@ Every `Step` carries `ensures Contract(s, e, r)` ([`ehbp/events.dfy#L628`](../eh
 
 **5. Wrong-length or all-zero results are refused**
 - **Property:** a crypto result event of the wrong length (shared secret, HMAC, AEAD output, random bytes) is refused. So is an all-zero X25519 output (a low-order point, RFC 9180 section 7.1.1). Refusing ends the exchange or aborts the upload without issuing further crypto, emitting plaintext, or changing the context or response keys.
-- **Lemma(s):** [`MalformedResultRefused` `#L1693`](../ehbp/events.dfy#L1872) on the client. The server's `MalformedResultRefused` is at [`#L829`](../ehbp/server.dfy#L892). Both are over `WellFormed` ([`#L1665`](../ehbp/events.dfy#L1845)).
+- **Lemma(s):** [`MalformedResultRefused` `#L1693`](../ehbp/events.dfy#L1888) on the client. The server's `MalformedResultRefused` is at [`#L829`](../ehbp/server.dfy#L892). Both are over `WellFormed` ([`#L1665`](../ehbp/events.dfy#L1861)).
 - **Means:** a buggy or hostile native binding can make the exchange fail. It cannot feed the key schedule a result of the wrong shape. A result of the right shape but the wrong value is another matter: a MAC of 32 bytes that is not the HMAC, say. That is what the native primitives are trusted for (section 1).
 
 **6. Key binding across the exchange**
 - **Property:** the request context is created once by the HPKE setup with sequence number 0 and afterwards only advanced. The published token equals this exchange's `(exporterSecret, requestEnc)`. `PublishToken` is the first action of its step and precedes `Send`. The response context is derived once, from the in-flight token and this response's nonce.
-- **Lemma(s):** [`StepKeyFacts` `#L1705`](../ehbp/events.dfy#L1971) on the client. The server's `StepKeyFacts` is at [`#L843`](../ehbp/server.dfy#L960). Then `Spec_7_2_FreshHpkePerExchange`, `Spec_6_1_TokenIsExportAndEnc`, `Spec_6_2_DecryptWithToken`.
+- **Lemma(s):** [`StepKeyFacts` `#L1705`](../ehbp/events.dfy#L1987) on the client. The server's `StepKeyFacts` is at [`#L843`](../ehbp/server.dfy#L960). Then `Spec_7_2_FreshHpkePerExchange`, `Spec_6_1_TokenIsExportAndEnc`, `Spec_6_2_DecryptWithToken`.
 - **Means:** the keys of a response are tied to the very request that produced them. So a response cannot be replayed against or mixed with another exchange.
 
 **7. Framing is lossless and bounded** (SPEC 4.3)
 - **Property:** the concatenation of encoded frames, split at any chunk boundaries, decodes to exactly those frames in order. A length prefix above the cap is rejected on the prefix. A frame shorter than the tag fails. EOF inside a frame is `FRAMING_TRUNCATED`.
-- **Lemma(s):** [`FramingRoundTrip` `#L1362`](../ehbp/events.dfy#L1493), `PushAllIsOneShot`, `PushConsecutive`, `Spec_4_3_FramingRoundTrip`, `Spec_4_3_ChunkTooLargeRejectedOnThePrefix`, `Spec_4_3_SenderFramesBounded`, `Spec_6_2_1_PartialFrameRejectedAtEof`, `Spec_4_3_ZeroLengthFrameSkipped`.
+- **Lemma(s):** [`FramingRoundTrip` `#L1362`](../ehbp/events.dfy#L1509), `PushAllIsOneShot`, `PushConsecutive`, `Spec_4_3_FramingRoundTrip`, `Spec_4_3_ChunkTooLargeRejectedOnThePrefix`, `Spec_4_3_SenderFramesBounded`, `Spec_6_2_1_PartialFrameRejectedAtEof`, `Spec_4_3_ZeroLengthFrameSkipped`.
 - **Means:** however the network chops the body, the receiver sees the frames the sender wrote. Memory stays bounded by one frame. A cut-off body is reported rather than silently accepted.
 
 **8. The server dispatches only after authenticated plaintext** (SPEC 5.2, 7.4)

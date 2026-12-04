@@ -1,7 +1,7 @@
 # Reading the core top to bottom
 
 This is the order a reviewer reads this repository. The three cores, their
-proofs, the pump and the native surface, the ports file by file, what is
+proofs, the loop and the native surface, the ports file by file, what is
 generated, and how conformance is checked. Every claim below names the file
 and, where it matters, the line. The same material is a static site, generated
 from the tree: `python3 docs/site/build.py --serve` (`docs/site/README.md`).
@@ -51,8 +51,8 @@ Under the cores, `shared/std/` is the Dafny standard library, vendored and
 pruned to what the cores reach. `shared/kit/` is the protocol-independent
 modules (bytes, hex, base64, UTF-8, JSON, JCS, DER, Merkle, time, patterns,
 HKDF), one per concern; each core includes what it uses. Beside them, per
-language, the native glue: crypto, one HTTP transaction, a session mutex and
-the pump, plus one shim per core ([ports.md](ports.md)).
+language, the native glue: crypto, one HTTP transaction and a session mutex,
+plus one shim per core ([ports.md](ports.md)).
 [`errors.md`](errors.md) is the EHBP error code list every port exposes; the
 Sigstore and verifier codes are section 6 of their specifications.
 
@@ -198,8 +198,8 @@ with its lemma names and line links.
    whatever the outcome. A non-terminal step never clears it.
 3. Nonces never repeat under a key. Two seals (or two opens) in one run use
    different nonces. The client lemmas are `RequestNoncesDistinct`
-   [`#L1615`](../ehbp/events.dfy#L1795) and `ResponseNoncesDistinct`
-   [`#L1632`](../ehbp/events.dfy#L1812). The server lemma is at
+   [`#L1615`](../ehbp/events.dfy#L1811) and `ResponseNoncesDistinct`
+   [`#L1632`](../ehbp/events.dfy#L1828). The server lemma is at
    [`#L754`](../ehbp/server.dfy#L817).
 4. The two directions use different key derivations.
 5. Wrong-length or all-zero results are refused. A crypto result of the
@@ -211,7 +211,7 @@ with its lemma names and line links.
 7. Framing is lossless and bounded. Any chunking decodes to the frames in
    order. An oversized prefix is refused before allocation. EOF inside a
    frame is `FRAMING_TRUNCATED` (`FramingRoundTrip`
-   [`#L1362`](../ehbp/events.dfy#L1493)).
+   [`#L1362`](../ehbp/events.dfy#L1509)).
 8. The server dispatches the handler only after a plaintext byte
    authenticated (`Inv`, [`ehbp/server.dfy#L134`](../ehbp/server.dfy#L139)).
 9. Error responses do not disclose the cause. A 422 body and headers do not
@@ -313,9 +313,9 @@ Run(c, h, s, state, first):                       # requires Inv(state), ensures
 ```
 
 A port supplies three objects, one Dafny trait each
-([`ehbp/events.dfy#L125`](../ehbp/events.dfy#L130)), and its `feed` calls
-`Run` once per caller event (`Start`, `DiscoverStart`, `CallerRead`,
-`CallerClose`).
+([`ehbp/events.dfy#L125`](../ehbp/events.dfy#L130)), and its `Http`'s
+`feed` calls `Run` once per caller event (`Start`, `DiscoverStart`,
+`CallerRead`, `CallerClose`) and hands the terminal action back.
 
 | Trait | Supplies |
 | --- | --- |
@@ -338,25 +338,24 @@ C ABI whose three trait objects are one C callback ([swift-ffi.md](swift-ffi.md)
 
 Each port is the same role files. Go adds the server. JavaScript adds the
 Sigstore and verifier shims. To compare two ports,
-open the same `native` file in both. The four files (`crypto`, `http`,
-`session`, `pump`) hold the same declarations in the same order. See
+open the same `native` file in both. The three files (`crypto`, `http`,
+`session`) hold the same declarations in the same order. See
 [ports.md](ports.md) section 1; `check.py layout` and `bindings` enforce it.
 Line counts are at the time of writing. "gen" marks a file (or the named
 region of it) rendered by `conformance/tools/gen.py`.
 
 | Role | Go | Python | JavaScript | Rust | Kotlin (`ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/`) | Swift (`ports/swift/Sources/EHBP/`) |
 | --- | --- | --- | --- | --- | --- | --- |
-| native: crypto | `ports/go/internal/native/crypto.go` 105 | `ports/python/src/ehbp/native/crypto.py` 185 | `ports/js/src/native/crypto.ts` 187 | `ports/rust/src/native/crypto.rs` 73 | `native/Crypto.kt` 63 | `Native/Crypto.swift` 39 |
-| native: http | `ports/go/internal/native/http.go` 172 | `ports/python/src/ehbp/native/http.py` 132 | `ports/js/src/native/http.ts` 162 | `ports/rust/src/native/http.rs` 182 | `native/Http.kt` 153 | `Native/Http.swift` 178 |
-| native: session | `ports/go/internal/native/session.go` 52 | `ports/python/src/ehbp/native/session.py` 48 | `ports/js/src/native/session.ts` 36 | `ports/rust/src/native/session.rs` 54 | `native/Session.kt` 36 | `Native/Session.swift` 29 |
-| native: pump (`feed` into `Run`, the bodies, the conversions) | `ports/go/internal/native/pump.go` 162 | `ports/python/src/ehbp/native/pump.py` 96 (+ `__init__.py` 9) | `ports/js/src/native/pump.ts` 139 | `ports/rust/src/native/pump.rs` 182 (+ `mod.rs` 11) | `native/Pump.kt` 118 | `Native/Pump.swift` 168 |
-| client (the shim) | `ports/go/client/client.go` 231 | `ports/python/src/ehbp/client.py` 192 | `ports/js/src/client.ts` 156 (+ `spool.ts` 148, `request-options.ts` 40) | `ports/rust/src/client.rs` 748 (tests inline) | `client/Client.kt` 147 | `Client.swift` 152 |
-| core (test accessor) | `ports/go/client/core.go` 181, `core` region gen | `ports/python/src/ehbp/core.py` 142, region gen | `ports/js/src/core.ts` 84, region gen | `ports/rust/src/core.rs` 300, region gen | `Core.kt` 111, region gen | `Core.swift` 531: `ffi` and `core` regions gen, `CoreState` and `CoreHelpers` by hand |
-| errors | `ports/go/protocol/errors.go` 64 gen | `ports/python/src/ehbp/errors.py` 102 gen | `ports/js/src/errors.ts` 83 gen | `ports/rust/src/error.rs` 110 gen | `ports/go/protocol/Errors.kt` 38 gen | `Errors.swift` 49 (by hand: Swift has no Dafny bundle) |
-| protocol | `ports/go/protocol/protocol.go` 11 gen | `ports/python/src/ehbp/protocol.py` 24 gen | `ports/js/src/protocol.ts` 16 gen | `ports/rust/src/protocol.rs` 22 gen | `ports/go/protocol/Protocol.kt` 9 gen | `Protocol.swift` 64 (by hand) |
-| bundle (the Dafny output as the port sees it) | imports `ports/go/generated/*` | `ports/python/src/ehbp/_gen/__init__.py` 28 (path shim over `ports/python/generated`) | `ports/js/src/bundle.ts` 126, the typed view of `ports/js/generated/ehbp.js` | `ports/rust/generated` as crate `ehbp-core` (`ports/rust/src/lib.rs` 23) | `ports/kotlin/generated` as a `srcDir` | the `ffi` region of `Core.swift` over `ports/rust/ffi/src/lib.rs` 1372 (region gen) |
-| server | `ports/go/identity/identity.go` 182, `ports/go/identity/middleware.go` 62, `ports/go/identity/crypt.go` 65, `ports/go/internal/native/server.go` 151 | – | – | – | – | – |
-| other | – | `ports/python/src/ehbp/sigstore.py` 177 and `ports/python/src/ehbp/verifier.py` 218, the Sigstore and verifier shims | `ports/js/src/index.ts` 37; `ports/js/src/sigstore.ts` and `ports/js/src/verifier.ts`, the Sigstore and verifier shims | – | `identity/Identity.kt` 14: the public token type, package-bound | – |
+| native: crypto | `ports/go/internal/native/crypto.go` 105 | `ports/python/src/ehbp/native/crypto.py` 184 | `ports/js/src/native/crypto.ts` 186 | `ports/rust/src/native/crypto.rs` 73 | `native/Crypto.kt` 66 | `Native/Crypto.swift` 39 |
+| native: http (the trait, `feed` into `Run`, the bodies, the header conversions) | `ports/go/internal/native/http.go` 249 | `ports/python/src/ehbp/native/http.py` 169 | `ports/js/src/native/http.ts` 219 | `ports/rust/src/native/http.rs` 282 | `native/Http.kt` 221 | `Native/Http.swift` 292 (with the C callback that is the three traits) |
+| native: session | `ports/go/internal/native/session.go` 52 | `ports/python/src/ehbp/native/session.py` 47 (+ `__init__.py` 8) | `ports/js/src/native/session.ts` 35 | `ports/rust/src/native/session.rs` 54 (+ `mod.rs` 10) | `native/Session.kt` 39 | `Native/Session.swift` 29 |
+| client (the shim) | `ports/go/client/client.go` 238 | `ports/python/src/ehbp/client.py` 186 | `ports/js/src/client.ts` 167 (+ `spool.ts` 148, `request-options.ts` 40) | `ports/rust/src/client.rs` 282 (tests in `ports/rust/tests/client.rs`) | `client/Client.kt` 146 | `Client.swift` 154 |
+| core (test accessor) | `ports/go/client/core.go` 188, `core` region gen | `ports/python/src/ehbp/core.py` 126, region gen | `ports/js/src/core.ts` 82, region gen | `ports/rust/src/core.rs` 353, region gen, the conversions at its top | `Core.kt` 114, region gen, the conversions at its top | `Core.swift` 528: `ffi` and `core` regions gen, `CoreState` and `CoreHelpers` by hand |
+| errors | `ports/go/protocol/errors.go` 81 gen | `ports/python/src/ehbp/errors.py` 125 gen | `ports/js/src/errors.ts` 118 gen | `ports/rust/src/error.rs` 145 gen | `protocol/Errors.kt` 53 gen | `Errors.swift` 67 (by hand: Swift has no Dafny bundle) |
+| protocol | `ports/go/protocol/protocol.go` 11 gen | `ports/python/src/ehbp/protocol.py` 24 gen | `ports/js/src/protocol.ts` 16 gen | `ports/rust/src/protocol.rs` 22 gen | `protocol/Protocol.kt` 9 gen | `Protocol.swift` 64 (by hand) |
+| bundle (the Dafny output as the port sees it) | imports `ports/go/generated/*` | `ports/python/src/ehbp/_gen/__init__.py` 28 (path shim over `ports/python/generated`) | `ports/js/src/bundle.ts` 166, the typed view of `ports/js/generated/ehbp.js` | `ports/rust/generated` as crate `ehbp-core` (`ports/rust/src/lib.rs` 26) | `ports/kotlin/generated` as a `srcDir` | the `ffi` region of `Core.swift` over `ports/rust/ffi/src/lib.rs` 1375 (region gen) |
+| server | `ports/go/identity/identity.go` 182, `ports/go/identity/middleware.go` 62, `ports/go/identity/crypt.go` 65, `ports/go/internal/native/server.go` 154 | – | – | – | – | – |
+| other | – | `ports/python/src/ehbp/sigstore.py` 176 and `ports/python/src/ehbp/verifier.py` 217, the Sigstore and verifier shims | `ports/js/src/index.ts` 44; `ports/js/src/sigstore.ts` and `ports/js/src/verifier.ts`, the Sigstore and verifier shims | – | `identity/Identity.kt` 14: the public token type, package-bound | – |
 
 What legitimately differs per language, and where it is:
 

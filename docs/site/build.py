@@ -650,7 +650,7 @@ class Site:
 <div class="box"><b>specifications</b><small>{", ".join(s["spec"] for s in SPECS)}<br>{sum(len(r) for r in self.rules.values())} numbered rules</small></div><span class="arrow">&rarr;</span>
 <div class="box"><b>verified cores</b><small>Dafny over the kit and std<br>every rule a lemma, a test or a fixture</small><div class="langs">{cores}</div></div><span class="arrow">&harr;</span>
 <div class="box"><b>actions / events</b><small>tags, ints, bytes, strings, header lists</small></div><span class="arrow">&harr;</span>
-<div class="box"><b>native glue, per language</b><small>Crypto, Http, Session; a pump; a shim</small><div class="langs">{langs}</div></div>
+<div class="box"><b>native glue, per language</b><small>Crypto, Http, Session; a shim</small><div class="langs">{langs}</div></div>
 </div>"""
         plist = "".join(f'<li><a href="core-ehbp.html#prop-{n}">{re.sub(r"</?a\b[^>]*>", "", inline(t))}</a></li>' for n, t in props)
         proves = ""

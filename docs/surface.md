@@ -23,15 +23,14 @@ Nothing generated is committed. After a checkout run
 
 ## 2. What an SDK writes
 
-Four native files, one shim per core, and the hand-written helpers of the
+Three native files, one shim per core, and the hand-written helpers of the
 `core` file. The declaration order is in [ports.md](ports.md) section 1.
 
 | File | Implements | One rule |
 | --- | --- | --- |
 | `crypto` | the `Crypto` trait | one native call per method, bytes in, bytes out |
-| `http` | the `Http` trait | the only native state: one object per request or discovery |
+| `http` | the `Http` trait | the only native state: one object per request or discovery; its `feed` calls the core's `Run` on one caller event and hands the terminal action back |
 | `session` | the `Session` trait | a mutex around one `SessionStore`; every decision is `SessionApply` |
-| `pump` | the entry into the loop | `feed` calls the core's `Run` on one caller event; the conversions at the runtime boundary only |
 | `client` | the five entry points | idiomatic types, the language's casing, nothing else at the top level |
 
 ## 3. The native traits
@@ -137,6 +136,6 @@ Python the same two, `ports/python/src/ehbp/sigstore.py` and `ports/python/src/e
 
 ## 7. Adding a language
 
-Write the four native files and the shim of [ports.md](ports.md). Add a profile
+Write the three native files and the shim of [ports.md](ports.md). Add a profile
 and templates for `conformance/tools/gen.py`, described in [generated.md](generated.md).
 Add an adapter for the harness, described in [conformance.md](conformance.md).

@@ -1,8 +1,8 @@
-# The ports: native glue, pump and API surface
+# The ports: native glue, the call into Run and the API surface
 
 Every port is the same program in a different language. Each port has three
-small objects of *native glue* driven by the core's actions, the pump loop,
-and an API shim. The three objects are `Crypto`, `Http` and `Session`. The
+small objects of *native glue* driven by the core's actions, one call into
+the core's loop, and an API shim. The three objects are `Crypto`, `Http` and `Session`. The
 core itself is [core.md](core.md). What is rendered rather than written is
 [generated.md](generated.md). The SDK-facing summary of this surface is
 [surface.md](surface.md). `conformance/tools/check.py` holds every port to
@@ -11,20 +11,18 @@ the shape described here. Its sections are `layout`, `bindings`, `budgets`,
 
 ## 1. The native layout
 
-Every port has four files in a directory named `native` (`NATIVE` in
-`conformance/tools/check.py`). There is one file per object plus the pump,
-which now holds only the shim's entry into `Run` and the conversions. Each
-file has the same declarations in the same order (`CANONICAL`). Names are
-compared with case and underscores removed. The first three files implement
-the three Dafny traits of `ehbp/events.dfy`; Swift implements them behind
-the C callback of the FFI ([swift-ffi.md](swift-ffi.md)).
+Every port has three files in a directory named `native` (`NATIVE` in
+`conformance/tools/check.py`), one per object. Each file has the same
+declarations in the same order (`CANONICAL`). Names are compared with case
+and underscores removed. The files implement the three Dafny traits of
+`ehbp/events.dfy`; Swift implements them behind the C callback of the FFI
+([swift-ffi.md](swift-ffi.md)), which lives in its `http` file.
 
 | File | Trait (`ehbp/events.dfy`) | Declarations, in order | What it is |
 | --- | --- | --- | --- |
 | `crypto` | `Crypto`: `X25519`, `HmacSha256`, `AeadSeal`, `AeadOpen`, `RandomBytes` | `x25519`, `hmacSha256`, `aeadSeal`, `aeadOpen`, `randomBytes` | one native call each, bytes in, bytes out; then the trait methods, one conversion and one binding call each |
-| `http` | `Http`: `Send`, `ReadHead`, `Write`, `Read`, `Close`, `EmitPlaintext` | `send`, `readHead`, `write`, `read`, `close` | the only block holding native state: one `Http` per request or discovery with its request and response handles, body readers and outcome; `send` starts the transaction on its own goroutine, thread or task and returns at once, `readHead` waits for its response head, `write` blocks until the chunk is accepted; `read` and `close` dispatch on the `Stream` tag, `write` on the `BodyEnd` tag. `EmitPlaintext` is here because the plaintext goes to the caller of this exchange |
+| `http` | `Http`: `Send`, `ReadHead`, `Write`, `Read`, `Close`, `EmitPlaintext` | `feed`; `send`, `readHead`, `write`, `read`, `close`; `headerSeq`, `headerPairs` | the only block holding native state: one `Http` per request or discovery with its core state, request and response handles and body readers; `feed` is the one call into the core's `Run` (section 2); `send` starts the transaction on its own goroutine, thread or task and returns at once, `readHead` waits for its response head, `write` blocks until the chunk is accepted; `read` and `close` dispatch on the `Stream` tag, `write` on the `BodyEnd` tag. `EmitPlaintext` is here because the plaintext goes to the caller of this exchange, and so are the bodies handed to the caller (the decrypted body drives `feed` with `CallerRead`) and the header conversions, the one shape the runtime lacks |
 | `session` | `Session`: `BeginSession`, `PublishToken`, `ClearToken` | `beginSession`, `publishToken`, `clearToken`, `token` | a mutex around one `SessionStore`; every decision is `SessionApply`; `token` is the shim's accessor, not an action |
-| `pump` | – | `feed`; `seq`, `bytes`, `str`, `string`, `headerSeq`, `headerPairs`; `code`, `error` | `feed` runs the core's `Run` on one caller event and records the outcome (section 2); the bodies handed to the caller; the conversions at the runtime boundary only; the mapping from the core's `CodeString`, no table of strings |
 
 Nothing in `native` is rendered. The directory per port is `NATIVE` in
 `check.py` (with the line budget per file that `check.py budgets` enforces):
@@ -38,13 +36,22 @@ Nothing in `native` is rendered. The directory per port is `NATIVE` in
 | Kotlin | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/` (`Crypto.kt` ..) |
 | Swift | `ports/swift/Sources/EHBP/Native/` (`Crypto.swift` ..) |
 
-Swift has no `seq`, `bytes`, `str`, `string`. Its bytes and strings cross
-the FFI as they are.
+The conversions of bytes and strings at the runtime boundary are the
+runtime's own, patched in by `build/patch-runtime.py` where it lacked one
+([generated.md](generated.md) section 2): Go `SeqOfBytes`, `ToByteArray`,
+`UnicodeSeqOfUtf8Bytes`, `VerbatimString`; JavaScript `new _dafny.Bytes`,
+`toBytes`, `Seq.UnicodeFromString`, `toVerbatimString`; Python `_dafny.Seq`,
+`bytes()`, `_dafny.SeqOfStr`, `VerbatimString`; Kotlin's `DafnySequence`
+has all four. The Rust runtime is a crate and Kotlin's a jar, so the
+one-liners they lack (`seq`, `bytes`, `string`; Kotlin's `bytes` cast and
+type aliases) sit at the top of the `core` file. Swift's bytes and strings
+cross the FFI as they are. The error mapping from the core's `CodeString`
+(`code`, `error`, `unwrap`) is in the generated `errors` file.
 
-JavaScript's `seq` copies native bytes into the runtime's byte-backed
-sequence (`_dafny.Bytes`) and `bytes` returns a view of it, not a copy: the
-core never writes a sequence, so a caller must not mutate the `Uint8Array` it
-gets back while the core may still hold it.
+JavaScript's `new _dafny.Bytes` copies native bytes into the runtime's
+byte-backed sequence and `toBytes` returns a view of it, not a copy: the
+core never writes a sequence, so a caller must not mutate the `Uint8Array`
+it gets back while the core may still hold it.
 
 JavaScript's `crypto` also carries the Sigstore core's `Crypto` trait
 (`sigstore/core.dfy`): `sha256`, `sha384`, `verifyEcdsa` (over a digest, DER
@@ -97,7 +104,13 @@ frame. It refuses a chunk of 2^32 bytes or more (`MaxReadBytes`,
 
 The loop is the core's. `Run` in `ehbp/events.dfy` drives `Step` over the
 three trait objects until a terminal action; no port writes a loop or a
-dispatch:
+dispatch. A port supplies the three objects and makes one call, `feed` on
+its `Http`: `Run` on one caller event, the terminal action back. The shim
+reads that action's fields through the generated accessors (`Passthrough`:
+status, headers, prefix; `Done`: status, headers; `Discovered`: the key;
+`Fail`: the code and message, mapped to the native error with the native
+cause). Rust copies them to native values on the blocking thread, since the
+core's values are `Rc`-based; Swift gets them decoded by the FFI.
 
 ```
 method Run(c: Crypto, h: Http, s: Session, state: State, e: Event) returns (final: State, outcome: Option<Action>)
@@ -162,9 +175,10 @@ response). `end` is `More`, `Last` (the upload ends after `d`) or
 `Run`'s. The core's `EndsExchange` (`ehbp/events.dfy`) differs by design.
 `Done` starts the decrypted body and does not end the exchange.
 `Close(ResponseBody)`, the last action of a `CallerClose` step, does end it.
-The caller's reads of a decrypted body feed `CallerRead` events (the shim's
-`feed`: one `Run` per caller event). Its close feeds `CallerClose`. `Done`
-hands the caller a body whose read runs the same loop.
+The caller's reads of a decrypted body feed `CallerRead` events (`feed`: one
+`Run` per caller event; `Finished` ends the body, `Fail` fails it). Its
+close feeds `CallerClose`. `Done` hands the caller a body whose read runs
+the same loop.
 
 `Run` is sequential, so the event model keeps the transaction from blocking
 it: `Send` starts the request and returns at once; the `Write`s that follow
@@ -192,7 +206,7 @@ table below appears in the port's files (the column's).
 | `request(method, path, headers, body)` | one entry point; `body` absent, bytes, or a native stream. Returns the native response whose body is the decrypted stream or the pass-through. Convenience verbs, if any, are one-line wrappers. |
 | `discover(server)` | the same discovery the constructor runs; returns the 32-byte public key the core's `Discovered` action carries, which callers cache and pass back as the public-key source. |
 | `sessionRecoveryToken()` | the token of the exchange in flight, or none: a value with the two 32-byte fields `exportedSecret` and `requestEnc` and a JSON form (SPEC 6.1.1), never the JSON alone. |
-| `selfCheck()` | `SelfCheckActions` performed through this language's bindings, judged by `SelfCheckJudge`: the failed checks, empty on pass. |
+| `selfCheck()` | the core's `SelfCheck` over this language's `Crypto` (`SelfCheckActions` performed, judged by `SelfCheckJudge`): the failed checks, empty on pass. |
 
 Helpers over the pure core live behind a single `core` accessor. Each SDK
 exports it for the conformance adapter and the tests only. Its generated
@@ -219,7 +233,7 @@ spells the KeySource form `Discovered()`:
 | token fields; JSON | `ExportedSecret`, `RequestEnc`; `json.Marshal`/`json.Unmarshal` | `exported_secret`, `request_enc`; `.json`, `core.parse_token` | `exportedSecret`, `requestEnc`; `core.formatToken`/`core.parseToken` | `exported_secret`, `request_enc`; `to_json()`, `core::parse_token` | `exportedSecret`, `requestEnc`; `Core.formatToken`/`Core.parseToken` | `exportedSecret`, `requestEnc`; `.json`, `init(json:)` |
 | selfCheck | `client.SelfCheck()` → `[]string` | `self_check()` → `list[str]` | `await selfCheck()` → `string[]` | `tinfoil_ehbp::self_check().await` → `Vec<String>` | `selfCheck()` → `List<String>` | `await EHBPClient.selfCheck()` → `[String]` |
 | `core` accessor | `client.Core()` (`CoreAPI`) | `ehbp.core` (the `core` module) | `core` | `tinfoil_ehbp::core` (module) | `sh.tinfoil.ehbp.Core` | `EHBPClient.core` (`CoreHelpers`, over the internal `Core` enum, both in `Core.swift`) |
-| generated members | `ParseConfig`, `MarshalConfig`, `CheckPublicKey`, `NonceFor`, `EncodeHex`, `DecodeHex`, `FormatToken`, `ParseToken` | `parse_config`, `marshal_config`, `check_public_key`, `nonce_for`, `encode_hex`, `decode_hex`, `format_token`, `parse_token` | `parseConfig`, `marshalConfig`, `checkPublicKey`, `nonceFor`, `encodeHex`, `decodeHex`, `formatToken`, `parseToken` | `parse_config`, `marshal_config`, `check_public_key`, `nonce_for`, `encode_hex`, `decode_hex`, `format_token`, `parse_token` | `parseConfig`, `marshalConfig`, `checkPublicKey`, `nonceFor`, `encodeHex`, `decodeHex`, `formatToken`, `parseToken` | the internal `Core` enum: every op of `OPS` (`parseConfig` .. `selfCheckJudge`) |
+| generated members | `ParseConfig`, `MarshalConfig`, `CheckPublicKey`, `NonceFor`, `EncodeHex`, `DecodeHex`, `FormatToken`, `ParseToken` | `parse_config`, `marshal_config`, `check_public_key`, `nonce_for`, `encode_hex`, `decode_hex`, `format_token`, `parse_token` | `parseConfig`, `marshalConfig`, `checkPublicKey`, `nonceFor`, `encodeHex`, `decodeHex`, `formatToken`, `parseToken` | `parse_config`, `marshal_config`, `check_public_key`, `nonce_for`, `encode_hex`, `decode_hex`, `format_token`, `parse_token` | `parseConfig`, `marshalConfig`, `checkPublicKey`, `nonceFor`, `encodeHex`, `decodeHex`, `formatToken`, `parseToken` | the internal `Core` enum: every op of `OPS` (`parseConfig` .. `newSession`) |
 | hand-written members | `DeriveKeys`, `DecryptResponse`, `EncryptRequest` | `derive_keys`, `decrypt`, `decrypted_body` | `deriveKeys`, `decryptWithToken` | `derive_response_keys`, `ResponseDecryptor`, `SessionRecoveryToken::new`/`response_decryptor` | `deriveKeys`, `decryptWithToken` | `CoreHelpers`: `parseConfig`, `marshalConfig`, `computeNonce`, `deriveResponseKeys`, `decryptWithToken` |
 
 
@@ -230,7 +244,7 @@ compared by opening the same file in both.
 
 | Role file | What it is |
 | --- | --- |
-| the four `native` files | sections 1 and 2 |
+| the three `native` files | sections 1 and 2 |
 | `client` | section 3, the shim |
 | `core` | the test accessor: the generated `core` region plus the hand-written exchange helpers and native token type |
 | `errors`, `protocol` | generated whole ([generated.md](generated.md) section 1) |

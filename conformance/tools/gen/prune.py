@@ -46,7 +46,7 @@ ENTRY = {
     "Kit.Hkdf": ["Extract", "Expand", "JobStep"],
     "EHBP": ["RequestFrameBytes", "ComputeNonce", "ValidToken", "Codes", "ValidateRequest", "OriginUrl",
              "KeyLength", "NonceLength", "ResponseKeyLabel", "ResponseNonceLabel", "ResponseNonceLength", "ExportLabel", "HpkeRequestInfo"],
-    "EHBPEvents": ["Step", "Run", "PerformCrypto", "Initial", "ResponseOnly", "DecryptStart", "DeriveStart", "KeysOf", "NoOrigin",
+    "EHBPEvents": ["Step", "Run", "SelfCheck", "PerformCrypto", "Initial", "ResponseOnly", "DecryptStart", "DeriveStart", "KeysOf", "NoOrigin",
                    "JobAction", "Push", "Finish",
                    "HpkeStep", "SenderStart", "SealAction", "OpenAction"],
     "EHBPServer": ["ServerInitial", "ServerStep", "SPerform"],

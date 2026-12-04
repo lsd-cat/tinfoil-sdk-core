@@ -4,8 +4,8 @@ docs/ports.md, docs/generated.md and docs/conformance.md:
 
     check.py [section ...]        every section by default; exit 1 on any failure
 
-layout      the role files of every port (ROLES) and its four native files
-            (NATIVE: crypto, http, session, pump) exist
+layout      the role files of every port (ROLES) and its three native files
+            (NATIVE: crypto, http, session) exist
 bindings    each native file declares the canonical names of ports.md section 1
             in order (names up to case and underscores)
 budgets     each native file within its line budget
@@ -37,12 +37,11 @@ ROOT = Path(__file__).resolve().parents[2]
 DOCS_DIR = ROOT / "docs"
 LANGS = ["go", "python", "kotlin", "rust", "js", "swift"]
 
-FILES = ["crypto", "http", "session", "pump"]
+FILES = ["crypto", "http", "session"]
 CANONICAL = {
     "crypto": ["x25519", "hmacSha256", "aeadSeal", "aeadOpen", "randomBytes"],
-    "http": ["send", "readHead", "write", "read", "close"],
+    "http": ["feed", "send", "readHead", "write", "read", "close", "headerSeq", "headerPairs"],
     "session": ["beginSession", "publishToken", "clearToken", "token"],
-    "pump": ["feed", "seq", "bytes", "str", "string", "headerSeq", "headerPairs", "code", "error"],
 }
 ACTION_TAGS = ["BeginSession", "PublishToken", "ClearToken", "RandomBytes", "X25519", "HmacSha256",
                "AeadSeal", "AeadOpen", "Send", "ReadHead", "Write", "Read", "Close", "EmitPlaintext"]
@@ -57,15 +56,15 @@ PATTERNS = {
     "swift": r"^\s*(?:public |private |internal |fileprivate |static |final |mutating |override )*(?:func|class|struct|enum|typealias) (\w+)",
 }
 # The native directory of every port (its file names are `FILES`, cased as
-# the language does), the line budget per file, and the canonical names the
-# port has no need for (Swift's bytes and strings cross the FFI as they are).
+# the language does) and the line budget per file. The http file holds the
+# trait, `feed` (the call into Run), the bodies and the header conversions.
 NATIVE = {
-    "go": ("ports/go/internal/native/{}.go", {"crypto": 110, "http": 180, "session": 60, "pump": 170}, set()),
-    "python": ("ports/python/src/ehbp/native/{}.py", {"crypto": 190, "http": 140, "session": 55, "pump": 105}, set()),  # crypto: as js
-    "kotlin": ("ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/{}.kt", {"crypto": 70, "http": 160, "session": 40, "pump": 125}, set()),
-    "rust": ("ports/rust/src/native/{}.rs", {"crypto": 80, "http": 190, "session": 60, "pump": 190}, set()),
-    "js": ("ports/js/src/native/{}.ts", {"crypto": 195, "http": 170, "session": 40, "pump": 145}, set()),  # crypto: EHBP's five, the Sigstore trait's six and the verifier's RSASSA-PSS
-    "swift": ("ports/swift/Sources/EHBP/Native/{}.swift", {"crypto": 45, "http": 185, "session": 35, "pump": 175}, {"seq", "bytes", "str", "string"}),
+    "go": ("ports/go/internal/native/{}.go", {"crypto": 110, "http": 260, "session": 60}),
+    "python": ("ports/python/src/ehbp/native/{}.py", {"crypto": 190, "http": 180, "session": 55}),  # crypto: as js
+    "kotlin": ("ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/{}.kt", {"crypto": 70, "http": 230, "session": 40}),
+    "rust": ("ports/rust/src/native/{}.rs", {"crypto": 80, "http": 290, "session": 60}),
+    "js": ("ports/js/src/native/{}.ts", {"crypto": 195, "http": 230, "session": 40}),  # crypto: EHBP's five, the Sigstore trait's six and the verifier's RSASSA-PSS
+    "swift": ("ports/swift/Sources/EHBP/Native/{}.swift", {"crypto": 45, "http": 300, "session": 35}),  # http: the C callback that is the three traits
 }
 CAPITALIZED = {"kotlin", "swift"}  # Crypto.kt, Crypto.swift
 
@@ -142,14 +141,11 @@ def layout() -> bool:
 def bindings() -> bool:
     ok = True
     for lang in LANGS:
-        _, _, absent = NATIVE[lang]
         missing = []
         for file, names in CANONICAL.items():
             found = [norm(n) for n in declarations(ROOT / native_path(lang, file), PATTERNS[lang])]
             cursor = 0
             for want in names:
-                if want in absent:
-                    continue
                 try:
                     cursor = found.index(norm(want), cursor) + 1
                 except ValueError:
@@ -161,7 +157,7 @@ def bindings() -> bool:
 def budgets() -> bool:
     ok = True
     for lang in LANGS:
-        _, budget, _ = NATIVE[lang]
+        _, budget = NATIVE[lang]
         counts = {f: sum(1 for _ in (ROOT / native_path(lang, f)).open()) for f in FILES}
         over = [f for f in FILES if counts[f] > budget[f]]
         ok &= report("budgets", lang, [f"over budget {over}"] if over else [], " ".join(f"{f} {counts[f]}/{budget[f]}" for f in FILES) + " lines")
@@ -172,7 +168,7 @@ def actions() -> bool:
     ok = True
     for lang in LANGS:
         methods = {n for f in ("crypto", "http", "session") for n in declarations(ROOT / native_path(lang, f), PATTERNS[lang])}
-        text = (ROOT / native_path(lang, "pump")).read_text().lower() if lang == "swift" else ""  # the callback dispatch's cases are lowerCamel
+        text = (ROOT / native_path(lang, "http")).read_text().lower() if lang == "swift" else ""  # the callback dispatch's cases are lowerCamel
         missing = [t for t in ACTION_TAGS if t not in methods and t.lower() not in text]
         ok &= report("actions", lang, [f"unhandled {missing}"] if missing else [], f"{len(ACTION_TAGS) - len(missing)} by trait methods; ")
     return ok

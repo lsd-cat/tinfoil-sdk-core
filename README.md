@@ -27,9 +27,9 @@ Start with [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). The same material is a si
 ## The residue per language
 
 Everything a port writes by hand sits in `ports/<lang>/native/` plus one shim
-per core. The native files bind the four things a core cannot do itself:
-crypto, HTTP, the session store and the entry into `Run`, the core's own
-loop. The core decides; the residue converts bytes and performs calls. Each crypto file
+per core. The native files bind the three things a core cannot do itself:
+crypto, HTTP and the session store; the HTTP object also makes the one call
+into `Run`, the core's own loop. The core decides; the residue performs calls. Each crypto file
 carries a table of its methods and the core that uses them
 ([docs/ports.md](docs/ports.md) section 1). The entry points of the three
 cores, spelled per language, are one table in [docs/surface.md](docs/surface.md)
@@ -45,11 +45,11 @@ section 4.
 | Swift | CryptoKit `Curve25519`, `HMAC<SHA256>`, `AES.GCM`, `SystemRandomNumberGenerator` | not ported yet | `URLSession` | 382 |
 
 The session file is a lock around one `SessionStore` value; every change
-goes through the core's `SessionApply` (JavaScript needs no lock). The pump
-file is what is left around the core's `Run`: `feed`, the bodies handed to
-the caller, the conversions and the error mapping. Swift reaches `Run`
-through the C ABI of `ports/rust/ffi`, its three objects behind one C
-callback.
+goes through the core's `SessionApply` (JavaScript needs no lock). The http
+file also holds `feed`, the one call into the core's `Run`, and the bodies
+handed to the caller; the conversions are the patched runtime's and the
+error mapping is in the generated errors file. Swift reaches `Run` through
+the C ABI of `ports/rust/ffi`, its three objects behind one C callback.
 
 The natives validate nothing the core can check: an all-zero X25519 output,
 a wrong key or nonce length and a malformed signature are refused by the core

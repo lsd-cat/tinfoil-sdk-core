@@ -42,6 +42,19 @@ final class Http: @unchecked Sendable {
         supplied = response
     }
 
+    /// Runs the core's Run on one caller event (Start, DiscoverStart, ResponseHead on the token-only path,
+    /// CallerRead or CallerClose): the terminal action it reached, if any, read through its associated
+    /// values; a Fail is thrown instead. Cancelling the caller's task cancels the transaction.
+    func feed(_ e: Event) async throws -> Action? {
+        let outcome = await withTaskCancellationHandler {
+            await blocking { self.state.run(e, callback, Unmanaged.passUnretained(self).toOpaque()) }
+        } onCancel: { cancel() }
+        if case let .fail(code, message) = outcome {
+            throw lock.withLock { defer { out.cause = nil }; return error(code, message, out.cause) }
+        }
+        return outcome
+    }
+
     // http: the five performers over URLSession (send, readHead, write, read, close), written by hand.
     /// Starts the transaction and returns; a URL the platform cannot parse is the cause readHead reports.
     func send(_ verb: String, _ url: String, _ headers: Headers, _ hasBody: Bool) {
@@ -180,21 +193,6 @@ let callback: EhbpCallback = { ctx, method, input, len, out, outLen in
 /// shortcut: a run holds a GCD worker thread; move to a dedicated Thread if many exchanges run at once.
 private func blocking<T>(_ f: @escaping @Sendable () -> T) async -> T {
     await withCheckedContinuation { c in DispatchQueue.global().async { c.resume(returning: f()) } }
-}
-
-extension Http {
-    /// Runs the core's Run on one caller event (Start, DiscoverStart, ResponseHead on the token-only path,
-    /// CallerRead or CallerClose): the terminal action it reached, if any, read through its associated
-    /// values; a Fail is thrown instead. Cancelling the caller's task cancels the transaction.
-    func feed(_ e: Event) async throws -> Action? {
-        let outcome = await withTaskCancellationHandler {
-            await blocking { self.state.run(e, callback, Unmanaged.passUnretained(self).toOpaque()) }
-        } onCancel: { cancel() }
-        if case let .fail(code, message) = outcome {
-            throw lock.withLock { defer { out.cause = nil }; return error(code, message, out.cause) }
-        }
-        return outcome
-    }
 }
 
 /// Keeps `onDrop` alive with the caller's stream; dropping the stream runs it.

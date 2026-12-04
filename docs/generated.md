@@ -31,7 +31,7 @@ It is replaced whole (`gen/markers.py`). A whole file carries a "do not edit" he
 
 | Target | Source | Output | Languages (`LANGS`) | Profile keys (`PROFILE_KEYS`) |
 | --- | --- | --- | --- | --- |
-| `errors` | `CodeString` and the typed `const` block of `ehbp/core.dfy` (`gen/dafny_decls.py`) | the whole `errors` and `protocol` files (templates `errors`, `protocol`; Rust through `rustfmt`) | go, python, kotlin, rust, js | `files`, `error_native` |
+| `errors` | `CodeString` and the typed `const` block of `ehbp/core.dfy` (`gen/dafny_decls.py`) | the whole `errors` and `protocol` files (templates `errors`, `protocol`; Rust through `rustfmt`): the error type, one class or case per code, and the mapping from the core's `CodeString` (`code`, `error`, `unwrap`) | go, python, kotlin, rust, js | `files`, `error_native` |
 | `core` | `ACCESSOR` in `gen/core.py`: the ops of `OPS` (`gen/ffi.py`) that take and return bytes and strings (`ParseConfig`, `MarshalConfig`, `CheckPublicKey`, `NonceFor`, `EncodeHex`, `DecodeHex`, `FormatToken`) plus `ParseToken` (parse and `ValidateTokenFields` in one call, returning the native token type); the profile's `core` section | the `core` region of the accessor file; Swift's is every op of `OPS` over the ABI | all six | `files`, `comment`, `end_gap`, `region_indent`, `casing`, `types`, `core` |
 | `ffi` | `ROOTS` and `OPS` in `gen/ffi.py` over the datatypes of both Dafny files (`SOURCES`) | the `ffi` region of `ports/rust/ffi/src/lib.rs` and `ports/swift/Sources/EHBP/Core.swift` | rust, swift | `files`, `ffi_ty`, `ffi_name`, `ffi_enc`, `ffi_dec`, `ffi_coder` |
 
