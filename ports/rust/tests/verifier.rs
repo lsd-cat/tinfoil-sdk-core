@@ -62,7 +62,8 @@ fn verify_attestation_rejects_with_the_spec_code() {
 fn tdx_quote_stage_runs_on_a_worker_sized_stack() {
     let (fx, document, nonce, trust, repo, now) = inputs("quote-tdx", "tdx-happy");
     let stage = fx["operation"].as_str().unwrap().to_string();
-    let facts = std::thread::Builder::new().stack_size(64 << 20)  // the TDX stage recurses deeply; debug frames need far more than release.spawn(move || verifier_stage(&stage, &document, nonce.as_deref(), &repo, &trust, now, false, &[]).unwrap()).unwrap().join().unwrap();
+    // The TDX stage recurses deeply; debug frames need far more than release.
+    let facts = std::thread::Builder::new().stack_size(64 << 20).spawn(move || verifier_stage(&stage, &document, nonce.as_deref(), &repo, &trust, now, false, &[]).unwrap()).unwrap().join().unwrap();
     let regs: Vec<&str> = facts.strip_prefix("enclave_measurement=").unwrap().split(',').collect(); // MRTD and RTMR0 to RTMR3
     assert!(regs.len() == 5 && regs.iter().all(|r| r.len() == 96), "{facts}");
 }
