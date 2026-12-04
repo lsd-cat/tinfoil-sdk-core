@@ -346,7 +346,7 @@ region of it) rendered by `conformance/tools/gen.py`.
 
 | Role | Go | Python | JavaScript | Rust | Kotlin (`ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/`) | Swift (`ports/swift/Sources/EHBP/`) |
 | --- | --- | --- | --- | --- | --- | --- |
-| native: crypto | `ports/go/internal/native/crypto.go` 105 | `ports/python/src/ehbp/native/crypto.py` 75 | `ports/js/src/native/crypto.ts` 187 | `ports/rust/src/native/crypto.rs` 73 | `native/Crypto.kt` 63 | `Native/Crypto.swift` 39 |
+| native: crypto | `ports/go/internal/native/crypto.go` 105 | `ports/python/src/ehbp/native/crypto.py` 185 | `ports/js/src/native/crypto.ts` 187 | `ports/rust/src/native/crypto.rs` 73 | `native/Crypto.kt` 63 | `Native/Crypto.swift` 39 |
 | native: http | `ports/go/internal/native/http.go` 172 | `ports/python/src/ehbp/native/http.py` 132 | `ports/js/src/native/http.ts` 162 | `ports/rust/src/native/http.rs` 182 | `native/Http.kt` 153 | `Native/Http.swift` 178 |
 | native: session | `ports/go/internal/native/session.go` 52 | `ports/python/src/ehbp/native/session.py` 48 | `ports/js/src/native/session.ts` 36 | `ports/rust/src/native/session.rs` 54 | `native/Session.kt` 36 | `Native/Session.swift` 29 |
 | native: pump (`feed` into `Run`, the bodies, the conversions) | `ports/go/internal/native/pump.go` 162 | `ports/python/src/ehbp/native/pump.py` 96 (+ `__init__.py` 9) | `ports/js/src/native/pump.ts` 139 | `ports/rust/src/native/pump.rs` 182 (+ `mod.rs` 11) | `native/Pump.kt` 118 | `Native/Pump.swift` 168 |
@@ -354,9 +354,9 @@ region of it) rendered by `conformance/tools/gen.py`.
 | core (test accessor) | `ports/go/client/core.go` 181, `core` region gen | `ports/python/src/ehbp/core.py` 142, region gen | `ports/js/src/core.ts` 84, region gen | `ports/rust/src/core.rs` 300, region gen | `Core.kt` 111, region gen | `Core.swift` 531: `ffi` and `core` regions gen, `CoreState` and `CoreHelpers` by hand |
 | errors | `ports/go/protocol/errors.go` 64 gen | `ports/python/src/ehbp/errors.py` 102 gen | `ports/js/src/errors.ts` 83 gen | `ports/rust/src/error.rs` 110 gen | `ports/go/protocol/Errors.kt` 38 gen | `Errors.swift` 49 (by hand: Swift has no Dafny bundle) |
 | protocol | `ports/go/protocol/protocol.go` 11 gen | `ports/python/src/ehbp/protocol.py` 24 gen | `ports/js/src/protocol.ts` 16 gen | `ports/rust/src/protocol.rs` 22 gen | `ports/go/protocol/Protocol.kt` 9 gen | `Protocol.swift` 64 (by hand) |
-| bundle (the Dafny output as the port sees it) | imports `ports/go/generated/*` | `ports/python/src/ehbp/_gen/__init__.py` 21 (path shim over `ports/python/generated`) | `ports/js/src/bundle.ts` 126, the typed view of `ports/js/generated/ehbp.js` | `ports/rust/generated` as crate `ehbp-core` (`ports/rust/src/lib.rs` 23) | `ports/kotlin/generated` as a `srcDir` | the `ffi` region of `Core.swift` over `ports/rust/ffi/src/lib.rs` 1372 (region gen) |
+| bundle (the Dafny output as the port sees it) | imports `ports/go/generated/*` | `ports/python/src/ehbp/_gen/__init__.py` 28 (path shim over `ports/python/generated`) | `ports/js/src/bundle.ts` 126, the typed view of `ports/js/generated/ehbp.js` | `ports/rust/generated` as crate `ehbp-core` (`ports/rust/src/lib.rs` 23) | `ports/kotlin/generated` as a `srcDir` | the `ffi` region of `Core.swift` over `ports/rust/ffi/src/lib.rs` 1372 (region gen) |
 | server | `ports/go/identity/identity.go` 182, `ports/go/identity/middleware.go` 62, `ports/go/identity/crypt.go` 65, `ports/go/internal/native/server.go` 151 | – | – | – | – | – |
-| other | – | – | `ports/js/src/index.ts` 37; `ports/js/src/sigstore.ts` and `ports/js/src/verifier.ts`, the Sigstore and verifier shims | – | `identity/Identity.kt` 14: the public token type, package-bound | – |
+| other | – | `ports/python/src/ehbp/sigstore.py` 177 and `ports/python/src/ehbp/verifier.py` 218, the Sigstore and verifier shims | `ports/js/src/index.ts` 37; `ports/js/src/sigstore.ts` and `ports/js/src/verifier.ts`, the Sigstore and verifier shims | – | `identity/Identity.kt` 14: the public token type, package-bound | – |
 
 What legitimately differs per language, and where it is:
 
@@ -395,8 +395,8 @@ builds with one command ([generated.md](generated.md) section 2).
 | --- | --- | --- |
 | `ports/go/generated/{EHBP,Kit_Bytes,Kit_Hex,Std_Wrappers,Std_BoundedInts,dafny,System_}` | `ehbp/core.dfy` and the Go runtime | `build/generate.sh` |
 | `ports/go/generated/{EHBPEvents,EHBPServer,Kit_Utf8,Kit_Json,Kit_Hkdf,Std_Math,Std_Relations,Std_Collections_Seq}` | `ehbp/server.dfy` | `build/generate-events.sh` |
-| `ports/js/generated` | `build/program.dfy`: `ehbp/events.dfy` (client only), `sigstore/core.dfy`, `verifier/core.dfy` | `build/generate-events.sh` |
-| `ports/python/generated`, `ports/rust/generated`, `ports/kotlin/generated` | `ehbp/events.dfy` (client only, no tests) | `build/generate-events.sh` |
+| `ports/js/generated`, `ports/python/generated` | `build/program.dfy`: `ehbp/events.dfy` (client only), `sigstore/core.dfy`, `verifier/core.dfy` | `build/generate-events.sh` |
+| `ports/rust/generated`, `ports/kotlin/generated` | `ehbp/events.dfy` (client only, no tests) | `build/generate-events.sh` |
 
 Both scripts end in `build/patch-runtime.py`. It applies four runtime
 patches. It also rewrites the printer of every secret-bearing constructor
@@ -492,7 +492,7 @@ the operation name.
   the rule table of [sigstore.md](sigstore.md) or [verifier.md](verifier.md)
   section 3 names, and its `Sig_*` or `Ver_*` lemma. Then the fixture runner
   (`sigstore_run.py`, `verifier_run.py`) and `spec_check.py`. The JavaScript
-  shim changes only if the inputs or the result do.
+  and Python shims change only if the inputs or the result do.
 - A port change: the role file of section 5, read against the same file in
   another port. `check.py` for the shape, the port's unit suite, the harness
   for its adapter.

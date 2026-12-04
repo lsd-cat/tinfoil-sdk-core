@@ -65,6 +65,12 @@ core's trait (`verifier/core.dfy`, `Verifier.Crypto`) adds `verifyRsaPssSha384`
 too. `verifierCrypto` is `sigstoreCrypto` plus that method; `verifier.ts`
 hands it `Verifier.Verify`.
 
+Python's `crypto` carries the same two traits, synchronous, over
+`cryptography` and `hashlib`: the seven primitives after EHBP's five, then
+`SigstoreCrypto` and `VerifierCrypto`, classes over the translated traits as
+`Crypto` is over EHBP's; `sigstore.py` and `verifier.py` hand them to the
+cores. Its header carries the same used-by table.
+
 `check.py` fails on four things. A native or role file is missing
 (`layout`). A declaration is missing or misordered (`bindings`). A file
 grew past its budget (`budgets`). An action tag has no trait method (Swift:
@@ -237,6 +243,7 @@ Some ports add files:
 | JavaScript | `ports/js/src/bundle.ts` | the typed view of the Dafny bundle |
 | JavaScript | `ports/js/src/sigstore.ts` | the Sigstore verifier shim: `verifyBundle(bundleJson, trustedRoot, policy, artifact, now?)` over `Sigstore.Verify` of the same bundle, or over `Sigstore.VerifyWithRoot` when `trustedRoot` is a `TrustedRoot` from `loadTrustedRoot(trustedRootJson)` (`Sigstore.LoadRoot` once per root) ([generated.md](generated.md) section 2), a `SigstorePolicy` in the fixture shape, `SigstoreError` carrying the SPEC section 6 code; the `sigstore` role of `ROLES` |
 | JavaScript | `ports/js/src/verifier.ts` | the attestation verifier shim ([verifier.md](verifier.md)): `verifyAttestation(document, nonce, trust, policy, now)` over `Verifier.Verify`, a `VerifierTrust` (the Sigstore root bytes, the AMD chain PEMs, the Intel root PEM, the optional `TinfoilKeys`), a `VerifierPolicy` (the pin and its kind, the maximum age, the pinned launch, the registry ids), a `VerifierResult` of the SPEC 5.8 facts (with the `VerifierConfig` identity and the container digests under the config profile), `VerifierError` carrying the section 6 `code` and the nested Sigstore `cause`; `verifierStage` runs one conformance stage as `RunStage` of `verifier/fixtures.dfy` for the harness; the `verifier` role of `ROLES` |
+| Python | `ports/python/src/ehbp/sigstore.py`, `ports/python/src/ehbp/verifier.py` | the same two shims in Python: `verify_bundle(bundle, root, policy, artifact, now=None)`, `load_trusted_root(root)` and `verify_with_root(bundle, root, policy, artifact, now=None)` with `SigstoreArtifact`, `SigstoreResult` and `SigstoreError`; `verify_attestation(document, nonce, trust, policy, now)` with `VerifierTrust`, `VerifierPolicy` (over `VerifierPin`), `VerifierResult` and `VerifierError`, and `verifier_stage(...)` for the harness; the `sigstore` and `verifier` roles of `ROLES` |
 | Swift | the `ffi` region of `Core.swift` | the same typed view |
 | Kotlin | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/identity/Identity.kt` | the public token type stays here because its package name is API |
 

@@ -226,13 +226,14 @@ Each case is one `sigstore_verify` operation with these fields.
 
 The adapter resolves the reference and must not special-case ids.
 
-`python3 conformance/harness/run.py --family sigstore --adapter js --adapter js-chromium`
+`python3 conformance/harness/run.py --family sigstore --adapter js --adapter js-chromium --adapter python`
 runs the family through the JavaScript port (`verifyBundle`, Node and
-Chromium) with the expected outcome and code per fixture and the cross-diff
-of the EHBP families. The harness inlines a referenced root as
-`trusted_root_json`, so a browser page needs no file. The cases name the
-JavaScript runners only (`runners`), so every other adapter reports them as
-not applicable; `sigstore_verify` is therefore not in the operations table
+Chromium) and the Python port (`verify_bundle`) with the expected outcome
+and code per fixture and the cross-diff of the EHBP families. The harness
+inlines a referenced root as `trusted_root_json`, so a browser page needs no
+file. The cases name the runners whose port carries the core (`CORE_RUNNERS`:
+JavaScript and Python), so every other adapter reports them as not
+applicable; `sigstore_verify` is therefore not in the operations table
 above, which `check.py operations` holds every adapter to.
 
 ## The verifier family
@@ -250,10 +251,11 @@ The expectation is the pinned code and nested Sigstore cause, else the layer
 of the tinfoil code, and on acceptance the pinned facts, which the adapter
 reports as the UTF-8 hex of `verifierStage`'s `name=value;...` text.
 
-`python3 conformance/harness/run.py --family verifier --adapter js --adapter js-chromium`
-runs the family through the JavaScript port (Node and Chromium). As the
-sigstore family, the cases name the JavaScript runners only, so
-`verifier_stage` is not in the operations table above.
+`python3 conformance/harness/run.py --family verifier --adapter js --adapter js-chromium --adapter python`
+runs the family through the JavaScript port (Node and Chromium) and the
+Python port (`verifier_stage`). As the sigstore family, the cases name the
+JavaScript and Python runners only, so `verifier_stage` is not in the
+operations table above.
 
 ### Sources
 

@@ -5,8 +5,8 @@ The verified core of the Tinfoil SDKs. One Dafny source per protocol, compiled i
 | Core | What it does | Spec | Status |
 | --- | --- | --- | --- |
 | EHBP | encrypts HTTP bodies end to end; proxies route on the metadata | [ehbp/SPEC.md](ehbp/SPEC.md) | verified, six ports, 130 fixtures |
-| Sigstore | verifies a Sigstore bundle against a pinned trusted root | [sigstore/SPEC.md](sigstore/SPEC.md) | verified, 133 fixtures; JavaScript port |
-| Verifier | verifies a Tinfoil attestation document: enclave quote, provenance, policy | [verifier/SPEC.md](verifier/SPEC.md) | verified for both profiles (SEV-SNP and TDX; release and config), 270 fixtures; JavaScript port, the others next |
+| Sigstore | verifies a Sigstore bundle against a pinned trusted root | [sigstore/SPEC.md](sigstore/SPEC.md) | verified, 133 fixtures; JavaScript and Python ports |
+| Verifier | verifies a Tinfoil attestation document: enclave quote, provenance, policy | [verifier/SPEC.md](verifier/SPEC.md) | verified for both profiles (SEV-SNP and TDX; release and config), 270 fixtures; JavaScript and Python ports, the others next |
 
 Each core is a pure state machine or function. Every native call goes through a small trait: crypto, one HTTP transaction, a mutex. The ports implement those traits and nothing else. [docs/surface.md](docs/surface.md) is the API an SDK calls.
 
@@ -39,7 +39,7 @@ section 4.
 | --- | --- | --- | --- | --- |
 | Go | `crypto/ecdh`, `crypto/hmac`, `crypto/aes` with `crypto/cipher`, `crypto/rand` | not ported yet | `net/http` | 827 (with the server glue) |
 | JavaScript | `@noble/curves` X25519; WebCrypto HMAC, AES-GCM, `getRandomValues` | WebCrypto, asynchronous; `@noble/curves` only for the digest-form artifact signature and as the Ed25519 fallback | `fetch` | 522 |
-| Python | `cryptography`: X25519, HMAC, AESGCM; `os.urandom` | not ported yet | `httpx` | 365 |
+| Python | `cryptography`: X25519, HMAC, AESGCM; `os.urandom` | `cryptography`: ECDSA (over the digest and the message), Ed25519, RSA-PSS; `hashlib` SHA-256/384; synchronous | `httpx` | 484 |
 | Rust | `x25519-dalek`, `hmac` with `sha2`, `aes-gcm`, `rand` OsRng | not ported yet | `reqwest` | 544 |
 | Kotlin | BouncyCastle X25519 and HMAC (Android API 21); JDK AES-GCM and `SecureRandom` | not ported yet | OkHttp | 382 |
 | Swift | CryptoKit `Curve25519`, `HMAC<SHA256>`, `AES.GCM`, `SystemRandomNumberGenerator` | not ported yet | `URLSession` | 382 |
@@ -65,8 +65,8 @@ Generated code is not committed. CI generates it on every push. Locally:
 ```
 
 Then build any port with one command; see [docs/generated.md](docs/generated.md).
-Every bundle carries the EHBP client; the JavaScript bundle carries the Sigstore
-and verifier cores too.
+Every bundle carries the EHBP client; the JavaScript and Python bundles carry
+the Sigstore and verifier cores too.
 
 ## Verify
 

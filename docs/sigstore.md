@@ -10,7 +10,11 @@ rule the core decides; `sigstore/tests.dfy` the `{:test}` drivers;
 `sigstore/fixtures.dfy` the fixture driver that
 `conformance/tools/sigstore_run.py` translates to Python and runs over
 every fixture of `conformance/vectors/sigstore`. Rules, tests and the driver are
-never translated into a port.
+never translated into a port. The JavaScript and Python ports carry the core
+in their bundles (`build/program.dfy`); `ports/js/src/sigstore.ts` and
+`ports/python/src/ehbp/sigstore.py` are the shims ([ports.md](ports.md)
+section 4) and the harness runs the same fixtures through them
+([conformance.md](conformance.md), the sigstore family).
 
 | File | Role |
 |---|---|
@@ -106,8 +110,8 @@ a root that fails section 4 fails with its fault, then the policy, then the
 bundle.
 
 Not proven: the native primitives and the Dafny backends (as for EHBP); that
-the ports agree with the Python run is the harness's job once the ports
-exist. `Kit.Jcs`'s parser inversion and `Kit.Der`'s OID uniqueness are the
+the ports agree with the Python run is the harness's job (the sigstore
+family over the JavaScript and Python adapters today). `Kit.Jcs`'s parser inversion and `Kit.Der`'s OID uniqueness are the
 kit's open proofs (`shared/kit/README.md`).
 
 ## 3. SPEC rule to lemma, test or fixture

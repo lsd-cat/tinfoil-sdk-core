@@ -95,12 +95,13 @@ Two scripts write the bundles. Both run from any directory: they cd to the repos
 | `build/generate.sh` | `ehbp/core.dfy` with its runtime | Go | `ports/go/generated/<pkg>` | `EHBP`, `Kit_Bytes`, `Kit_Hex`, `Std_Wrappers`, `Std_BoundedInts`, `dafny`, `System_` |
 | `build/generate-events.sh` | `ehbp/server.dfy` | Go | `ports/go/generated/<pkg>` | `EHBPEvents`, `EHBPServer`, `Kit_Utf8`, `Kit_Json`, `Kit_Hkdf`, `Std_Math`, `Std_Relations`, `Std_Collections_Seq`; imports the same `EHBP`, `Kit_Bytes`, `Kit_Hex` and runtime |
 | `build/generate-events.sh` | `build/program.dfy`: `ehbp/events.dfy` (client only) and `sigstore/core.dfy` | JavaScript | `ports/js/generated/ehbp.js` | one program: `EHBP`, `EHBPEvents`, `Sigstore` and the kit and Std modules they include; no server, no tests. The EHBP modules are the same as alone; Sigstore adds about 470 KB raw (283 KB to 751 KB) |
-| `build/generate-events.sh` | `ehbp/events.dfy` (client only) | Python | `ports/python/generated/` | `EHBP`, `EHBPEvents` and the kit and Std modules they include |
-| `build/generate-events.sh` | `ehbp/events.dfy` (client only) | Rust | `ports/rust/generated/` (crate `ehbp-events-core`) | same as the Python bundle |
-| `build/generate-events.sh` | `ehbp/events.dfy` (client only) | Java | `ports/kotlin/generated/` | same as the Python bundle |
+| `build/generate-events.sh` | `build/program.dfy`, as JavaScript | Python | `ports/python/generated/` | one module per Dafny module: `EHBP`, `EHBPEvents`, `Sigstore`, `Verifier` and the kit and Std modules they include |
+| `build/generate-events.sh` | `ehbp/events.dfy` (client only) | Rust | `ports/rust/generated/` (crate `ehbp-events-core`) | `EHBP`, `EHBPEvents` and the kit and Std modules they include |
+| `build/generate-events.sh` | `ehbp/events.dfy` (client only) | Java | `ports/kotlin/generated/` | same as the Rust bundle |
 
-Only JavaScript carries the Sigstore core so far: the script's structure does
-not force the other backends to, and no other port drives it yet.
+JavaScript and Python carry the Sigstore and verifier cores; Rust and Java
+translate the client core alone: the script's structure does not force them
+to, and no other port drives the two cores yet.
 
 Both scripts then run `build/patch-runtime.py`. It patches whichever bundles exist.
 It rewrites one verbatim anchor per patch. It fails when an anchor is in neither its original nor its patched form.
@@ -273,6 +274,6 @@ One only a proof names becomes `ghost`.
 `build/prune.py --std` deletes every declaration outside `KEEP`, `export` sets included.
 `shared/std/README.md` lists what stays.
 
-A kit module only the Sigstore core includes (`Kit.Base64` .. `Kit.Pattern`) is translated into the JavaScript bundle alone (`build/program.dfy`).
+A kit module only the Sigstore core includes (`Kit.Base64` .. `Kit.Pattern`) is translated into the JavaScript and Python bundles alone (`build/program.dfy`).
 Its declarations stay live through `shared/kit/tests.dfy`.
 `build/prune.py` alone prints the reachability per file.
