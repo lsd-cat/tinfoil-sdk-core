@@ -9,11 +9,13 @@ bundle, its DER and X.509 node helpers for the AMD material) and the kit;
 decides; `verifier/tests.dfy` the `{:test}` drivers; `verifier/fixtures.dfy`
 the fixture driver that `conformance/tools/verifier_run.py` translates to
 Python and runs over every fixture of `conformance/vectors/verifier`. Rules,
-tests and the driver are never translated. The JavaScript and Python ports
-carry the core in their bundles (`build/program.dfy`); `ports/js/src/verifier.ts`
-and `ports/python/src/ehbp/verifier.py` are the shims ([ports.md](ports.md)
-section 4) and the harness runs the same fixtures through them
-([conformance.md](conformance.md), the verifier family).
+tests and the driver are never translated. The JavaScript, Python, Go and
+Kotlin ports carry the core in their bundles (`build/program.dfy`;
+`verifier/core.dfy` for Go); `ports/js/src/verifier.ts`,
+`ports/python/src/ehbp/verifier.py`, `ports/go/verifier/verifier.go` and
+`ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Verifier.kt` are the shims
+([ports.md](ports.md) section 4) and the harness runs the same fixtures
+through them ([conformance.md](conformance.md), the verifier family).
 
 Stage 1 covers the release profile end to end for SEV-SNP; stage 2 adds the
 TDX quote layer (SPEC 5.4, 5.5.25 to 5.5.32: `AuthenticateTdx`, `AssembleTdx`,
@@ -41,8 +43,8 @@ The gate: `dafny verify --verification-time-limit 120 verifier/*.dfy`,
 verifier/spec_check.py` and
 `conformance/tools/check.py` (`rules` for the table below, `dead` for the
 compiled declarations), and `python3 conformance/harness/run.py --family
-verifier --adapter js --adapter js-chromium --adapter python` for the
-JavaScript and Python ports.
+verifier --adapter js --adapter js-chromium --adapter python --adapter go
+--adapter kotlin` for the JavaScript, Python, Go and Kotlin ports.
 
 ## 1. The native surface
 
