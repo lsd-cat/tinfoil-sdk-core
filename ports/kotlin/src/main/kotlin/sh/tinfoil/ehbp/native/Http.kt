@@ -31,7 +31,7 @@ import sh.tinfoil.ehbp.protocol.error
 import java.io.IOException
 import java.io.InputStream
 import java.math.BigInteger
-import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -63,7 +63,8 @@ internal class Http(
         }
     }
     internal var handed = false // Send took the body
-    private val head = CompletableFuture<Response?>() // the transaction's result, completed on its thread
+    private val headReady = CountDownLatch(1) // counted down on the transaction's thread, with answer set (API 1: no CompletableFuture below API 24)
+    @Volatile private var answer: Response? = null
     internal var sendErr: Throwable? = null
     internal var respErr: Throwable? = null
     @Volatile internal var bodyErr: Throwable? = null // native causes behind a Transport failure
@@ -97,18 +98,20 @@ internal class Http(
         val native = if (hasBody) streaming() else if (verb in bodyRequired) ByteArray(0).toRequestBody() else null
         thread(name = "EHBP transaction", isDaemon = true) {
             try {
-                head.complete(client.newCall(Request.Builder().url(url).headers(headersOf(headers)).method(verb, native).build()).execute())
+                answer = client.newCall(Request.Builder().url(url).headers(headersOf(headers)).method(verb, native).build()).execute()
             } catch (e: Throwable) {
                 sendErr = e
                 upload.source.close() // the transport gave up; a blocked write returns
-                head.complete(null)
+            } finally {
+                headReady.countDown()
             }
         }
     }
 
     /** readHead waits for the transaction's head: ok, status, headers. */
     fun readHead(): Triple<Boolean, Int, Headers?> {
-        val resp = head.get() ?: return Triple(false, 0, null)
+        headReady.await()
+        val resp = answer ?: return Triple(false, 0, null)
         response = resp
         return Triple(true, resp.code, resp.headers)
     }
