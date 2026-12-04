@@ -598,7 +598,7 @@ coarse code and no layer.
 | `config-repo-pin` | `PROVENANCE_REJECTED` | 3.6.2 | `PROVENANCE_PIN_MISMATCH` |
 | `config-no-config-entry` | `PROVENANCE_REJECTED` | 5.2.24.1 | `PROVENANCE_COLLATERAL_MISSING` |
 | `config-unsigned-config` | `PROVENANCE_REJECTED` | 5.2.24.2 | `PROVENANCE_APPROVAL` |
-| `config-config-too-large` | `PROVENANCE_REJECTED` | 5.2.24.2 | `PROVENANCE_APPROVAL` |
+| `config-config-too-large` | `ENVELOPE_REJECTED` | 3.1.1 | `ENVELOPE_INVALID` |
 | `config-endorsement-ref-malformed` | `PROVENANCE_REJECTED` | 5.2.24.2 | `PROVENANCE_APPROVAL` |
 | `config-v1-entry-without-config` | `PROVENANCE_REJECTED` | 5.2.24.2 | `PROVENANCE_APPROVAL` |
 | `config-v2-key-signed-default-roots` | `PROVENANCE_REJECTED` | 5.2.24.2 | `PROVENANCE_APPROVAL` |
@@ -661,6 +661,7 @@ coarse code and no layer.
 | `config-freshness-predicate-shape` | `PROVENANCE_REJECTED` | 5.2.34.2 | `PROVENANCE_STATEMENT` |
 | `config-freshness-wrong-key` | `PROVENANCE_REJECTED` | 5.2.34.3 | `PROVENANCE_BUNDLE/KEY_NOT_TRUSTED` |
 | `config-host-data-mismatch` | `POLICY_REJECTED` | 5.5.8 | `POLICY_FIELD_MISMATCH` |
+
 Not fixtured anywhere today: a TDX config-profile document (the SEV-SNP
 document carries the runtime's five TDX registers unexercised), a Turin
 config-profile document, `QUOTE_IDENTITY_INVALID` (masked CHIP_ID), `PROVENANCE_SUBJECT`

@@ -179,7 +179,7 @@ def registry_leaf(issuer, issuer_key, k, scope: str, *, seconds=600, start=AT - 
 
 def tsa_leaf(root, root_key, k, cn="ehbp config TSA"):
     return (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])).issuer_name(root.subject).public_key(k.public_key()).serial_number(2)
-            .not_valid_before(BASE - datetime.timedelta(days=1)).not_valid_after(BASE + datetime.timedelta(days=3650))
+            .not_valid_before(BASE - datetime.timedelta(days=30)).not_valid_after(BASE + datetime.timedelta(days=3650))
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
             .add_extension(x509.KeyUsage(True, False, False, False, False, False, False, False, False), critical=True)
             .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING]), critical=True)
@@ -193,13 +193,13 @@ def der(cert) -> bytes:
 class Tsa:
     def __init__(self, root_name: str, leaf_name: str):
         self.root_key, self.leaf_key = key(root_name), key(leaf_name)
-        self.root = ca_cert(self.root_key, "ehbp config TSA root", eku=[ExtendedKeyUsageOID.TIME_STAMPING])
+        self.root = ca_cert(self.root_key, "ehbp config TSA root", not_before=BASE - datetime.timedelta(days=30), eku=[ExtendedKeyUsageOID.TIME_STAMPING])
         self.leaf = tsa_leaf(self.root, self.root_key, self.leaf_key)
 
     def entry(self) -> dict:
         return {"subject": {"organization": "ehbp", "commonName": "ehbp config TSA"}, "uri": "https://tsa.config.synthetic",
                 "certChain": {"certificates": [{"rawBytes": b64(der(self.leaf))}, {"rawBytes": b64(der(self.root))}]},
-                "validFor": {"start": (BASE - datetime.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")}}
+                "validFor": {"start": (BASE - datetime.timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")}}
 
     def timestamp(self, data: bytes, at: datetime.datetime = AT, policy: str = TSA_POLICY) -> bytes:
         """A granted TimeStampResp whose TSTInfo imprint is SHA-256 of data (sigstore/SPEC.md 5.4)."""
@@ -387,8 +387,8 @@ def main() -> int:
         art = sev.build_sev(measurement=MEASUREMENT, chip_id=CHIP_ID, host_data=host_data if host_data is not None else sha(config or b""), policy=0x30000, report_data=ladder)
         doc["cpu_evidence"]["report_base64"] = env.b64(art["report"])
         plat, plat_digest = platform or platform_bundle()
-        cfg = {"endorsement_ref": ref or endorsement_ref(approval), "sigstore_bundle": approval}
-        if with_config and config is not None:
+        cfg = {"config_base64": b64(config)} if entry_format == "config/v1" else {"endorsement_ref": ref or endorsement_ref(approval), "sigstore_bundle": approval}
+        if with_config and config is not None and entry_format != "config/v1":
             cfg["config_base64"] = b64(config)
         if issuer is not None:
             cfg["issuer_certificate_der"] = b64(der(issuer))
@@ -428,7 +428,8 @@ def main() -> int:
         inputs = {"document_json": b64(doc), "nonce_hex": env.NONCE.hex(), "repo": repo, "pin_kind": pin_kind, "trust": trust, "verification_time_unix": NOW}
         if registry_ids is not None:
             inputs["registry_ids"] = registry_ids
-        expect = {"outcome": "ok" if code is None else "error", "error_code": code, "tinfoil_code": None if code is None else ("PROVENANCE_REJECTED" if code.startswith(("PROVENANCE", "FRESHNESS", "POLICY_ARTIFACT")) else "POLICY_REJECTED" if code.startswith("POLICY") else "MALFORMED_INPUT"),
+        coarse = {"PROVENANCE": "PROVENANCE_REJECTED", "FRESHNESS": "PROVENANCE_REJECTED", "POLICY_ARTIFACT": "PROVENANCE_REJECTED", "POLICY": "POLICY_REJECTED", "ENVELOPE": "ENVELOPE_REJECTED", "INVALID": "MALFORMED_INPUT"}
+        expect = {"outcome": "ok" if code is None else "error", "error_code": code, "tinfoil_code": None if code is None else next(v for k, v in coarse.items() if code.startswith(k)),
                   "note": note or f"verifier/SPEC.md {rule}"}
         if cause:
             expect["cause"] = cause
@@ -472,7 +473,7 @@ def main() -> int:
     add("unsigned-config", "5.2.24.2", doc2, art, code="PROVENANCE_APPROVAL", note="a config/v1 entry needs a caller authorizer, which is out of scope")
     big = config_bytes(extra={"pad": "x" * (1 << 20)})
     doc2, art2 = document(config=big, approval=key_approval(config_statement(big)))
-    add("config-too-large", "5.2.24.2", doc2, art2, code="PROVENANCE_APPROVAL")
+    add("config-too-large", "3.1.1, 5.2.24.2", doc2, art2, code="ENVELOPE_INVALID", note="a config above 1 MiB cannot reach 5.2.24.2 through a document: its base64 exceeds the reader's 1 MiB string bound (sigstore/SPEC.md 3.1.1) at the envelope")
     doc2, _ = document(config=happy_config, approval=key_approval(st1), ref="sha256:" + "ZZ" * 32)
     add("endorsement-ref-malformed", "5.2.24.2", doc2, art, code="PROVENANCE_APPROVAL")
     doc2, _ = document(config=happy_config, approval=key_approval(st1), with_config=False)
