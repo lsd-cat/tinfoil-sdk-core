@@ -19,6 +19,7 @@ import okio.Source
 import okio.buffer
 import java.io.IOException
 import java.math.BigInteger
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -47,7 +48,8 @@ internal class Http(
             try { body!!.writeTo(sink); sink.flush() } catch (e: Throwable) { bodyErr = e } finally { producer.sink.runCatching { close() } }
         }
     }
-    internal var handed = false // the upload lane owns body
+    internal var handed = false // Send took the body
+    private val head = CompletableFuture<Response?>() // the transaction's result, completed on its thread
     internal var sendErr: Throwable? = null
     internal var respErr: Throwable? = null
     @Volatile internal var bodyErr: Throwable? = null // native causes behind a Transport failure
@@ -65,23 +67,31 @@ internal class Http(
     var plain = ByteArray(0) // EmitPlaintext since the last Read
     var headers: Headers? = null
 
-    // http: the four performers over OkHttp (send, write, read, close), written by hand.
-    /** send performs the transaction and reports its head; with a body it blocks while the upload lane feeds the pipe. */
-    fun send(verb: String, url: String, headers: List<Pair<String, String>>, hasBody: Boolean): Triple<Boolean, Int, Headers?> {
+    // http: the performers over OkHttp (send, readHead, write, read, close), written by hand.
+    /** send starts the transaction on its own thread and returns at once; the writes that follow feed the pipe it uploads. */
+    fun send(verb: String, url: String, headers: List<Pair<String, String>>, hasBody: Boolean) {
+        handed = hasBody
         // OkHttp insists on a body object for POST and friends; an empty one is bodyless on the wire.
         val native = if (hasBody) streaming() else if (verb in bodyRequired) ByteArray(0).toRequestBody() else null
-        val resp = try {
-            client.newCall(Request.Builder().url(url).headers(headersOf(headers)).method(verb, native).build()).execute()
-        } catch (e: Throwable) {
-            sendErr = e
-            upload.source.close() // the transport gave up; unblock the upload lane
-            return Triple(false, 0, null)
+        thread(name = "EHBP transaction", isDaemon = true) {
+            try {
+                head.complete(client.newCall(Request.Builder().url(url).headers(headersOf(headers)).method(verb, native).build()).execute())
+            } catch (e: Throwable) {
+                sendErr = e
+                upload.source.close() // the transport gave up; a blocked write returns
+                head.complete(null)
+            }
         }
+    }
+
+    /** readHead waits for the transaction's head: ok, status, headers. */
+    fun readHead(): Triple<Boolean, Int, Headers?> {
+        val resp = head.get() ?: return Triple(false, 0, null)
         response = resp
         return Triple(true, resp.code, resp.headers)
     }
 
-    /** streaming is the unknown-length, one-shot upload: every chunk the lane writes is flushed to the wire. */
+    /** streaming is the unknown-length, one-shot upload: every chunk write feeds is flushed to the wire. */
     private fun streaming() = object : RequestBody() {
         override fun contentType(): MediaType? = null
         override fun contentLength() = -1L
@@ -96,19 +106,18 @@ internal class Http(
         }
     }
 
-    /** write feeds one encrypted chunk; Last ends the upload, Aborted fails it with the code; false once the transport is gone. */
-    fun write(data: ByteArray, end: BodyEnd): Boolean {
+    /** write feeds one encrypted chunk, blocking while the pipe is full; a chunk the transport no longer reads is dropped. Last ends the upload, Aborted fails it with the code. */
+    fun write(data: ByteArray, end: BodyEnd) {
         try {
             if (data.isNotEmpty()) upload.sink.write(Buffer().write(data), data.size.toLong())
         } catch (e: IOException) {
             close(Stream.create_RequestBody())
-            return false
+            return
         }
-        if (end.is_More) return true
+        if (end.is_More) return
         if (end.is_Aborted) abortErr = error(end.dtor_code(), "request body failed", bodyErr)
         upload.sink.close()
         close(Stream.create_RequestBody())
-        return true
     }
 
     /** read reads once from the caller's body or the native response: chunk, eof, ok. */
@@ -134,9 +143,10 @@ internal class Http(
     }
 
     // The core's Http: each method converts at the runtime boundary and calls one binding.
-    override fun Send(verb: Str, url: Str, headers: HeaderSeq, hasBody: Boolean): Tuple4<Boolean, BigInteger, HeaderSeq, Boolean> =
-        send(string(verb), string(url), headerPairs(headers), hasBody).let { (ok, status, head) -> Tuple4.create(ok, BigInteger.valueOf(status.toLong()), headerSeq(head ?: emptyList()), false) }
-    override fun Write(data: Bytes, end: BodyEnd): Boolean = write(bytes(data), end)
+    override fun Send(verb: Str, url: Str, headers: HeaderSeq, hasBody: Boolean) = send(string(verb), string(url), headerPairs(headers), hasBody)
+    override fun ReadHead(): Tuple4<Boolean, BigInteger, HeaderSeq, Boolean> =
+        readHead().let { (ok, status, head) -> Tuple4.create(ok, BigInteger.valueOf(status.toLong()), headerSeq(head ?: emptyList()), false) }
+    override fun Write(data: Bytes, end: BodyEnd) = write(bytes(data), end)
     override fun Read(stream: Stream): Tuple3<Boolean, Bytes, Boolean> = read(stream).let { (data, eof, ok) -> Tuple3.create(ok, seq(data), eof) }
     override fun Close(stream: Stream) = close(stream)
     override fun EmitPlaintext(data: Bytes) { plain += bytes(data) }

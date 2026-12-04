@@ -1,14 +1,16 @@
-// pump: docs/ports.md section 2. Perform (ehbp/events.dfy) dispatches one
-// action to Crypto, Http or Session; run is the loop. Then the conversions at
-// the runtime boundary and the mapping of the core's codes. Nothing here
-// decides anything about the protocol; the files of this package mirror
+// pump: docs/ports.md section 2. The loop is the core's Run; feed runs it on
+// one caller event and records the outcome. Then the conversions at the
+// runtime boundary and the mapping of the core's codes. Nothing here decides
+// anything about the protocol; the files of this package mirror
 // ports/go/internal/native. (Older text called this the residue.)
 package sh.tinfoil.ehbp.native
 
 import EHBP.Code
 import EHBPEvents.Action
 import EHBPEvents.Event
+import EHBPEvents.State
 import EHBPEvents.Stream
+import Std.Wrappers.Option
 import Std.Wrappers.Result
 import dafny.CodePoint
 import dafny.DafnySequence
@@ -18,48 +20,24 @@ import okhttp3.Headers
 import sh.tinfoil.ehbp.protocol.ProtocolError
 import java.io.IOException
 import java.io.InputStream
-import kotlin.concurrent.thread
 
-/**
- * run feeds events to Step until a terminal action. A Send with a body hands
- * the rest of its action list, the upload, to a second lane (a thread) so
- * the transaction can block for the response head; this lane stops there.
- */
-internal fun Http.run(first: List<Action>) {
-    var acts = first
-    val events = ArrayList<Event>()
-    while (true) {
-        for ((i, a) in acts.withIndex()) {
-            when {
-                a.is_Passthrough -> { passthrough = true; prefix = bytes(a.dtor_prefix()); return }
-                a.is_Done -> { done = true; headers = headersOf(headerPairs(a.dtor_headers())); return }
-                a.is_Finished -> { finished = true; return }
-                a.is_Discovered -> { publicKey = bytes(a.dtor_publicKey()); return }
-                a.is_Fail -> { failure = error(a.dtor_code(), string(a.dtor_message()), cause()); return }
-                a.is_Send && a.dtor_hasBody() -> { handed = true; thread(name = "EHBP upload", isDaemon = true) { run(acts.subList(i + 1, acts.size)) } }
-            }
-            val r = EHBPEvents.__default.Perform(Crypto, this, session, a)
-            if (r.is_Stop) return
-            if (r.is_Got) events += r.dtor_e()
-            if (a.is_Send && a.dtor_hasBody()) break // the upload lane owns the rest of this list
-        }
-        if (events.isEmpty()) return
-        acts = step(events.removeAt(events.size - 1))
-    }
-}
-
-internal fun Http.step(e: Event): List<Action> = synchronized(this) {
-    val r = EHBPEvents.__default.Step(state, e)
-    state = r.dtor__0()
-    r.dtor__1().toList()
-}
-
-/** cause is the native error behind a Transport failure, if any. */
-private fun Http.cause(): Throwable? = sendErr ?: respErr ?: bodyErr
-
-/** feed runs the pump on one caller event: Start, DiscoverStart, ResponseHead, CallerRead or CallerClose. */
+/** feed runs the core's Run on one caller event (Start, DiscoverStart, ResponseHead, CallerRead or CallerClose) and records the outcome. */
 internal fun Http.feed(e: Event) {
-    run(step(e))
+    synchronized(this) {
+        val r = EHBPEvents.__default.Run(Crypto, this, session, state, e)
+        state = r.dtor__0() as State
+        @Suppress("UNCHECKED_CAST")
+        val outcome = r.dtor__1() as Option<Action>
+        val a = outcome.takeIf { it.is_Some }?.dtor_value()
+        when {
+            a == null -> {} // plaintext was emitted, or the exchange closed
+            a.is_Passthrough -> { passthrough = true; prefix = bytes(a.dtor_prefix()) }
+            a.is_Done -> { done = true; headers = headersOf(headerPairs(a.dtor_headers())) }
+            a.is_Finished -> finished = true
+            a.is_Discovered -> publicKey = bytes(a.dtor_publicKey())
+            a.is_Fail -> failure = error(a.dtor_code(), string(a.dtor_message()), sendErr ?: respErr ?: bodyErr)
+        }
+    }
     if (!handed) close(Stream.create_RequestBody()) // the core never asked for the body
 }
 
