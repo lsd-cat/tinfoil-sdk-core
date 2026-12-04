@@ -77,8 +77,10 @@ final class ClientTests: XCTestCase {
 
     func testAbandonedDecryptedStreamConsumesTheToken() async throws {
         // A 200 with a nonce and no body: Done is reached, the stream is dropped unread.
-        // The body is held open until released: an empty body that ends at once would be consumed before the check.
-        ScriptedURLProtocol.script = { _ in (200, ["Ehbp-Response-Nonce": String(repeating: "0", count: 64)], Data()) }
+        // One byte of body, held open: URLSession delivers the head only with data or the end, and an
+        // empty body that ends at once would be consumed before the check. The core waits for the rest
+        // of the frame; dropping the stream cancels the task and clears the token.
+        ScriptedURLProtocol.script = { _ in (200, ["Ehbp-Response-Nonce": String(repeating: "0", count: 64)], Data([0])) }
         ScriptedURLProtocol.holdBody = true
         defer { ScriptedURLProtocol.holdBody = false }
         let client = try await client()
