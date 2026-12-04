@@ -364,6 +364,14 @@ module Verifier {
     ensures IndexOf(s, c).Some? ==> IndexOf(s, c).value < |s| && s[IndexOf(s, c).value] == c
   {
     if |s| == 0 then None else if s[0] == c then Some(0) else match IndexOf(s[1..], c) { case Some(i) => Some(i + 1) case None => None }
+  } by method {
+    for i := 0 to |s|
+      invariant IndexOf(s, c) == match IndexOf(s[i..], c) { case Some(j) => Some(i + j) case None => None }
+    {
+      if s[i] == c { return Some(i); }
+      assert s[i..][1..] == s[i + 1..];
+    }
+    return None;
   }
 
   /** Holds when s starts with p. */

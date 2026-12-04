@@ -1699,6 +1699,43 @@ module Sigstore {
   function Filter<T>(xs: seq<T>, keep: T -> bool): seq<T> { if |xs| == 0 then [] else (if keep(xs[0]) then [xs[0]] else []) + Filter(xs[1..], keep) }
 
   function StripWs(s: string): string { Jcs.Concat(seq(|s|, i requires 0 <= i < |s| => if PemWs(s[i]) then "" else [s[i]])) }
+  by method {
+    // One pass over a preallocated array; an input of 4 GiB or more takes the Concat form.
+    if |s| >= 0x1_0000_0000 { return Jcs.Concat(seq(|s|, i requires 0 <= i < |s| => if PemWs(s[i]) then "" else [s[i]])); }
+    var m: uint32 := |s| as uint32;
+    var a := new char[|s|];
+    var i: uint32, n: uint32 := 0, 0;
+    while i < m
+      invariant i <= m && n <= i && a[..n] == Jcs.Concat(Kept(s, i as nat))
+    {
+      var c := s[i];
+      KeptSnoc(s, i as nat);
+      if !PemWs(c) {
+        ghost var pre := a[..n];
+        a[n] := c;
+        assert a[..n + 1] == pre + [c];
+        n := n + 1;
+      }
+      i := i + 1;
+    }
+    assert Kept(s, m as nat) == seq(|s|, i requires 0 <= i < |s| => if PemWs(s[i]) then "" else [s[i]]);
+    return a[..n];
+  }
+
+  // Proof helper for StripWs: the kept characters of the first i, as Concat parts.
+  ghost function Kept(s: string, i: nat): seq<string>
+    requires i <= |s|
+  {
+    seq(i, k requires 0 <= k < i => if PemWs(s[k]) then "" else [s[k]])
+  }
+
+  // Proof helper for StripWs: one more character appends itself or nothing.
+  lemma KeptSnoc(s: string, i: nat)
+    requires i < |s|
+    ensures Jcs.Concat(Kept(s, i + 1)) == Jcs.Concat(Kept(s, i)) + (if PemWs(s[i]) then "" else [s[i]])
+  {
+    assert Kept(s, i + 1)[..i] == Kept(s, i);
+  }
 
   // 5.3.6: one PEM block of the given types, read leniently: any line breaks, header lines (with ':') ignored, then strict base64.
   function PemDer(content: bytes, types: seq<string>): Option<bytes>
