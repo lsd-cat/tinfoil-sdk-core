@@ -2596,7 +2596,9 @@ module Sigstore {
                          var named := NamedSubjects(subjects, name);
                          if |named| != 1 then Fail(DigestMismatch, "subject: not exactly one named " + name) else Ok(named)
                      });
-    if exists i :: 0 <= i < |selected| && SubjectHasDigest(selected[i], digest) then Ok(())
+    // The i == 0 witness named outright: the First case's postcondition needs it, and one solver did not find it on its own.
+    var first := SubjectHasDigest(selected[0], digest);
+    if first || exists i :: 0 <= i < |selected| && SubjectHasDigest(selected[i], digest) then Ok(())
     else Fail(DigestMismatch, "no selected subject carries the artifact's sha256")
   }
 
