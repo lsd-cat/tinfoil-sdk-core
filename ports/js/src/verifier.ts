@@ -92,7 +92,10 @@ export async function verifierStage(stage: string, document: Uint8Array, nonce: 
   const list = (rs: Uint8Array[]) => rs.map(hex).join(',');
   if (stage === 'verify-attestation-v3') {
     if (nonce === undefined || nonce.length !== 32) throw new VerifierError('INVALID_INPUT', 'nonce: not 32 bytes');
-    const o = await verifyAttestation(document, nonce, trust, { pin: { repo, project: options.project }, registryIds: options.registryIds }, now);
+    const pin = chk(V.ParsePinOf(str(repo), options.project === true));  // the pin text of the fixture, as RunStage parses it
+    const o = await verifyAttestation(document, nonce, trust, {
+      pin: { repo: string(pin.dtor_repo), tag: pin.dtor_tag.is_Some ? string(pin.dtor_tag.dtor_value) : undefined, digest: pin.dtor_digest.is_Some ? bytes(pin.dtor_digest.dtor_value) : undefined, project: options.project },
+      registryIds: options.registryIds }, now);
     const config = o.config ? `;config_digest=${hex(o.config.digest)};config_name=${o.config.name};registry_id=${o.config.registryId};runtime_tag=${o.code.tag};container_digests=${list(o.containers)}` : '';
     return `code_digest=${hex(o.codeDigest)};code_measurement=${list(o.codeMeasurement)};enclave_measurement=${list(o.enclaveMeasurement)}`
       + `;tls_public_key_fp=${hex(o.tlsKeyFingerprint)};hpke_public_key=${hex(o.hpkeKey)}` + config;

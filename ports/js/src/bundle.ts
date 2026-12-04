@@ -95,6 +95,7 @@ interface VerifierCore {
   Verify(c: unknown, document: Bytes, nonce: Bytes, trust: Datatype, policy: Datatype, now: BigNumber): Promise<{ is_Failure: boolean; dtor_value: Datatype; dtor_error: Datatype }>;
   CheckEnvelope(c: unknown, raw: Bytes, nonce: Option<Bytes>): Promise<Datatype>;
   ParsePin(s: Str): Datatype;
+  ParsePinOf(s: Str, project: boolean): Datatype;
   AuthenticateCode(c: unknown, doc: Datatype, pin: Datatype, root: Bytes): Promise<Datatype>;
   AuthenticatePlatform(c: unknown, doc: Datatype, root: Bytes): Promise<Datatype>;
   AuthenticateSev(c: unknown, doc: Datatype, trust: Datatype, now: BigNumber): Promise<Datatype>;
