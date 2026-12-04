@@ -6,7 +6,7 @@ use ehbp_core::{
     EHBP::{self as core},
 };
 
-use super::pump::core_token;
+use crate::core::core_token;
 
 // session: a mutex around one SessionStore value; every rule is SessionApply.
 // The core's Session trait is implemented by Http over this store (http.rs).

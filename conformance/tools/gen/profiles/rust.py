@@ -151,7 +151,7 @@ core = dict(
         "Option<bytes>": "match $expr.as_ref() { wrappers::Option::Some { value } => Some(bytes(value)), wrappers::Option::None {} => None }",
         "Result<Token, Fault>": "Ok(SessionRecoveryToken::from_core(&*result(&$expr)?))",
     },
-    wrap={"bytes": "&seq($x)", "string": "&str($x)", "uint64": "$x"},
+    wrap={"bytes": "&seq($x)", "string": "&string_of($x)", "uint64": "$x"},
     call={"EHBP": "core::_default::$fn($args)", "EHBPEvents": "ev::_default::$fn($args)", "Kit.Hex": "hex::_default::$fn($args)"},
     param="$name: $type",
     overrides={"ParseToken": ("let (secret, enc) = ev::_default::ParseToken($json);", "core::_default::ValidateTokenFields(&secret, &enc)")},

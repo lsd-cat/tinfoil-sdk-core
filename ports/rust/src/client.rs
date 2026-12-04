@@ -1,8 +1,8 @@
 //! The API shim over the event-driven EHBP core (ehbp/events.dfy).
 //! Every protocol decision is made by the core; this file parses URLs,
-//! collects headers, wraps bodies as streams, runs the core's `Run` through `native/pump.rs`
-//! and turns the core's terminal actions back into reqwest-shaped responses
-//! (docs/ports.md section 3).
+//! collects headers, wraps bodies as streams, feeds one native `Http` to the
+//! core's `Run` and turns its terminal action back into a reqwest-shaped
+//! response (docs/ports.md section 3).
 
 use std::{
     future::poll_fn,
@@ -16,7 +16,7 @@ use dafny_runtime::Object;
 use ehbp_core::{
     EHBPEvents as ev,
     Std::Wrappers as wrappers,
-    EHBP::{self as core, DafnyInt},
+    EHBP::{self as core, string_of, DafnyInt},
 };
 use futures_core::Stream;
 use reqwest::{
@@ -25,10 +25,10 @@ use reqwest::{
 };
 
 use crate::{
-    core::SessionRecoveryToken,
+    core::{seq, SessionRecoveryToken},
+    error::result,
     native::{
-        http::{BodyStream, Http},
-        pump::{self, feed, header_seq, seq, str, Guard},
+        http::{header_seq, passthrough, plaintext, BodyStream, Guard, Http, Outcome},
         session::Session,
     },
     Code, Error, Result,
@@ -71,7 +71,7 @@ impl Client {
                 .build()?,
         };
         let base_url = parse_base_url(server.as_ref())?;
-        let origin = pump::result(&origin_of(&base_url))?;
+        let origin = result(&origin_of(&base_url))?;
         let public_key = match keys {
             KeySource::Discover => discover_from(&origin, &http_client).await?,
             KeySource::Config(config) => crate::core::parse_config(&config)?,
@@ -128,10 +128,10 @@ impl Client {
             map.append(HeaderName::from_bytes(name.as_bytes()).map_err(|e| invalid(&e))?, HeaderValue::from_str(value).map_err(|e| invalid(&e))?);
         }
         let start = ev::Event::Start {
-            verb: str(method.as_ref()),
-            url: str(u.as_str()),
-            scheme: str(u.scheme()),
-            host: str(u.host_str().unwrap_or_default()),
+            verb: string_of(method.as_ref()),
+            url: string_of(u.as_str()),
+            scheme: string_of(u.scheme()),
+            host: string_of(u.host_str().unwrap_or_default()),
             port: DafnyInt::from(u.port().unwrap_or(0)),
             hasPort: u.port().is_some(),
             hasUserinfo: !u.username().is_empty() || u.password().is_some(),
@@ -145,33 +145,16 @@ impl Client {
             body.map(|b| b.0),
         );
         let guard = Guard(x.clone());
-        feed(&x, start).await;
-        let x = x.as_ref();
-        // The native response leaves the exchange only on a passthrough.
-        let response = x
-            .response
-            .lock()
-            .unwrap()
-            .take_if(|_| x.out.lock().unwrap().passthrough);
-        let mut out = x.out.lock().unwrap();
-        if let Some(err) = out.failure.take() {
-            return Err(err);
-        }
-        let status =
-            StatusCode::from_u16(out.status).map_err(|err| Error::Protocol(err.to_string()))?;
-        let headers = std::mem::take(&mut out.headers);
-        let body = if out.passthrough {
-            pump::passthrough(std::mem::take(&mut out.prefix), response, guard)
-        } else if out.done {
-            pump::plaintext(guard)
-        } else {
-            return Err(Error::Protocol("exchange ended without an outcome".into()));
+        let (status, headers, body) = match Http::feed(&x, start).await? {
+            Outcome::Passthrough { status, headers, prefix } => {
+                let response = x.as_ref().response.lock().unwrap().take(); // the native response leaves the exchange only here
+                (status, headers, passthrough(prefix, response, guard))
+            }
+            Outcome::Done { status, headers } => (status, headers, plaintext(guard)),
+            _ => return Err(Error::Protocol("exchange ended without an outcome".into())),
         };
-        Ok(Response {
-            status,
-            headers,
-            body,
-        })
+        let status = StatusCode::from_u16(status).map_err(|err| Error::Protocol(err.to_string()))?;
+        Ok(Response { status, headers, body })
     }
 }
 
@@ -186,12 +169,10 @@ async fn discover_from(
         http_client.clone(),
         None,
     );
-    feed(&x, ev::Event::DiscoverStart {}).await;
-    let mut out = x.as_ref().out.lock().unwrap();
-    if let Some(err) = out.failure.take() {
-        return Err(err);
+    match Http::feed(&x, ev::Event::DiscoverStart {}).await? {
+        Outcome::Discovered(key) => Ok(key),
+        _ => Err(Error::Protocol("discovery ended without a key".into())),
     }
-    Ok(std::mem::take(&mut out.public_key))
 }
 
 /// A request body: bytes (copied in once), or a stream the core seals
@@ -258,7 +239,7 @@ impl Stream for Response {
 /// Validates the origin (MakeOrigin) and makes relative paths resolve under it.
 fn parse_base_url(base_url: &str) -> Result<Url> {
     let mut url = Url::parse(base_url)?;
-    pump::result(&origin_of(&url))?;
+    result(&origin_of(&url))?;
     if !url.path().ends_with('/') {
         let path = format!("{}/", url.path());
         url.set_path(&path);
@@ -275,14 +256,14 @@ fn origin_of(u: &Url) -> Arc<wrappers::Result<Arc<core::Origin>, Arc<core::Fault
         None => wrappers::Option::None {},
     });
     core::_default::MakeOrigin(
-        &str(u.scheme()),
-        &str(u.host_str().unwrap_or_default()),
+        &string_of(u.scheme()),
+        &string_of(u.host_str().unwrap_or_default()),
         &port,
         !u.username().is_empty() || u.password().is_some(),
     )
 }
 
-// selfCheck: `tinfoil_ehbp::self_check` in lib.rs runs native::pump::self_check at the crate root.
+// selfCheck: `tinfoil_ehbp::self_check` in lib.rs runs the core's SelfCheck over native::crypto at the crate root.
 
 // The protocol rules (framing, nonces, classification, discovery, request
 // validation) are the core's and are pinned by the conformance fixtures; the
@@ -736,7 +717,7 @@ mod tests {
     // value holding one must not expose key material.
     #[test]
     fn generated_printers_redact_secrets() {
-        use crate::native::pump::{core_token, seq};
+        use crate::core::{core_token, seq};
         let secret = [0xABu8; 32];
         let token = core_token(&secret, &secret);
         let ctx = ev::Ctx::Ctx { key: seq(&secret), baseNonce: seq(&[0; 12]), exporterSecret: seq(&secret), seqNo: 0 };

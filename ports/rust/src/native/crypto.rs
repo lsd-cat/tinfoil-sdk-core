@@ -9,7 +9,7 @@ use hmac::{Hmac, Mac};
 use rand::{rngs::OsRng, TryRngCore};
 use sha2::Sha256;
 
-use super::pump::{bytes, seq};
+use crate::core::{bytes, seq};
 
 // crypto: one native call each, bytes in, bytes out. A failure is an empty
 // result (or ok false for aead_open), which the core rejects by length.
