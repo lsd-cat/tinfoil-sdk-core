@@ -344,11 +344,13 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: "8.0.x"
-      - name: Install Dafny
-        # fixture_check.py, sigstore_run.py and verifier_run.py translate the fixture programs.
+      - name: Install Dafny and goimports
+        # fixture_check.py, sigstore_run.py and verifier_run.py translate the fixture programs; Dafny formats Go output with goimports.
         run: |
           ./build/install-dafny.sh "$DAFNY_VERSION" "$HOME/dafny-dist" && echo "$HOME/dafny-dist/dafny" >> "$GITHUB_PATH"
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+          go install golang.org/x/tools/cmd/goimports@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Create the venv with the ehbp package and the tools' dependencies
         run: |
           python3 -m venv conformance/.venv
