@@ -24,7 +24,8 @@ type Http struct {
 	pr                        *io.PipeReader // the encrypted upload, fed by Write
 	pw                        *io.PipeWriter
 	wbuf                      *bufio.Writer // frames are batched; a pipe write is a goroutine hand-off
-	handed                    bool          // the upload lane owns body
+	handed                    bool          // the transaction owns body
+	head                      chan struct{} // closed once the transaction has its head or failed
 	respBody                  io.ReadCloser // the native response body
 	sendErr, respErr, bodyErr error         // native causes behind a Transport failure
 
@@ -46,46 +47,63 @@ func NewHttp(state ev.State, session *Session, send func(*http.Request) (*http.R
 	return x
 }
 
-// ResponseHttp starts at a response head (DecryptStart, DeriveStart); body may be nil.
-func ResponseHttp(body io.ReadCloser) *Http { return &Http{respBody: body} }
-
-// http: the four performers over net/http (send, write, read, close), written by hand.
-
-// send performs the transaction and reports its head; with a body it blocks
-// while the upload lane feeds the pipe. A redirect is seen and never followed.
-func (x *Http) send(verb, url string, headers http.Header, hasBody bool) (bool, int, http.Header) {
-	req := x.tmpl.Clone(x.tmpl.Context())
-	target, err := neturl.Parse(url)
-	if err != nil {
-		x.sendErr = err
-		return false, 0, nil
-	}
-	req.Method, req.URL, req.Host, req.Header = verb, target, "", headers
-	req.Body, req.ContentLength, req.GetBody = http.NoBody, 0, nil
-	if hasBody {
-		req.Body, req.ContentLength = x.pr, -1
-	}
-	resp, err := x.do(req)
-	if err != nil {
-		x.sendErr = err
-		if hasBody {
-			_ = x.pr.Close() // the transport gave up; unblock the upload lane
-		}
-		return false, 0, nil
-	}
-	x.Response, x.respBody = resp, resp.Body
-	return true, resp.StatusCode, resp.Header
+// ResponseHttp runs a token-only exchange (DeriveStart, DecryptStart: the
+// state and first event) over body, which may be nil.
+func ResponseHttp(body io.ReadCloser, start _dafny.Tuple) *Http {
+	x := &Http{respBody: body, state: (*start.IndexInt(0)).(ev.State)}
+	x.Feed((*start.IndexInt(1)).(ev.Event))
+	return x
 }
 
-// write feeds one encrypted chunk and, by end, ends the upload: Last closes
-// the pipe, Aborted fails it with the code; false once the transport is gone.
-func (x *Http) write(data []byte, end ev.BodyEnd) bool {
+// http: the five performers over net/http (send, readHead, write, read, close), written by hand.
+
+// send starts the transaction on its own goroutine and returns at once; with
+// a body the goroutine reads the pipe that write feeds. A redirect is seen
+// and never followed.
+func (x *Http) send(verb, url string, headers http.Header, hasBody bool) {
+	x.handed, x.head = hasBody, make(chan struct{})
+	go func() {
+		defer close(x.head)
+		req := x.tmpl.Clone(x.tmpl.Context())
+		target, err := neturl.Parse(url)
+		if err == nil {
+			req.Method, req.URL, req.Host, req.Header = verb, target, "", headers
+			req.Body, req.ContentLength, req.GetBody = http.NoBody, 0, nil
+			if hasBody {
+				req.Body, req.ContentLength = x.pr, -1
+			}
+			x.Response, err = x.do(req)
+		}
+		if err != nil {
+			x.sendErr = err
+			if hasBody {
+				_ = x.pr.Close() // the transport gave up; a blocked write returns
+			}
+			return
+		}
+		x.respBody = x.Response.Body
+	}()
+}
+
+// readHead waits for the transaction's head: ok false when it failed before one.
+func (x *Http) readHead() (bool, int, http.Header) {
+	<-x.head
+	if x.sendErr != nil {
+		return false, 0, nil
+	}
+	return true, x.Response.StatusCode, x.Response.Header
+}
+
+// write feeds one encrypted chunk, blocking until the transport took it, and,
+// by end, ends the upload: Last closes the pipe, Aborted fails it with the
+// code. Once the transport is gone the data is dropped.
+func (x *Http) write(data []byte, end ev.BodyEnd) {
 	if _, err := x.wbuf.Write(data); err != nil {
 		x.close(requestBody)
-		return false
+		return
 	}
 	if end.Is_More() {
-		return true
+		return
 	}
 	var reason error // CloseWithError(nil) is Close
 	if end.Is_Aborted() {
@@ -95,13 +113,12 @@ func (x *Http) write(data []byte, end ev.BodyEnd) bool {
 	}
 	_ = x.pw.CloseWithError(reason)
 	x.close(requestBody)
-	return true
 }
 
 // read reads once from the caller's body or the native response: the chunk, eof, ok; a failure is kept as the cause.
 func (x *Http) read(stream ev.Stream) ([]byte, bool, bool) {
 	if stream.Is_RequestBody() {
-		// Nothing sealed is held while the lane waits for the caller.
+		// Nothing sealed is held while the run waits for the caller.
 		if x.wbuf != nil && x.wbuf.Buffered() > 0 {
 			if err := x.wbuf.Flush(); err != nil {
 				x.bodyErr = err
@@ -115,7 +132,7 @@ func (x *Http) read(stream ev.Stream) ([]byte, bool, bool) {
 
 // close releases the native stream, if it exists.
 func (x *Http) close(stream ev.Stream) {
-	r := x.body // set once; respBody is written by Send on the other lane
+	r := x.body // set once; respBody is written by the transaction's goroutine
 	if stream.Is_ResponseBody() {
 		r = x.respBody
 	}
@@ -139,11 +156,14 @@ var requestBody = ev.Companion_Stream_.Create_RequestBody_()
 // Http is the core's Http trait: each method converts at the runtime
 // boundary and calls one binding.
 func (x *Http) String() string { return "Http" }
-func (x *Http) Send(verb, url, headers _dafny.Sequence, hasBody bool) (bool, _dafny.Int, _dafny.Sequence, bool) {
-	ok, status, head := x.send(String(verb), String(url), HeaderPairs(headers), hasBody)
+func (x *Http) Send(verb, url, headers _dafny.Sequence, hasBody bool) {
+	x.send(String(verb), String(url), HeaderPairs(headers), hasBody)
+}
+func (x *Http) ReadHead() (bool, _dafny.Int, _dafny.Sequence, bool) {
+	ok, status, head := x.readHead()
 	return ok, _dafny.IntOfInt(status), HeaderSeq(head), false
 }
-func (x *Http) Write(data _dafny.Sequence, end ev.BodyEnd) bool { return x.write(Bytes(data), end) }
+func (x *Http) Write(data _dafny.Sequence, end ev.BodyEnd) { x.write(Bytes(data), end) }
 func (x *Http) Read(stream ev.Stream) (bool, _dafny.Sequence, bool) {
 	data, eof, ok := x.read(stream)
 	return ok, Seq(data), eof

@@ -111,11 +111,10 @@ func bytesResult(r wrappers.Result) ([]byte, error) {
 
 // core:end
 
-// DeriveKeys runs the core's DeriveStart to Done and reads the material (RFC 9458 derivation).
+// DeriveKeys runs the core from DeriveStart to Done and reads the material (RFC 9458 derivation).
 func (CoreAPI) DeriveKeys(exportedSecret, requestEnc, responseNonce []byte) ([]byte, []byte, error) {
 	token := core.Companion_Token_.Create_Token_(native.Seq(exportedSecret), native.Seq(requestEnc))
-	x := native.ResponseHttp(nil)
-	x.Resume(ev.Companion_Default___.DeriveStart(token, native.Seq(responseNonce)))
+	x := native.ResponseHttp(nil, ev.Companion_Default___.DeriveStart(token, native.Seq(responseNonce)))
 	if x.Failure != nil {
 		return nil, nil, x.Failure
 	}
@@ -128,15 +127,14 @@ func (CoreAPI) DeriveKeys(exportedSecret, requestEnc, responseNonce []byte) ([]b
 }
 
 // DecryptResponse replaces resp.Body with the authenticated plaintext stream
-// the token unlocks; the core's DecryptStart classifies the head, the pump
-// drives the body. Closing the replacement body closes the original.
+// the token unlocks; the core runs from DecryptStart over the head, then
+// the body. Closing the replacement body closes the original.
 func (CoreAPI) DecryptResponse(resp *http.Response, token *SessionRecoveryToken) error {
 	if token == nil {
 		return protocol.Errorf(protocol.InvalidInput, "session recovery token is nil")
 	}
 	tok := core.Companion_Token_.Create_Token_(native.Seq(token.ExportedSecret), native.Seq(token.RequestEnc))
-	x := native.ResponseHttp(resp.Body)
-	x.Resume(ev.Companion_Default___.DecryptStart(tok, _dafny.IntOfInt(resp.StatusCode), native.HeaderSeq(resp.Header)))
+	x := native.ResponseHttp(resp.Body, ev.Companion_Default___.DecryptStart(tok, _dafny.IntOfInt(resp.StatusCode), native.HeaderSeq(resp.Header)))
 	switch {
 	case x.Failure != nil:
 		return x.Failure
@@ -148,7 +146,7 @@ func (CoreAPI) DecryptResponse(resp *http.Response, token *SessionRecoveryToken)
 }
 
 // EncryptRequest seals req.Body to publicKey in place through the core's
-// request lane: req gains the encapsulated-key header and a streaming sealed
+// request side: req gains the encapsulated-key header and a streaming sealed
 // body, and the published token is returned. A nil body is an error.
 func (CoreAPI) EncryptRequest(publicKey []byte, req *http.Request) (*SessionRecoveryToken, error) {
 	if req.Body == nil || req.Body == http.NoBody {
@@ -156,27 +154,35 @@ func (CoreAPI) EncryptRequest(publicKey []byte, req *http.Request) (*SessionReco
 	}
 	var session native.Session
 	var token *SessionRecoveryToken
+	sent := make(chan struct{})
 	// The core's Send carries the key header and the sealed upload, which move
-	// onto req. The reply is one the core hands through, so the response lane
-	// ends without touching the upload lane, which keeps sealing as req.Body is read.
+	// onto req. The reply is one the core hands through. The run goes on
+	// sealing on its goroutine as req.Body is read.
 	send := func(wire *http.Request) (*http.Response, error) {
 		if tok := session.Token(); tok != nil {
 			token = &SessionRecoveryToken{ExportedSecret: native.Bytes(tok.Dtor_exportedSecret()), RequestEnc: native.Bytes(tok.Dtor_requestEnc())}
 			req.Header.Set(protocol.EncapsulatedKeyHeader, wire.Header.Get(protocol.EncapsulatedKeyHeader))
 			req.Header.Set("Transfer-Encoding", "chunked")
 			req.Body, req.ContentLength, req.GetBody = wire.Body, -1, nil
+			close(sent)
 		}
 		return &http.Response{StatusCode: http.StatusInternalServerError, Header: http.Header{}, Body: http.NoBody}, nil
 	}
 	origin := core.Companion_Origin_.Create_Origin_(native.Str("https"), native.Str("ehbp"), _dafny.IntOfInt(443))
 	x := native.NewHttp(ev.Companion_Default___.Initial(origin, native.Seq(publicKey)), &session, send, &http.Request{}, req.Body)
-	x.Feed(ev.Companion_Event_.Create_Start_(native.Str(req.Method), native.Str("https://ehbp/"),
-		native.Str("https"), native.Str("ehbp"), _dafny.IntOfInt(0), false, false, native.HeaderSeq(nil), true))
-	if token == nil {
-		if x.Failure != nil {
-			return nil, x.Failure
-		}
-		return nil, protocol.Errorf(protocol.InvalidInput, "request body is empty")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		x.Feed(ev.Companion_Event_.Create_Start_(native.Str(req.Method), native.Str("https://ehbp/"),
+			native.Str("https"), native.Str("ehbp"), _dafny.IntOfInt(0), false, false, native.HeaderSeq(nil), true))
+	}()
+	select {
+	case <-sent:
+		return token, nil
+	case <-done:
 	}
-	return token, nil
+	if x.Failure != nil {
+		return nil, x.Failure
+	}
+	return nil, protocol.Errorf(protocol.InvalidInput, "request body is empty")
 }

@@ -140,7 +140,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		body = nil
 	}
 	if body != nil {
-		// A cancelled context closes the body so a blocked read in the upload lane returns.
+		// A cancelled context closes the body so a blocked read of it returns.
 		defer context.AfterFunc(req.Context(), func() { _ = body.Close() })()
 	}
 	scheme, host, port, hasPort, hasUserinfo := parts(req.URL)

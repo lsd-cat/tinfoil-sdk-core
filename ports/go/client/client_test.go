@@ -189,6 +189,7 @@ func TestTransportHostHeaderFollowsURL(t *testing.T) {
 	var wireHost string
 	recorder := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		wireHost = req.Host
+		req.Body.Close() // the RoundTripper contract; the upload would otherwise block on an unread pipe
 		return &http.Response{StatusCode: http.StatusBadGateway, Header: http.Header{}, Body: http.NoBody}, nil
 	})
 	tr, err := New("http://configured.example", PublicKey(id.MarshalPublicKey()), WithHTTPClient(&http.Client{Transport: recorder}))

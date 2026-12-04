@@ -8,87 +8,45 @@ import (
 
 	core "github.com/lsd-cat/tinfoil-sdk-core/ports/go/generated/EHBP"
 	ev "github.com/lsd-cat/tinfoil-sdk-core/ports/go/generated/EHBPEvents"
+	wrappers "github.com/lsd-cat/tinfoil-sdk-core/ports/go/generated/Std_Wrappers"
 	_dafny "github.com/lsd-cat/tinfoil-sdk-core/ports/go/generated/dafny"
 	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/protocol"
 )
 
-// pump: docs/ports.md section 2. Perform (ehbp/events.dfy) dispatches one
-// action to Crypto, Http or Session; run is the loop.
+// pump: docs/ports.md section 2. The loop is the core's Run; this file feeds
+// it one caller event at a time and records the outcome.
 
-// run feeds events to Step until a terminal action. A Send with a body hands
-// the rest of its action list, the upload, to a second lane (a goroutine) so
-// the transaction can block for the response head; this lane stops there.
-func (x *Http) run(acts []ev.Action) {
-	var events []ev.Event
-	for {
-		for i, a := range acts {
-			switch {
-			case a.Is_Passthrough():
-				x.Passthrough, x.Prefix = true, Bytes(a.Dtor_prefix())
-				return
-			case a.Is_Done():
-				x.Done, x.Headers = true, HeaderPairs(a.Dtor_headers())
-				return
-			case a.Is_Finished():
-				x.Finished = true
-				return
-			case a.Is_Discovered():
-				x.PublicKey = Bytes(a.Dtor_publicKey())
-				return
-			case a.Is_Fail():
-				x.Failure = Error(a.Dtor_code(), String(a.Dtor_message()), cmp.Or(x.sendErr, x.respErr, x.bodyErr))
-				return
-			case a.Is_Send() && a.Dtor_hasBody():
-				x.handed = true
-				go x.run(acts[i+1:])
-			}
-			r := ev.Companion_Default___.Perform(Crypto{}, x, x.session, a)
-			if r.Is_Stop() {
-				return
-			}
-			if r.Is_Got() {
-				events = append(events, r.Dtor_e())
-			}
-			if a.Is_Send() && a.Dtor_hasBody() {
-				break
-			}
-		}
-		if len(events) == 0 {
-			return
-		}
-		acts, events = x.step(events[len(events)-1]), events[:len(events)-1]
-	}
-}
-
-func (x *Http) step(e ev.Event) []ev.Action {
+// Feed runs the core on one caller event (Start, DiscoverStart, CallerRead or
+// CallerClose) and records the terminal action, if the run reached one.
+func (x *Http) Feed(e ev.Event) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	return x.load(ev.Companion_Default___.Step(x.state, e))
-}
-
-// load takes a (State, seq<Action>) pair the core returned.
-func (x *Http) load(t _dafny.Tuple) []ev.Action {
-	x.state = (*t.IndexInt(0)).(ev.State)
-	acts := (*t.IndexInt(1)).(_dafny.Sequence)
-	out := make([]ev.Action, 0, acts.Cardinality())
-	for i := uint32(0); i < acts.Cardinality(); i++ {
-		out = append(out, acts.Select(i).(ev.Action))
+	var out wrappers.Option
+	x.state, out = ev.Companion_Default___.Run(Crypto{}, x, x.session, x.state, e)
+	if out.Is_Some() {
+		x.settle(out.Dtor_value().(ev.Action))
 	}
-	return out
-}
-
-// Feed runs the pump on one caller event: Start, DiscoverStart, CallerRead or CallerClose.
-func (x *Http) Feed(e ev.Event) {
-	x.run(x.step(e))
 	if !x.handed {
 		x.close(requestBody) // the core never asked for it
 	}
 }
 
-// Resume runs the pump from a pair the core computed: DeriveStart, DecryptStart.
-func (x *Http) Resume(t _dafny.Tuple) { x.run(x.load(t)) }
+func (x *Http) settle(a ev.Action) {
+	switch {
+	case a.Is_Passthrough():
+		x.Passthrough, x.Prefix = true, Bytes(a.Dtor_prefix())
+	case a.Is_Done():
+		x.Done, x.Headers = true, HeaderPairs(a.Dtor_headers())
+	case a.Is_Finished():
+		x.Finished = true
+	case a.Is_Discovered():
+		x.PublicKey = Bytes(a.Dtor_publicKey())
+	case a.Is_Fail():
+		x.Failure = Error(a.Dtor_code(), String(a.Dtor_message()), cmp.Or(x.sendErr, x.respErr, x.bodyErr))
+	}
+}
 
-// State is the core's state, for KeysOf once the pump emitted Done.
+// State is the core's state, for KeysOf once the run emitted Done.
 func (x *Http) State() ev.State { return x.state }
 
 // BodyReader is the decrypted body after Done: each Read drives the core with
