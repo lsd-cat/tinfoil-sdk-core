@@ -18,12 +18,12 @@ error_native = {}
 core = dict(
     returns={"Result<bytes, Fault>": "Uint8Array", "string": "string", "Option<bytes>": "Uint8Array | undefined", "Result<Token, Fault>": "SessionRecoveryToken"},
     ret={
-        "Result<bytes, Fault>": "return bytes(unwrap($expr));",
-        "string": "return string($expr);",
-        "Option<bytes>": "let o = $expr;\nreturn o.is_Some ? bytes(o.dtor_value) : undefined;",
-        "Result<Token, Fault>": "let t = unwrap($expr);\nreturn { exportedSecret: bytes(t.dtor_exportedSecret), requestEnc: bytes(t.dtor_requestEnc) };",
+        "Result<bytes, Fault>": "return unwrap($expr).toBytes();",
+        "string": "return $expr.toVerbatimString(false);",
+        "Option<bytes>": "let o = $expr;\nreturn o.is_Some ? o.dtor_value.toBytes() : undefined;",
+        "Result<Token, Fault>": "let t = unwrap($expr);\nreturn { exportedSecret: t.dtor_exportedSecret.toBytes(), requestEnc: t.dtor_requestEnc.toBytes() };",
     },
-    wrap={"bytes": "seq($x)", "string": "str($x)", "uint64": "uint64($x)"},
+    wrap={"bytes": "new _dafny.Bytes($x)", "string": "Seq.UnicodeFromString($x)", "uint64": "uint64($x)"},
     call={"EHBP": "pure.$fn($args)", "EHBPEvents": "ev.$fn($args)", "Kit.Hex": "kitHex.$fn($args)"},
     param="$name: $type",
     overrides={"ParseToken": ("", "pure.ValidateTokenFields(...ev.ParseToken($json))")},
