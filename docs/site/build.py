@@ -454,11 +454,11 @@ def fmt_bytes(n: int) -> str:
 
 
 STATUSES = ["proved", "tested", "native", "informative", "not yet proved"]
-ROLE_SERIES = ["crypto", "http", "session", "client", "core", "errors", "other"]
+ROLE_SERIES = ["crypto", "http", "session", "client", "core", "errors", "sigstore", "verifier", "other"]  # eight hues and the gray
 
 
 def residue(lang: str) -> list[int]:
-    """Hand-written lines per role: the three native files, then client, core, errors; every other role file folded into other."""
+    """Hand-written lines per role: the three native files, then client, core, errors, the Sigstore and verifier shims; protocol and the Go server glue folded into other."""
     counts = {f: len(lines(check.native_path(lang, f))) for f in check.FILES}
     for role, rel in check.ROLES[lang].items():
         counts[role if role in ROLE_SERIES else "other"] = counts.get(role if role in ROLE_SERIES else "other", 0) + len(lines(rel))
