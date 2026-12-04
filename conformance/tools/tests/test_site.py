@@ -30,7 +30,7 @@ def test_no_template_leaks(site):
         if name == "search.json":
             continue
         outside_code = re.sub(r'<div class="ruletext">.*?</div>', "", text, flags=re.S)  # a rule's own text: spec prose, braces and all
-        outside_code = re.sub(r"<(pre|code|blockquote|q)\b.*?</\1>", "", outside_code, flags=re.S)  # quoted spec or source text
+        outside_code = re.sub(r"<(pre|code|blockquote|q|script)\b.*?</\1>", "", outside_code, flags=re.S)  # quoted spec or source text; the inline theme script
         assert not re.search(r"\bNone\b|[{}]", outside_code), name
 
 
@@ -44,7 +44,7 @@ def test_local_links_resolve(site):
                 continue
             target, _, anchor = href.partition("#")
             page = target.removesuffix(".html") or name
-            assert page in ids or target in ("site.css", "site.js"), f"{name}: {href}"
+            assert page in ids or target in ("site.css", "site.js", "pygments.css"), f"{name}: {href}"
             assert not anchor or anchor in ids[page], f"{name}: {href}"
 
 
@@ -68,3 +68,21 @@ def test_search_index(site):
     for e in index:
         page, _, anchor = e["url"].partition("#")
         assert anchor in ids[page.removesuffix(".html")], e["url"]
+
+
+def test_charts_present(site):
+    charts = {"index": ["chart-rules", "chart-residue", "chart-lines"], "conformance": ["chart-fixtures"]}
+    charts |= {f"core-{k}": ["chart-rules"] for k in SPECS} | {f"port-{l}": ["chart-residue"] for l in ("go", "python", "kotlin", "rust", "js", "swift")}
+    for page, ids in charts.items():
+        for i in ids:
+            assert re.search(rf'<figure class="fig" id="{i}">.*?<svg class="chart".*?</svg>.*?</figure>', site[page], re.S), f"{page}: {i}"
+        assert '<div class="stat">' in site[page] or not page.startswith("port-"), page
+
+
+def test_self_contained(site):
+    for name, text in site.items():
+        if name == "search.json":
+            continue
+        assert 'localStorage.getItem("theme")' in text and 'id="theme"' in text, name  # the dark-mode toggle and its pre-paint script
+        for tag in re.findall(r"<(?:link|script)\b[^>]*>", text):
+            assert not re.search(r"(?:href|src)=\"(?:https?:)?//", tag), f"{name}: {tag}"
