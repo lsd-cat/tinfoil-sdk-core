@@ -1,16 +1,17 @@
 #!/bin/sh
 # Regenerates the event bundles under generated/: the Go output of
 # ehbp/server.dfy (modules EHBPEvents and EHBPServer; Go is the only
-# server) into ports/go/generated next to the EHBP module and the patched runtime
+# server) and of verifier/core.dfy (modules Sigstore and Verifier) into
+# ports/go/generated next to the EHBP module and the patched runtime
 # from build/generate.sh (the included EHBP, Kit_Bytes/Kit_Hex and
 # Std_Wrappers/Std_BoundedInts modules and the runtime are not copied again:
-# the imports are rewritten to them),
-# and the client core alone (ehbp/events.dfy: EHBP, EHBPEvents and the kit
-# and Std modules they include, no server, no tests) for Python
-# (ports/python/generated), Rust (ports/rust/generated, crate ehbp-events-core)
-# and Java (ports/kotlin/generated). JavaScript (ports/js/generated) gets
-# build/program.dfy: the client core, the Sigstore core (sigstore/core.dfy)
-# and the verifier core (verifier/core.dfy) in one bundle. Tests live in ehbp/tests.dfy and are never translated. Pass
+# the imports are rewritten to them);
+# build/program.dfy (the client core ehbp/events.dfy, no server, no tests,
+# the Sigstore core sigstore/core.dfy and the verifier core verifier/core.dfy
+# in one bundle) for JavaScript (ports/js/generated), Python
+# (ports/python/generated) and Java (ports/kotlin/generated); and the client
+# core alone for Rust (ports/rust/generated, crate ehbp-events-core).
+# Tests live in ehbp/tests.dfy and are never translated. Pass
 # --no-verify to skip verification.
 set -eu
 cd "$(dirname "$0")/.."
@@ -29,6 +30,16 @@ dafny translate go --no-verify --go-module-name "$MOD" --output "$TMP/ehbp_serve
 for m in EHBPEvents EHBPServer $(cd "$TMP/ehbp_server-go" && ls -d Kit_* Std_* | grep -v -e Kit_Bytes -e Kit_Hex -e Std_Wrappers -e Std_BoundedInts); do
   mkdir -p "$OUT/go/generated/$m"
   sed -E -e "s#github.com/dafny-lang/DafnyRuntimeGo/v4/(dafny|System_)\"#$MOD/\\1\"#" "$TMP/ehbp_server-go/$m/$m.go" > "$OUT/go/generated/$m/$m.go"
+  gofmt -w "$OUT/go/generated/$m"
+done
+# The Sigstore and verifier cores (verifier/core.dfy includes sigstore/core.dfy)
+# and the kit and Std modules only they include (Kit_Base64 .. Kit_Pattern);
+# a module the two steps above wrote is not copied again.
+dafny translate go --no-verify --go-module-name "$MOD" --output "$TMP/verifier" verifier/core.dfy
+for m in Sigstore Verifier $(cd "$TMP/verifier-go" && ls -d Kit_* Std_*); do
+  [ -d "$TMP/ehbp_server-go/$m" ] && continue
+  mkdir -p "$OUT/go/generated/$m"
+  sed -E -e "s#github.com/dafny-lang/DafnyRuntimeGo/v4/(dafny|System_)\"#$MOD/\\1\"#" "$TMP/verifier-go/$m/$m.go" > "$OUT/go/generated/$m/$m.go"
   gofmt -w "$OUT/go/generated/$m"
 done
 
@@ -65,9 +76,13 @@ path = "src/ehbp_events.rs"
 dafny_runtime = { package = "dafny-runtime", version = "=0.3.1", features = ["small-int", "sync"] }
 TOML
 
-dafny translate java --no-verify --output "$TMP/ehbp_events" ehbp/events.dfy
+dafny translate java --no-verify --output "$TMP/program" build/program.dfy
 rm -rf "$OUT/kotlin/generated" && mkdir -p "$OUT/kotlin/generated"
-cp -R "$TMP/ehbp_events-java/." "$OUT/kotlin/generated/"
+cp -R "$TMP/program-java/." "$OUT/kotlin/generated/"
+# The Java backend renames a field whose name starts with `module` (Verifier.TcbInfo's
+# moduleMrsigner, moduleAttributes, moduleMask, modules) to System* in the
+# field but keeps the Dafny name in the accessor; the call sites get the accessor's name.
+sed -i.bak -E 's/dtor_System(Mrsigner|Attributes|Mask|s)\(\)/dtor_module\1()/g' "$OUT/kotlin/generated/Verifier/__default.java" && rm "$OUT/kotlin/generated/Verifier/__default.java.bak"
 
 # The JS and Python runtimes get the performance patches the SDKs rely on
 # (see build/patch-runtime.py); it fails if the Dafny runtime no longer matches.
