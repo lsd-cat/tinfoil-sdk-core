@@ -507,7 +507,7 @@ push and pull request. No secrets, no publishing. Every port job needs
 
 | Job | Runs on | Does | Artifact |
 | --- | --- | --- | --- |
-| `verify` | ubuntu | dotnet 8 + dafny 4.11.0: `dafny verify --verification-time-limit 120` over `shared/kit/*.dfy`, `ehbp/*.dfy`, `sigstore/*.dfy`; `dafny test` of `ehbp/tests.dfy`, `shared/kit/tests.dfy`, `sigstore/tests.dfy` | – |
+| `verify` | ubuntu, six jobs | dotnet 8 + dafny 4.11.0: `dafny verify --cores 4 --verification-time-limit 120` per group (`shared/kit/*.dfy`; `ehbp/*.dfy`; `sigstore/*.dfy`; `verifier/core.dfy`; `verifier/rules.dfy`; `verifier/tests.dfy verifier/fixtures.dfy`), then `dafny test --no-verify` of the group's test file; six hours each at most | – |
 | `generate` | ubuntu | `build/generate.sh --no-verify`, `build/generate-events.sh --no-verify`, `conformance/tools/gen.py --check` | `generated` |
 | `go` | ubuntu | `go build ./...`, `go vet`, `go test -race ./...`, harness `--adapter go` | `go-module` |
 | `js` | ubuntu | `npm ci`, `npm test`, `npm run build:browser`, harness `--adapter js --adapter js-chromium` | `js-package` |

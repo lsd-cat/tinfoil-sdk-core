@@ -23,8 +23,22 @@ env:
 
 jobs:
   verify:
+    # One job per proof group: the verifier's core alone takes about two hours
+    # on four cores, so one job for everything hits the limit. The tests run
+    # unverified here; their files are verified in their group.
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        group:
+          - { name: kit, files: "shared/kit/*.dfy", tests: "shared/kit/tests.dfy" }
+          - { name: ehbp, files: "ehbp/*.dfy", tests: "ehbp/tests.dfy" }
+          - { name: sigstore, files: "sigstore/*.dfy", tests: "sigstore/tests.dfy" }
+          - { name: verifier-core, files: "verifier/core.dfy", tests: "" }
+          - { name: verifier-rules, files: "verifier/rules.dfy", tests: "" }
+          - { name: verifier-tests, files: "verifier/tests.dfy verifier/fixtures.dfy", tests: "verifier/tests.dfy" }
+    name: verify (${{ matrix.group.name }})
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -36,14 +50,15 @@ jobs:
         run: |
           ./build/install-dafny.sh "$DAFNY_VERSION" "$HOME/dafny-dist" && echo "$HOME/dafny-dist/dafny" >> "$GITHUB_PATH"
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
-      - name: Verify the cores and the kit
-        run: dafny verify --verification-time-limit 120 shared/kit/*.dfy ehbp/*.dfy sigstore/*.dfy verifier/*.dfy
+      - name: Verify
+        env:
+          FILES: ${{ matrix.group.files }}
+        run: dafny verify --cores 4 --verification-time-limit 120 $FILES
       - name: Run the Dafny tests
-        run: |
-          dafny test ehbp/tests.dfy
-          dafny test shared/kit/tests.dfy
-          dafny test sigstore/tests.dfy
-          dafny test verifier/tests.dfy
+        if: matrix.group.tests != ''
+        env:
+          TESTS: ${{ matrix.group.tests }}
+        run: dafny test --no-verify "$TESTS"
 
   generate:
     # The bundles are never committed: this job produces them once and every
