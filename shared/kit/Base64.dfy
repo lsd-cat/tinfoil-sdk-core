@@ -38,6 +38,16 @@ module Kit.Base64 {
     else if v == 62 then '+' else '/'
   }
 
+  /** The six-bit value of a standard-alphabet digit as a byte, 64 for any other character; what the decoder's
+      loop reads, one comparison chain per character. */
+  function Val(c: char): (v: uint8)
+    ensures v <= 64 && (v < 64 <==> IsBase64Char(c)) && (v < 64 ==> v as nat == Sextet(c))
+  {
+    var x := c as uint32;
+    if 65 <= x <= 90 then (x - 65) as uint8 else if 97 <= x <= 122 then (x - 71) as uint8
+    else if 48 <= x <= 57 then (x + 4) as uint8 else if x == 43 then 62 else if x == 47 then 63 else 64
+  }
+
   /** Holds for four standard-alphabet digits. */
   predicate IsBlock(t: string) { |t| == 4 && forall i :: 0 <= i < 4 ==> IsBase64Char(t[i]) }
 
@@ -112,42 +122,49 @@ module Kit.Base64 {
   /** How many '=' Encode appends for n bytes: 0, 2 or 1 by n mod 3. */
   function Padding(n: nat): nat { if n % 3 == 0 then 0 else if n % 3 == 1 then 2 else 1 }
 
-  /** Encodes bytes as padded standard base64 (RFC 4648 section 4). */
+  /** Encodes bytes as padded standard base64 (RFC 4648 section 4); compiled as one loop over a preallocated
+      array that reads three bytes and writes four digits per block, proved equal to the block-by-block spec (an
+      input of 2^30 bytes or more takes the spec). */
   function Encode(b: bytes): string
     ensures |Encode(b)| == (|b| + 2) / 3 * 4
   {
     var n := |b| - |b| % 3;
     EncodeBody(b[..n]) + (if n == |b| then "" else EncodeTail(b[n..]))
   } by method {
-    var n := |b| - |b| % 3;
-    var out := new char[(|b| + 2) / 3 * 4](_ => 'A');
-    var i := 0;
+    if |b| >= 0x4000_0000 {
+      var n := |b| - |b| % 3;
+      return EncodeBody(b[..n]) + (if n == |b| then "" else EncodeTail(b[n..]));
+    }
+    var m: uint32 := |b| as uint32;
+    var n: uint32 := m - m % 3;
+    var out := new char[(|b| + 2) / 3 * 4];
+    var i: uint32, j: uint32 := 0, 0;
     while i < n
-      invariant i % 3 == 0 && i <= n
-      invariant out[..i / 3 * 4] == EncodeBody(b[..i])
+      invariant i % 3 == 0 && i <= n && j == i / 3 * 4
+      invariant out[..j] == EncodeBody(b[..i])
     {
       EncodeBodyAppend(b[..i], b[i..i + 3]);
       assert b[..i] + b[i..i + 3] == b[..i + 3];
-      var t := EncodeBlock(b[i], b[i + 1], b[i + 2]);
-      var j := i / 3 * 4;
-      out[j], out[j + 1], out[j + 2], out[j + 3] := t[0], t[1], t[2], t[3];
-      assert out[..j + 4] == out[..j] + t;
-      i := i + 3;
+      var x, y, z := b[i], b[i + 1], b[i + 2];
+      out[j], out[j + 1], out[j + 2], out[j + 3] := Digit((x / 4) as nat), Digit((x % 4 * 16 + y / 16) as nat), Digit((y % 16 * 4 + z / 64) as nat), Digit((z % 64) as nat);
+      assert out[..j + 4] == out[..j] + EncodeBlock(x, y, z);
+      i, j := i + 3, j + 4;
     }
-    if n < |b| {
+    if n < m {
       var t := EncodeTail(b[n..]);
-      var j := n / 3 * 4;
-      assert out.Length == j + 4;
+      assert out.Length == j as int + 4;
       out[j], out[j + 1], out[j + 2], out[j + 3] := t[0], t[1], t[2], t[3];
-      assert out[..] == out[..n / 3 * 4] + t;
+      assert out[..] == out[..j] + t;
     } else {
-      assert out[..] == out[..n / 3 * 4];
+      assert out[..] == out[..j];
     }
     return out[..];
   }
 
   /** Decodes canonical padded standard base64; None for anything else (whitespace, the URL alphabet, missing
-      padding, non-zero bits under the padding). */
+      padding, non-zero bits under the padding). Compiled as one loop over a preallocated array that reads four
+      characters and writes three bytes per block, proved equal to the block-by-block spec (an input of 4 GiB or
+      more takes the spec). */
   function DecodeStrict(s: string): Option<bytes> {
     if !IsStrict(s) then None
     else if IsBody(s) then Some(DecodeBody(s))
@@ -156,44 +173,61 @@ module Kit.Base64 {
     var n := |s|;
     if n % 4 != 0 { return None; }
     if n == 0 { return Some([]); }
-    var out := new uint8[n / 4 * 3](_ => 0);
-    var i := 0;
-    while i < n - 4
-      invariant i % 4 == 0 && i <= n - 4
-      invariant IsBody(s[..i]) && out[..i / 4 * 3] == DecodeBody(s[..i])
+    if n >= 0x1_0000_0000 {
+      return if !IsStrict(s) then None else if IsBody(s) then Some(DecodeBody(s)) else Some(DecodeBody(s[..n - 4]) + DecodeTail(s[n - 4..]));
+    }
+    var m: uint32 := n as uint32;
+    var out := new uint8[n / 4 * 3];
+    var i: uint32, j: uint32 := 0, 0;
+    while i < m - 4
+      invariant i % 4 == 0 && i <= m - 4 && j == i / 4 * 3
+      invariant IsBody(s[..i]) && out[..j] == DecodeBody(s[..i])
     {
-      if !IsBlock(s[i..i + 4]) {
-        assert exists k :: i <= k < i + 4 && !IsBase64Char(s[k]);
+      var w, x, y, z := Val(s[i]), Val(s[i + 1]), Val(s[i + 2]), Val(s[i + 3]);
+      if w == 64 || x == 64 || y == 64 || z == 64 {
+        assert exists k :: i as nat <= k < i as nat + 4 && !IsBase64Char(s[k]);
+        assert !IsBody(s) && !IsBody(s[..n - 4]);
         return None;
       }
-      DecodeBodyAppend(s[..i], s[i..i + 4]);
-      assert s[..i] + s[i..i + 4] == s[..i + 4];
-      var t := DecodeBlock(s[i..i + 4]);
-      var j := i / 4 * 3;
-      out[j], out[j + 1], out[j + 2] := t[0], t[1], t[2];
-      assert out[..j + 3] == out[..j] + t;
-      i := i + 4;
+      ghost var t := s[i .. i + 4];
+      DecodeBodyAppend(s[..i], t);
+      assert s[..i] + t == s[..i + 4];
+      out[j], out[j + 1], out[j + 2] := w * 4 + x / 16, x % 16 * 16 + y / 4, y % 4 * 64 + z;
+      assert out[..j + 3] == out[..j] + DecodeBlock(t);
+      i, j := i + 4, j + 3;
     }
-    var last := s[i..];
-    var j := i / 4 * 3;
-    if IsBlock(last) {
+    ghost var last := s[i..];
+    assert s[..i] + last == s && |last| == 4;
+    var w, x := Val(s[i]), Val(s[i + 1]);
+    if w == 64 || x == 64 {
+      assert !IsBody(s) && !IsTail(last);
+      return None;
+    }
+    var y, z := Val(s[i + 2]), Val(s[i + 3]);
+    if z < 64 {
+      if y == 64 {
+        assert !IsBody(s) && !IsTail(last);
+        return None;
+      }
       DecodeBodyAppend(s[..i], last);
-      assert s[..i] + last == s;
-      var t := DecodeBlock(last);
-      out[j], out[j + 1], out[j + 2] := t[0], t[1], t[2];
-      assert out.Length == j + 3 && out[..] == out[..j] + t;
+      assert last[..4] == last && last[4..] == [] && DecodeBody(last) == DecodeBlock(last);
+      out[j], out[j + 1], out[j + 2] := w * 4 + x / 16, x % 16 * 16 + y / 4, y % 4 * 64 + z;
+      assert out.Length == j as int + 3 && out[..] == out[..j] + DecodeBlock(last);
       assert IsBody(s) && out[..] == DecodeBody(s);
       return Some(out[..]);
     }
-    if !IsTail(last) {
-      assert exists k :: i <= k < n && !IsBase64Char(s[k]);
-      return None;
+    assert !IsBody(s);
+    if s[i + 3] != '=' { return None; }
+    if s[i + 2] == '=' {
+      if x % 16 != 0 { return None; }
+      out[j] := w * 4 + x / 16;
+      assert out[..j + 1] == out[..j] + DecodeTail(last);
+      return Some(out[..j + 1]);
     }
-    var t := DecodeTail(last);
-    out[j] := t[0];
-    if |t| == 2 { out[j + 1] := t[1]; }
-    assert out[..j + |t|] == out[..j] + t;
-    return Some(out[..j + |t|]);
+    if y == 64 || y % 4 != 0 { return None; }
+    out[j], out[j + 1] := w * 4 + x / 16, x % 16 * 16 + y / 4;
+    assert out[..j + 2] == out[..j] + DecodeTail(last);
+    return Some(out[..j + 2]);
   }
 
   /** Holds for a character of the base64url alphabet. */

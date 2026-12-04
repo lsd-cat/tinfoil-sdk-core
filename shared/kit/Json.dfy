@@ -76,13 +76,24 @@ module Kit.Json {
 
 
   /** The end of the run of unescaped characters from i: the index of the next quote, backslash, control
-      character, or the end of input. */
+      character, or the end of input; compiled as a loop. */
   function LiteralEnd(s: string, i: nat): (j: nat)
     requires i <= |s|
     ensures i <= j <= |s|
     decreases |s| - i
   {
     if i == |s| || s[i] == '"' || s[i] == '\\' || s[i] as int < 0x20 then i else LiteralEnd(s, i + 1)
+  }
+  by method {
+    var k := i;
+    while k < |s|
+      invariant i <= k <= |s| && LiteralEnd(s, i) == LiteralEnd(s, k)
+    {
+      var x := s[k] as int;
+      if x == 0x22 || x == 0x5C || x < 0x20 { return k; }
+      k := k + 1;
+    }
+    return k;
   }
 
   /** Parses a string body from i (just after the opening quote): the decoded text and the index after the

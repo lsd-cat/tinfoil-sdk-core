@@ -5,9 +5,9 @@
 // only '"' and '\\' besides), and numbers only as the integers the protocols
 // produce: digits without a leading zero, below 2^53 (IsCanonicalInt); any
 // other number makes it None. Bytes to hash come from Utf8Strict.Encode.
-// Nothing recurses per character or per member: Concat and Sort run as
-// array loops over their recursive specifications; Serialize recurses per
-// nesting level only.
+// Nothing recurses per character or per member: Quote and Sort run as array
+// loops over their recursive specifications, Concat as a balanced tree of
+// concatenations; Serialize recurses per nesting level only.
 // Proved: Sort yields a sorted permutation (SortSorted).
 // TODO: the parser inversion ParseJson(Serialize(v)) == Some(Canon(v))
 // (idempotence) is tested in shared/kit/tests.dfy on the RFC 8785 examples and a
@@ -91,55 +91,50 @@ module Kit.Jcs {
     return a[..];
   }
 
-  // --- Concatenation as one array fill ---------------------------------------
+  // --- Concatenation as a balanced tree ---------------------------------------
 
-  /** Concatenates strings; compiled as one array fill, proved equal to the recursive form. */
+  /** Concatenates strings; compiled as a balanced tree of concatenations (ConcatRange), proved equal to the
+      recursive form: a backend that concatenates lazily copies the output once, one that copies O(log n) times,
+      and no character is touched one by one. */
   function Concat(ps: seq<string>): string
     decreases |ps|
   {
     if |ps| == 0 then "" else Concat(ps[..|ps| - 1]) + ps[|ps| - 1]
   }
   by method {
-    var total, k := 0, 0;
-    while k < |ps|
-      invariant 0 <= k <= |ps| && total == |Concat(ps[..k])|
-    {
-      assert ps[..k + 1][..k] == ps[..k];
-      total, k := total + |ps[k]|, k + 1;
-    }
-    assert ps[..|ps|] == ps;
-    var a := new char[total](_ => ' ');
-    var n := 0;
-    k := 0;
-    ConcatPrefix(ps, 0);
-    while k < |ps|
-      invariant 0 <= k <= |ps| && a.Length == total && 0 <= n <= total && n == |Concat(ps[..k])| && a[..n] == Concat(ps[..k])
-    {
-      ConcatPrefix(ps, k + 1);
-      assert ps[..k + 1][..k] == ps[..k];
-      var p := ps[k];
-      var j := 0;
-      while j < |p|
-        invariant 0 <= j <= |p| && n + |p| <= total && a[..n + j] == Concat(ps[..k]) + p[..j]
-      {
-        a[n + j] := p[j];
-        assert p[..j + 1] == p[..j] + [p[j]];
-        j := j + 1;
-      }
-      assert p[..|p|] == p;
-      n, k := n + |p|, k + 1;
-    }
-    return a[..n];
+    var r := ConcatRange(ps, 0, |ps|);
+    assert ps[0..|ps|] == ps;
+    return r;
   }
 
-  /** Proof helper for Concat's loop. */
-  lemma ConcatPrefix(ps: seq<string>, k: nat)
-    requires k <= |ps|
-    ensures |Concat(ps[..k])| <= |Concat(ps)|
-    decreases |ps| - k
+  /** The concatenation of ps[lo..hi], halving the range at each level. */
+  method ConcatRange(ps: seq<string>, lo: nat, hi: nat) returns (r: string)
+    requires lo <= hi <= |ps|
+    ensures r == Concat(ps[lo..hi])
+    decreases hi - lo
   {
-    if k < |ps| { assert ps[..k + 1][..k] == ps[..k]; ConcatPrefix(ps, k + 1); }
-    else { assert ps[..k] == ps; }
+    if hi == lo { return ""; }
+    if hi == lo + 1 { assert ps[lo..hi] == [ps[lo]] && [ps[lo]][..0] == []; return ps[lo]; }
+    var mid := lo + (hi - lo) / 2;
+    var a := ConcatRange(ps, lo, mid);
+    var b := ConcatRange(ps, mid, hi);
+    ConcatSplit(ps[lo..hi], mid - lo);
+    assert ps[lo..hi][..mid - lo] == ps[lo..mid] && ps[lo..hi][mid - lo..] == ps[mid..hi];
+    return a + b;
+  }
+
+  /** Concat distributes over a split of its input. */
+  lemma ConcatSplit(x: seq<string>, k: nat)
+    requires k <= |x|
+    ensures Concat(x) == Concat(x[..k]) + Concat(x[k..])
+    decreases |x|
+  {
+    if k == |x| { assert x[..k] == x && x[k..] == []; }
+    else {
+      var y := x[..|x| - 1];
+      ConcatSplit(y, k);
+      assert y[..k] == x[..k] && y[k..] == x[k..][..|x[k..]| - 1];
+    }
   }
 
   /** Concatenates ps with sep between consecutive parts. */
@@ -159,11 +154,66 @@ module Kit.Jcs {
     else [c]
   }
 
-  /** The quoted, escaped form of s. */
+  /** The quoted, escaped form of s; compiled as one pass over a preallocated array of six characters per
+      character of s, writing each character or its escape in place, proved equal to the Concat form (an input of
+      2^29 characters or more takes it). */
   opaque function Quote(s: string): (q: string)
     ensures |q| >= 2 && q[0] == '"'
   {
     "\"" + Concat(seq(|s|, i requires 0 <= i < |s| => EscChar(s[i]))) + "\""
+  }
+  by method {
+    reveal Quote();
+    if |s| >= 0x2000_0000 { return "\"" + Concat(seq(|s|, i requires 0 <= i < |s| => EscChar(s[i]))) + "\""; }
+    var m: uint32 := |s| as uint32;
+    var a := new char[6 * |s| + 2];
+    a[0] := '"';
+    var i: uint32, n: uint32 := 0, 1;
+    while i < m
+      invariant i <= m && 1 <= n <= 1 + 6 * i && a.Length == 6 * m as int + 2
+      invariant a[..n] == "\"" + Concat(Escapes(s, i as nat))
+    {
+      var c := s[i];
+      var x := c as uint32;
+      ghost var pre := a[..n];
+      EscapesSnoc(s, i as nat);
+      if 0x20 <= x && x != 0x22 && x != 0x5C {
+        a[n] := c;
+        n := n + 1;
+      } else {
+        var e := EscChar(c);
+        var k: uint32 := 0;
+        while k < |e| as uint32
+          invariant k as nat <= |e| && a[..n + k] == pre + e[..k]
+        {
+          a[n + k] := e[k];
+          assert e[..k + 1] == e[..k] + [e[k]];
+          k := k + 1;
+        }
+        assert e[..k] == e;
+        n := n + k;
+      }
+      assert a[..n] == pre + EscChar(c);
+      i := i + 1;
+    }
+    a[n] := '"';
+    assert a[..n + 1] == a[..n] + "\"" && Escapes(s, m as nat) == seq(|s|, i requires 0 <= i < |s| => EscChar(s[i]));
+    return a[..n + 1];
+  }
+
+  /** Proof helper for Quote: the escapes of the first i characters of s. */
+  ghost function Escapes(s: string, i: nat): seq<string>
+    requires i <= |s|
+  {
+    seq(i, k requires 0 <= k < i => EscChar(s[k]))
+  }
+
+  /** Proof helper for Quote: one more character appends its escape. */
+  lemma EscapesSnoc(s: string, i: nat)
+    requires i < |s|
+    ensures Concat(Escapes(s, i + 1)) == Concat(Escapes(s, i)) + EscChar(s[i])
+  {
+    assert Escapes(s, i + 1)[..i] == Escapes(s, i);
   }
 
   /** The value of the digit string raw from index i on, accumulating into acc. */

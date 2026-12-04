@@ -64,25 +64,51 @@ module Kit.Utf8Strict {
     if i == |b| then [] else [CodePoint(b, i) as char] + DecodeFrom(b, i + SeqLen(b, i))
   }
 
-  /** Decodes well-formed UTF-8, else None; compiled as a loop over a preallocated array, proved equal to
-      DecodeFrom. */
-  function DecodeStrict(b: bytes): Option<string> {
+  /** Decodes well-formed UTF-8, else None; compiled as one pass over a preallocated array that classifies and
+      decodes each sequence in place, proved equal to DecodeFrom (an input of 4 GiB or more takes the recursive
+      spec). */
+  function {:isolate_assertions} DecodeStrict(b: bytes): Option<string> {
     if IsValidUtf8(b) then Some(DecodeFrom(b, 0)) else None
   }
   by method {
-    if !IsValidUtf8(b) { return None; }
-    var a := new char[|b|](_ => ' ');
-    var i, n := 0, 0;
-    while i < |b|
-      invariant i <= |b| && n <= i && ValidFrom(b, i)
-      invariant DecodeFrom(b, 0) == a[..n] + DecodeFrom(b, i)
+    if |b| >= 0x1_0000_0000 { return if IsValidUtf8(b) then Some(DecodeFrom(b, 0)) else None; }
+    var m: uint32 := |b| as uint32;
+    var a := new char[|b|];
+    var i: uint32, n: uint32 := 0, 0;
+    while i < m
+      invariant i <= m && n <= i && ValidFrom(b, 0) == ValidFrom(b, i as nat)
+      invariant ValidFrom(b, i as nat) ==> DecodeFrom(b, 0) == a[..n] + DecodeFrom(b, i as nat)
     {
+      var c := b[i];
+      var cp: uint32, w: uint32;
+      if c < 0x80 {
+        cp, w := c as uint32, 1;
+      } else if c < 0xC2 || c > 0xF4 || m - i < 2 {
+        return None;
+      } else {
+        var c1 := b[i + 1];
+        if !Cont(c1) { return None; }
+        if c <= 0xDF {
+          cp, w := (c as uint32 - 0xC0) * 0x40 + (c1 as uint32 - 0x80), 2;
+        } else if c <= 0xEF {
+          if m - i < 3 { return None; }
+          var c2 := b[i + 2];
+          if !Cont(c2) || (c == 0xE0 && c1 < 0xA0) || (c == 0xED && c1 > 0x9F) { return None; }
+          cp, w := (c as uint32 - 0xE0) * 0x1000 + (c1 as uint32 - 0x80) * 0x40 + (c2 as uint32 - 0x80), 3;
+        } else {
+          if m - i < 4 { return None; }
+          var c2, c3 := b[i + 2], b[i + 3];
+          if !Cont(c2) || !Cont(c3) || (c == 0xF0 && c1 < 0x90) || (c == 0xF4 && c1 > 0x8F) { return None; }
+          cp, w := (c as uint32 - 0xF0) * 0x40000 + (c1 as uint32 - 0x80) * 0x1000 + (c2 as uint32 - 0x80) * 0x40 + (c3 as uint32 - 0x80), 4;
+        }
+      }
+      assert SeqLen(b, i as nat) == w as nat && CodePoint(b, i as nat) == cp as int;
       ghost var pre := a[..n];
-      a[n] := CodePoint(b, i) as char;
-      assert a[..n + 1] == pre + [CodePoint(b, i) as char];
-      i, n := i + SeqLen(b, i), n + 1;
+      a[n] := cp as char;
+      assert a[..n + 1] == pre + [cp as char];
+      i, n := i + w, n + 1;
     }
-    assert a[..n] + DecodeFrom(b, i) == a[..n];
+    assert a[..n] + DecodeFrom(b, i as nat) == a[..n];
     return Some(a[..n]);
   }
 
@@ -105,30 +131,39 @@ module Kit.Utf8Strict {
     if i == |s| then [] else EncodeChar(s[i]) + EncodeFrom(s, i + 1)
   }
 
-  /** The UTF-8 of s; compiled as a loop over a preallocated array of four bytes per character, proved equal to
-      EncodeFrom. */
+  /** The UTF-8 of s; compiled as one pass over a preallocated array of four bytes per character, writing each
+      character's bytes in place, proved equal to EncodeFrom (an input of 2^30 characters or more takes the
+      recursive spec). */
   function Encode(s: string): bytes { EncodeFrom(s, 0) }
   by method {
-    var a := new uint8[4 * |s|](_ => 0);
-    var i, n := 0, 0;
-    while i < |s|
-      invariant 0 <= i <= |s| && 0 <= n <= 4 * i && a.Length == 4 * |s|
-      invariant EncodeFrom(s, 0) == a[..n] + EncodeFrom(s, i)
+    if |s| >= 0x4000_0000 { return EncodeFrom(s, 0); }
+    var m: uint32 := |s| as uint32;
+    var a := new uint8[4 * |s|];
+    var i: uint32, n: uint32 := 0, 0;
+    while i < m
+      invariant i <= m && n <= 4 * i && a.Length == 4 * m as int
+      invariant EncodeFrom(s, 0) == a[..n] + EncodeFrom(s, i as nat)
     {
-      var e := EncodeChar(s[i]);
+      var cp := s[i] as uint32;
       ghost var pre := a[..n];
-      var j := 0;
-      while j < |e|
-        invariant j <= |e| && a[..n + j] == pre + e[..j]
-      {
-        a[n + j] := e[j];
-        assert e[..j + 1] == e[..j] + [e[j]];
-        j := j + 1;
+      ghost var e := EncodeChar(s[i]);
+      if cp < 0x80 {
+        a[n] := cp as uint8;
+        n := n + 1;
+      } else if cp < 0x800 {
+        a[n], a[n + 1] := (0xC0 + cp / 0x40) as uint8, (0x80 + cp % 0x40) as uint8;
+        n := n + 2;
+      } else if cp < 0x10000 {
+        a[n], a[n + 1], a[n + 2] := (0xE0 + cp / 0x1000) as uint8, (0x80 + cp / 0x40 % 0x40) as uint8, (0x80 + cp % 0x40) as uint8;
+        n := n + 3;
+      } else {
+        a[n], a[n + 1], a[n + 2], a[n + 3] := (0xF0 + cp / 0x40000) as uint8, (0x80 + cp / 0x1000 % 0x40) as uint8, (0x80 + cp / 0x40 % 0x40) as uint8, (0x80 + cp % 0x40) as uint8;
+        n := n + 4;
       }
-      assert e[..|e|] == e;
-      i, n := i + 1, n + |e|;
+      assert a[..n] == pre + e;
+      i := i + 1;
     }
-    assert a[..n] + EncodeFrom(s, i) == a[..n];
+    assert a[..n] + EncodeFrom(s, i as nat) == a[..n];
     return a[..n];
   }
 
