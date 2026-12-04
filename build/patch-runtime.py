@@ -39,7 +39,9 @@ Running it twice is a no-op.
       ints and every slice or concat is a list<->bytes conversion (~300x per
       frame). For byte input the backing store stays `bytes`; indexing and
       iteration yield the same ints and equality with a list-backed byte
-      sequence compares element-wise.
+      sequence compares element-wise. `bytes(seq)` and `SeqOfStr` are the
+      port's conversions the runtime lacked (Seq(bytes) and VerbatimString
+      are its own).
   go: every sequence element is an interface{} (16 bytes per byte, scanned by
       the GC), so a 128 KiB chunk costs 2 MiB of pointerful heap and the
       collector throttles the server. SeqOfBytes builds a []byte-backed
@@ -196,6 +198,32 @@ BigNumber.config({ MODULO_MODE: BigNumber.EUCLID })
 ]
 
 PY = [
+    (
+        """    @property
+    def UniqueElements(self):
+        return frozenset(self.Elements)
+
+    def VerbatimString(self, asliteral):""",
+        """    @property
+    def UniqueElements(self):
+        return frozenset(self.Elements)
+
+    def __bytes__(self):
+        # The port's way out of a seq<uint8>: one copy, or none of a bytes-backed one.
+        return bytes(self.Elements)
+
+    def VerbatimString(self, asliteral):""",
+    ),
+    (
+        """def SeqWithoutIsStrInference(__iterable = None):
+    return Seq(__iterable, isStr = None)""",
+        """def SeqWithoutIsStrInference(__iterable = None):
+    return Seq(__iterable, isStr = None)
+
+# A Python str as the core's seq<char>, the way the translated literals are built.
+def SeqOfStr(s):
+    return Seq(map(CodePoint, s), isStr = None)""",
+    ),
     (
         """    def flatten(self):
         l = []

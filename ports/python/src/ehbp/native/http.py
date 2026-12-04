@@ -1,18 +1,23 @@
-"""http: one HTTP transaction over httpx, the only block holding native state, and Http, the core's trait over it."""
+"""http: one HTTP transaction over httpx, the only block holding native state,
+Http, the core's trait over it, with ``feed``, its entry into the core's Run
+(docs/ports.md section 2), the decrypted body and the header conversions."""
 
 from __future__ import annotations
 
 import queue
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import Optional
 
 import httpx
 
-from . import pump
+from .. import errors
 from .._gen import EHBPEvents as ev
 from .._gen import _dafny
+from .crypto import Crypto
 from .session import Session
+
+CRYPTO = Crypto()  # stateless: one for every exchange
 
 # http: the only block holding native state. One Http per request or
 # discovery; the bindings are its methods.
@@ -28,11 +33,19 @@ class Http(ev.Http):
         self.response: Optional[httpx.Response] = None
         self.chunks: Optional[Iterator[bytes]] = None  # the native response body
         self.send_err = self.resp_err = self.body_err = None  # native causes behind Transport
-        # The outcome, written by the terminal actions and read by the shim.
-        self.failure: Optional[BaseException] = None
-        self.passthrough = self.done = self.finished = False
-        self.status, self.headers, self.prefix, self.public_key = 0, [], b"", b""
         self.plain = bytearray()  # EmitPlaintext since the last Read
+
+    def feed(self, e: ev.Event) -> Optional[ev.Action]:
+        """Runs the core's Run on one caller event (Start, DiscoverStart,
+        CallerRead, CallerClose): the terminal action it reached, if any, read
+        through its accessors; a Fail is raised instead."""
+        self.state, outcome = ev.default__.Run(CRYPTO, self, self.session, self.state, e)
+        if outcome.is_None:
+            return None
+        a = outcome.value
+        if a.is_Fail:
+            raise errors.error(a.code, a.message.VerbatimString(False), self.send_err or self.resp_err or self.body_err)
+        return a
 
     # http: the performers over httpx (send, read_head, write, read, close), written by hand.
     def send(self, verb: str, url: str, headers: list, has_body: bool) -> None:
@@ -70,7 +83,7 @@ class Http(ev.Http):
         if end.is_Last:
             items.append(None)
         elif end.is_Aborted:
-            items.append(pump.error(end.code, "request body failed", self.body_err))
+            items.append(errors.error(end.code, "request body failed", self.body_err))
         for item in items:
             while self.thread.is_alive():
                 try:
@@ -94,24 +107,48 @@ class Http(ev.Http):
 
     # The core's Http: each method converts at the runtime boundary and calls one binding.
     def Send(self, verb: _dafny.Seq, url: _dafny.Seq, headers: _dafny.Seq, has_body: bool) -> None:
-        self.send(pump.string(verb), pump.string(url), pump.header_pairs(headers), has_body)
+        self.send(verb.VerbatimString(False), url.VerbatimString(False), header_pairs(headers), has_body)
 
     def ReadHead(self) -> tuple[bool, int, _dafny.Seq, bool]:
         ok, status, head = self.read_head()
-        return ok, status, pump.header_seq(head), False
+        return ok, status, header_seq(head), False
 
     def Write(self, data: _dafny.Seq, end: ev.BodyEnd) -> None:
-        self.write(pump.bytes_(data), end)
+        self.write(bytes(data), end)
 
     def Read(self, stream: ev.Stream) -> tuple[bool, _dafny.Seq, bool]:
         data, eof, ok = self.read(stream)
-        return ok, pump.seq(data), eof
+        return ok, _dafny.Seq(data), eof
 
     def Close(self, stream: ev.Stream) -> None:
         self.close(stream)
 
     def EmitPlaintext(self, data: _dafny.Seq) -> None:
-        self.plain += pump.bytes_(data)
+        self.plain += bytes(data)
+
+
+def decrypted_body(x: Http) -> Iterator[bytes]:
+    """The decrypted body after Done: each pull drives the core with CallerRead
+    until it emits plaintext, finishes or fails."""
+    while True:
+        a = x.feed(ev.Event_CallerRead())
+        if x.plain:
+            yield bytes(x.plain)
+            x.plain.clear()
+        if a is not None and a.is_Finished:
+            return
+
+
+# conversions: headers, the one shape the runtime lacks (bytes and strings are
+# its own: _dafny.Seq, bytes(), _dafny.SeqOfStr, VerbatimString).
+
+
+def header_seq(pairs: Iterable[tuple[str, str]]) -> _dafny.Seq:
+    return _dafny.Seq([(_dafny.SeqOfStr(k), _dafny.SeqOfStr(v)) for k, v in pairs])
+
+
+def header_pairs(s: _dafny.Seq) -> list[tuple[str, str]]:
+    return [(k.VerbatimString(False), v.VerbatimString(False)) for k, v in s.Elements]
 
 
 def bounded(chunks: Iterator[bytes], limit: int = 64 * 1024) -> Iterator[bytes]:

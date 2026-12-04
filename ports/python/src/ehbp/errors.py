@@ -8,7 +8,9 @@ caller only and are never sent on the wire (SPEC 5.4.4).
 from __future__ import annotations
 
 from enum import Enum
-from typing import ClassVar, Optional
+from typing import Any, ClassVar, Optional
+
+from ._gen import EHBP, Std_Wrappers
 
 
 class Code(str, Enum):
@@ -94,9 +96,30 @@ def code_of(err: BaseException) -> Optional[Code]:
     return err.code if isinstance(err, EHBPError) else None
 
 
-def error_for(code: str, message: str) -> EHBPError:
-    """The exception class for a canonical code string."""
-    for cls in EHBPError.__subclasses__():
-        if cls.code.value == code:
-            return cls(message)
-    raise ValueError(f"unknown code {code}")
+# mapping: from the core's CodeString; no table of strings.
+
+
+def code(c: EHBP.Code) -> Optional[Code]:
+    """The canonical code of a core code; Transport has none."""
+    name = EHBP.default__.CodeString(c).VerbatimString(False)
+    return Code(name) if name else None
+
+
+_BY_CODE = {cls.code: cls for cls in EHBPError.__subclasses__()}
+
+
+def error(c: EHBP.Code, message: str, cause: Optional[BaseException] = None) -> BaseException:
+    """A coded failure becomes the protocol error; Transport the native cause."""
+    cls = _BY_CODE.get(code(c))
+    if cls is None:
+        return cause or EHBPError(message)
+    err = cls(message)
+    err.__cause__ = cause
+    return err
+
+
+def unwrap(result: Std_Wrappers.Result) -> Any:
+    """The value of a core Result, or its Fault raised as the coded error."""
+    if result.is_Failure:
+        raise error(result.error.code, result.error.message.VerbatimString(False))
+    return result.value

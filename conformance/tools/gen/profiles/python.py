@@ -18,12 +18,12 @@ error_native = {"HpkeSetupFailed": "HPKESetupFailed", "AeadDecryptFailed": "AEAD
 core = dict(
     returns={"Result<bytes, Fault>": "bytes", "string": "str", "Option<bytes>": "Optional[bytes]", "Result<Token, Fault>": "SessionRecoveryToken"},
     ret={
-        "Result<bytes, Fault>": "return r.bytes_(r.unwrap($expr))",
-        "string": "return r.string($expr)",
-        "Option<bytes>": "o = $expr\nreturn r.bytes_(o.value) if o.is_Some else None",
-        "Result<Token, Fault>": "t = r.unwrap($expr)\nreturn SessionRecoveryToken(r.bytes_(t.exportedSecret), r.bytes_(t.requestEnc))",
+        "Result<bytes, Fault>": "return bytes(unwrap($expr))",
+        "string": "return $expr.VerbatimString(False)",
+        "Option<bytes>": "o = $expr\nreturn bytes(o.value) if o.is_Some else None",
+        "Result<Token, Fault>": "t = unwrap($expr)\nreturn SessionRecoveryToken(bytes(t.exportedSecret), bytes(t.requestEnc))",
     },
-    wrap={"bytes": "r.seq(bytes($x))", "string": "r.str_($x)", "uint64": "_uint64($x)"},
+    wrap={"bytes": "_dafny.Seq(bytes($x))", "string": "_dafny.SeqOfStr($x)", "uint64": "_uint64($x)"},
     call={"EHBP": "EHBP.default__.$fn($args)", "EHBPEvents": "ev.default__.$fn($args)", "Kit.Hex": "Kit_Hex.default__.$fn($args)"},
     param="$name: $type",
     overrides={"ParseToken": ("fields = ev.default__.ParseToken($json)", "EHBP.default__.ValidateTokenFields(*fields)")},

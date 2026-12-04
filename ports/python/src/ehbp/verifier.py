@@ -9,8 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Optional, Sequence
 
-from ._gen import Sigstore, Std_Wrappers, Verifier
-from .native import pump as r
+from ._gen import Sigstore, Std_Wrappers, Verifier, _dafny
 from .native.crypto import VerifierCrypto
 
 _CRYPTO = VerifierCrypto()
@@ -124,13 +123,13 @@ def _opt(v: Any) -> Any:
 
 
 def _regs(rs: Any) -> list[bytes]:
-    return [r.bytes_(x) for x in rs.Elements]
+    return [bytes(x) for x in rs.Elements]
 
 
 def _fault(f: Any) -> VerifierError:
     """The core's VerFault as a VerifierError: the message is its FaultString."""
-    cause = r.string(Sigstore.default__.CodeString(f.cause.value)) if f.cause.is_Some else None
-    return VerifierError(r.string(Verifier.default__.CodeString(f.code)), ("" if cause is None else f"{cause}: ") + r.string(f.message), cause)
+    cause = Sigstore.default__.CodeString(f.cause.value).VerbatimString(False) if f.cause.is_Some else None
+    return VerifierError(Verifier.default__.CodeString(f.code).VerbatimString(False), ("" if cause is None else f"{cause}: ") + f.message.VerbatimString(False), cause)
 
 
 def _chk(c: Any) -> Any:
@@ -141,12 +140,12 @@ def _chk(c: Any) -> Any:
 
 
 def _keys(k: Optional[list[bytes]]) -> Any:
-    return Verifier.default__.DefaultKeys if k is None else r.seq([r.seq(bytes(x)) for x in k])
+    return Verifier.default__.DefaultKeys if k is None else _dafny.Seq([_dafny.Seq(bytes(x)) for x in k])
 
 
 def _trust(t: VerifierTrust) -> Any:
     tk = t.tinfoil_keys
-    return Verifier.Trust_Trust(r.seq(bytes(t.sigstore_root)), r.seq([r.seq(bytes(c)) for c in t.amd_chains]), r.seq(bytes(t.intel_root_pem)),
+    return Verifier.Trust_Trust(_dafny.Seq(bytes(t.sigstore_root)), _dafny.Seq([_dafny.Seq(bytes(c)) for c in t.amd_chains]), _dafny.Seq(bytes(t.intel_root_pem)),
                                 _keys(tk and tk.config_keys), _keys(tk and tk.freshness_keys), _keys(tk and tk.registry_roots))
 
 
@@ -156,24 +155,24 @@ def verify_attestation(document: bytes, nonce: bytes, trust: VerifierTrust, poli
     since the epoch (SPEC 3.7). Raises VerifierError."""
     pin = policy.pin
     p = Verifier.Policy_Policy(
-        Verifier.Pin_Pin(r.str_(pin.repo), _opt(None if pin.tag is None else r.str_(pin.tag)), _opt(None if pin.digest is None else r.seq(bytes(pin.digest))), pin.project),
-        policy.max_age, _opt(None if policy.pinned_launch is None else r.seq(bytes(policy.pinned_launch))), r.seq([r.str_(i) for i in policy.registry_ids]))
-    res = Verifier.default__.Verify(_CRYPTO, r.seq(bytes(document)), r.seq(bytes(nonce)), _trust(trust), p, now)
+        Verifier.Pin_Pin(_dafny.SeqOfStr(pin.repo), _opt(None if pin.tag is None else _dafny.SeqOfStr(pin.tag)), _opt(None if pin.digest is None else _dafny.Seq(bytes(pin.digest))), pin.project),
+        policy.max_age, _opt(None if policy.pinned_launch is None else _dafny.Seq(bytes(policy.pinned_launch))), _dafny.Seq([_dafny.SeqOfStr(i) for i in policy.registry_ids]))
+    res = Verifier.default__.Verify(_CRYPTO, _dafny.Seq(bytes(document)), _dafny.Seq(bytes(nonce)), _trust(trust), p, now)
     if res.is_Failure:
         raise _fault(res.error)
     o = res.value
     cfg = o.config.value if o.config.is_Some else None
     return VerifierResult(
-        platform=r.string(o.platform),
-        code_digest=r.bytes_(o.code.digest),
-        code=VerifierCode(r.string(o.code.repo), r.string(o.code.tag), r.string(o.code.commit), r.string(o.code.subjectName)),
-        config=cfg and VerifierConfig(r.string(cfg.name), r.bytes_(cfg.digest), r.string(cfg.endorsementRef), r.string(cfg.signingKeyHint), r.string(cfg.registryId), cfg.approvalTime),
+        platform=o.platform.VerbatimString(False),
+        code_digest=bytes(o.code.digest),
+        code=VerifierCode(o.code.repo.VerbatimString(False), o.code.tag.VerbatimString(False), o.code.commit.VerbatimString(False), o.code.subjectName.VerbatimString(False)),
+        config=cfg and VerifierConfig(cfg.name.VerbatimString(False), bytes(cfg.digest), cfg.endorsementRef.VerbatimString(False), cfg.signingKeyHint.VerbatimString(False), cfg.registryId.VerbatimString(False), cfg.approvalTime),
         containers=_regs(o.containers),
-        items=[VerifierItem(r.string(i.id_), r.string(i.format_), r.string(i.data)) for i in o.items.Elements],
+        items=[VerifierItem(i.id_.VerbatimString(False), i.format_.VerbatimString(False), i.data.VerbatimString(False)) for i in o.items.Elements],
         code_measurement=_regs(o.codeMeasurement),
         enclave_measurement=_regs(o.enclaveMeasurement),
-        tls_key_fingerprint=r.bytes_(o.tlsKey),
-        hpke_key=r.bytes_(o.hpkeKey),
+        tls_key_fingerprint=bytes(o.tlsKey),
+        hpke_key=bytes(o.hpkeKey),
         expiry=o.expiry,
     )
 
@@ -188,9 +187,9 @@ def verifier_stage(stage: str, document: bytes, nonce: Optional[bytes], repo: st
     if stage == "verify-attestation-v3":
         if nonce is None or len(nonce) != 32:
             raise VerifierError("INVALID_INPUT", "nonce: not 32 bytes")
-        pin = _chk(V.ParsePinOf(r.str_(repo), project))  # the pin text of the fixture, as RunStage parses it
+        pin = _chk(V.ParsePinOf(_dafny.SeqOfStr(repo), project))  # the pin text of the fixture, as RunStage parses it
         o = verify_attestation(document, nonce, trust, VerifierPolicy(
-            VerifierPin(r.string(pin.repo), r.string(pin.tag.value) if pin.tag.is_Some else None, r.bytes_(pin.digest.value) if pin.digest.is_Some else None, project),
+            VerifierPin(pin.repo.VerbatimString(False), pin.tag.value.VerbatimString(False) if pin.tag.is_Some else None, bytes(pin.digest.value) if pin.digest.is_Some else None, project),
             registry_ids=registry_ids), now)
         config = (f";config_digest={o.config.digest.hex()};config_name={o.config.name};registry_id={o.config.registry_id};runtime_tag={o.code.tag}"
                   f";container_digests={lst(o.containers)}") if o.config else ""
@@ -198,21 +197,21 @@ def verifier_stage(stage: str, document: bytes, nonce: Optional[bytes], repo: st
                 f";tls_public_key_fp={o.tls_key_fingerprint.hex()};hpke_public_key={o.hpke_key.hex()}" + config)
     if nonce is not None and len(nonce) != 32:
         raise VerifierError("INVALID_INPUT", "nonce: not 32 bytes")
-    doc = _chk(V.CheckEnvelope(c, r.seq(bytes(document)), _opt(None if nonce is None else r.seq(bytes(nonce))))).doc
-    fmt = r.string(doc.cpuFormat)
+    doc = _chk(V.CheckEnvelope(c, _dafny.Seq(bytes(document)), _opt(None if nonce is None else _dafny.Seq(bytes(nonce))))).doc
+    fmt = doc.cpuFormat.VerbatimString(False)
     if stage == "v3-check-envelope":
         return f"cpu_evidence_format={fmt}"
     if stage == "v3-authenticate-provenance":
-        out = _chk(V.AuthenticateCode(c, doc, _chk(V.ParsePin(r.str_(repo))), t.sigstoreRoot))
+        out = _chk(V.AuthenticateCode(c, doc, _chk(V.ParsePin(_dafny.SeqOfStr(repo))), t.sigstoreRoot))
         v = out.values
-        return f"code_digest={r.bytes_(out.artifact.digest).hex()};code_measurement={lst([r.bytes_(v.launch), r.bytes_(v.rtmr1), r.bytes_(v.rtmr2)])}"
+        return f"code_digest={bytes(out.artifact.digest).hex()};code_measurement={lst([bytes(v.launch), bytes(v.rtmr1), bytes(v.rtmr2)])}"
     if stage == "v3-assemble-policy":
         _chk(V.AuthenticatePlatform(c, doc, t.sigstoreRoot))
         return ""
     if stage == "v3-authenticate-quote":
-        if fmt == r.string(V.SevFormat):
-            return f"enclave_measurement={r.bytes_(_chk(V.AuthenticateSev(c, doc, t, now)).report.measurement).hex()}"
-        if fmt != r.string(V.TdxFormat):
+        if fmt == V.SevFormat.VerbatimString(False):
+            return f"enclave_measurement={bytes(_chk(V.AuthenticateSev(c, doc, t, now)).report.measurement).hex()}"
+        if fmt != V.TdxFormat.VerbatimString(False):
             raise VerifierError("INTERNAL", "cpu_evidence.format: not a known platform")
         return f"enclave_measurement={lst(_regs(V.Registers(_chk(V.AuthenticateTdx(c, doc, t, now)).quote)))}"
     raise VerifierError("INVALID_INPUT", f"unknown stage {stage}")

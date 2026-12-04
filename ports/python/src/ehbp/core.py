@@ -13,12 +13,11 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Optional
 
-from .native import pump as r
-from .native.http import Http
+from .native.http import Http, decrypted_body, header_pairs, header_seq
 from .native.session import Session
-from ._gen import EHBP, Kit_Hex, Std_Wrappers
+from ._gen import EHBP, Kit_Hex, Std_Wrappers, _dafny
 from ._gen import EHBPEvents as ev
-from .errors import InvalidInputError
+from .errors import InvalidInputError, unwrap
 from .protocol import RESPONSE_NONCE_HEADER
 
 
@@ -46,45 +45,45 @@ class SessionRecoveryToken:
 
 def parse_config(config: bytes) -> bytes:
     """The public key of the first key configuration in `config` (RFC 9458, SPEC 3.2)."""
-    return r.bytes_(r.unwrap(EHBP.default__.ParseConfig(r.seq(bytes(config)))))
+    return bytes(unwrap(EHBP.default__.ParseConfig(_dafny.Seq(bytes(config)))))
 
 
 def marshal_config(public_key: bytes) -> bytes:
     """The RFC 9458 key configuration for `publicKey` under the pinned suite; the key id is opaque and always 0."""
-    return r.bytes_(r.unwrap(EHBP.default__.MarshalConfig(r.seq(bytes(public_key)))))
+    return bytes(unwrap(EHBP.default__.MarshalConfig(_dafny.Seq(bytes(public_key)))))
 
 
 def check_public_key(public_key: bytes) -> bytes:
     """`publicKey` itself once the core has checked its length."""
-    return r.bytes_(r.unwrap(EHBP.default__.CheckPublicKey(r.seq(bytes(public_key)))))
+    return bytes(unwrap(EHBP.default__.CheckPublicKey(_dafny.Seq(bytes(public_key)))))
 
 
 def nonce_for(nonce_base: bytes, seq_no: int) -> bytes:
     """`nonceBase` XOR `seqNo`, big-endian in the last 8 bytes (SPEC 4.4)."""
-    return r.bytes_(r.unwrap(EHBP.default__.NonceFor(r.seq(bytes(nonce_base)), _uint64(seq_no))))
+    return bytes(unwrap(EHBP.default__.NonceFor(_dafny.Seq(bytes(nonce_base)), _uint64(seq_no))))
 
 
 def encode_hex(data: bytes) -> str:
     """Lowercase hex."""
-    return r.string(Kit_Hex.default__.EncodeHex(r.seq(bytes(data))))
+    return Kit_Hex.default__.EncodeHex(_dafny.Seq(bytes(data))).VerbatimString(False)
 
 
 def decode_hex(hex: str) -> Optional[bytes]:
     """Strict hex decoding; none on any malformation."""
-    o = Kit_Hex.default__.DecodeHex(r.str_(hex))
-    return r.bytes_(o.value) if o.is_Some else None
+    o = Kit_Hex.default__.DecodeHex(_dafny.SeqOfStr(hex))
+    return bytes(o.value) if o.is_Some else None
 
 
 def format_token(exported_secret_hex: str, request_enc_hex: str) -> str:
     """The SPEC 6.1.1 JSON form of a token from its two hex fields."""
-    return r.string(ev.default__.FormatToken(r.str_(exported_secret_hex), r.str_(request_enc_hex)))
+    return ev.default__.FormatToken(_dafny.SeqOfStr(exported_secret_hex), _dafny.SeqOfStr(request_enc_hex)).VerbatimString(False)
 
 
 def parse_token(json: str) -> SessionRecoveryToken:
     """The token of a SPEC 6.1.1 JSON document; any malformation is INVALID_TOKEN."""
-    fields = ev.default__.ParseToken(r.str_(json))
-    t = r.unwrap(EHBP.default__.ValidateTokenFields(*fields))
-    return SessionRecoveryToken(r.bytes_(t.exportedSecret), r.bytes_(t.requestEnc))
+    fields = ev.default__.ParseToken(_dafny.SeqOfStr(json))
+    t = unwrap(EHBP.default__.ValidateTokenFields(*fields))
+    return SessionRecoveryToken(bytes(t.exportedSecret), bytes(t.requestEnc))
 # core:end
 
 
@@ -94,7 +93,7 @@ def derive_keys(
     """(AES-256-GCM key, base nonce) for one response."""
     x = _response_exchange(exported_secret, request_enc, response_nonce, [], 200)
     keys = x.state.phase.response.keys
-    return r.bytes_(keys.key), r.bytes_(keys.baseNonce)
+    return bytes(keys.key), bytes(keys.baseNonce)
 
 
 def decrypt(
@@ -108,19 +107,7 @@ def decrypt(
     return decrypted_body(x)
 
 
-def decrypted_body(x: Http) -> Iterator[bytes]:
-    """The decrypted response body: each pull drives the core with Read until
-    it emits plaintext, finishes or fails."""
-    while not x.finished:
-        r.feed(x, ev.Event_CallerRead())
-        if x.plain:
-            yield bytes(x.plain)
-            x.plain.clear()
-        if x.failure is not None:
-            raise x.failure
-
-
-_NO_ORIGIN = EHBP.Origin_Origin(r.str_(""), r.str_(""), Std_Wrappers.Option_None())
+_NO_ORIGIN = EHBP.Origin_Origin(_dafny.SeqOfStr(""), _dafny.SeqOfStr(""), Std_Wrappers.Option_None())
 
 
 def _response_exchange(
@@ -129,14 +116,11 @@ def _response_exchange(
 ) -> Http:
     """An exchange whose response lane starts at the head of a response to be
     decrypted with the token: the core's AwaitHead with no upload, past it."""
-    token = EHBP.Token_Token(r.seq(bytes(exported_secret)), r.seq(bytes(request_enc)))
-    state = ev.default__.Initial(_NO_ORIGIN, r.seq(b""))._replace(
+    token = EHBP.Token_Token(_dafny.Seq(bytes(exported_secret)), _dafny.Seq(bytes(request_enc)))
+    state = ev.default__.Initial(_NO_ORIGIN, _dafny.Seq(b""))._replace(
         phase=ev.Phase_Exchanging(ev.Upload_NoUpload(), ev.Response_AwaitHead(True)), token=token
     )
     x = Http(state, Session(), None, None)
     x.chunks = iter(chunks)
-    header = (r.str_(RESPONSE_NONCE_HEADER), r.str_(bytes(response_nonce).hex()))
-    r.feed(x, ev.Event_ResponseHead(status, r.seq([header]), False))
-    if x.failure is not None:
-        raise x.failure
+    x.feed(ev.Event_ResponseHead(status, header_seq([(RESPONSE_NONCE_HEADER, bytes(response_nonce).hex())]), False))
     return x

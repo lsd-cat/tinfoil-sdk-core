@@ -29,7 +29,6 @@ from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from . import pump
 from .._gen import EHBPEvents as ev
 from .._gen import Sigstore, Verifier, _dafny
 
@@ -80,20 +79,20 @@ class Crypto(ev.Crypto):
     """The core's Crypto: each method converts at the runtime boundary and calls one binding."""
 
     def X25519(self, scalar: _dafny.Seq, point: _dafny.Seq) -> _dafny.Seq:
-        return pump.seq(x25519(pump.bytes_(scalar), pump.bytes_(point)))
+        return _dafny.Seq(x25519(bytes(scalar), bytes(point)))
 
     def HmacSha256(self, key: _dafny.Seq, data: _dafny.Seq) -> _dafny.Seq:
-        return pump.seq(hmac_sha256(pump.bytes_(key), pump.bytes_(data)))
+        return _dafny.Seq(hmac_sha256(bytes(key), bytes(data)))
 
     def AeadSeal(self, key: _dafny.Seq, nonce: _dafny.Seq, plaintext: _dafny.Seq) -> _dafny.Seq:
-        return pump.seq(aead_seal(pump.bytes_(key), pump.bytes_(nonce), pump.bytes_(plaintext)))
+        return _dafny.Seq(aead_seal(bytes(key), bytes(nonce), bytes(plaintext)))
 
     def AeadOpen(self, key: _dafny.Seq, nonce: _dafny.Seq, ciphertext: _dafny.Seq) -> tuple[bool, _dafny.Seq]:
-        ok, plaintext = aead_open(pump.bytes_(key), pump.bytes_(nonce), pump.bytes_(ciphertext))
-        return ok, pump.seq(plaintext)
+        ok, plaintext = aead_open(bytes(key), bytes(nonce), bytes(ciphertext))
+        return ok, _dafny.Seq(plaintext)
 
     def RandomBytes(self, length: int) -> _dafny.Seq:
-        return pump.seq(random_bytes(length))
+        return _dafny.Seq(random_bytes(length))
 
 
 # Sigstore (sigstore/core.dfy, trait Crypto): the key is SPKI DER, parsed by
@@ -160,26 +159,26 @@ class SigstoreCrypto(Sigstore.Crypto):
     """The Sigstore core's Crypto: one conversion and one binding call per method."""
 
     def Sha256(self, b: _dafny.Seq) -> _dafny.Seq:
-        return pump.seq(sha256(pump.bytes_(b)))
+        return _dafny.Seq(sha256(bytes(b)))
 
     def Sha384(self, b: _dafny.Seq) -> _dafny.Seq:
-        return pump.seq(sha384(pump.bytes_(b)))
+        return _dafny.Seq(sha384(bytes(b)))
 
     def VerifyEcdsa(self, spki: _dafny.Seq, digest: _dafny.Seq, sig: _dafny.Seq) -> bool:
-        return verify_ecdsa(pump.bytes_(spki), pump.bytes_(digest), pump.bytes_(sig))
+        return verify_ecdsa(bytes(spki), bytes(digest), bytes(sig))
 
     def VerifyEcdsaSha256(self, spki: _dafny.Seq, msg: _dafny.Seq, sig: _dafny.Seq) -> bool:
-        return verify_ecdsa_sha256(pump.bytes_(spki), pump.bytes_(msg), pump.bytes_(sig))
+        return verify_ecdsa_sha256(bytes(spki), bytes(msg), bytes(sig))
 
     def VerifyEcdsaSha384(self, spki: _dafny.Seq, msg: _dafny.Seq, sig: _dafny.Seq) -> bool:
-        return verify_ecdsa_sha384(pump.bytes_(spki), pump.bytes_(msg), pump.bytes_(sig))
+        return verify_ecdsa_sha384(bytes(spki), bytes(msg), bytes(sig))
 
     def VerifyEd25519(self, spki: _dafny.Seq, msg: _dafny.Seq, sig: _dafny.Seq) -> bool:
-        return verify_ed25519(pump.bytes_(spki), pump.bytes_(msg), pump.bytes_(sig))
+        return verify_ed25519(bytes(spki), bytes(msg), bytes(sig))
 
 
 class VerifierCrypto(SigstoreCrypto, Verifier.Crypto):
     """The verifier core's Crypto: the Sigstore one plus RSASSA-PSS."""
 
     def VerifyRsaPssSha384(self, spki: _dafny.Seq, msg: _dafny.Seq, sig: _dafny.Seq) -> bool:
-        return verify_rsa_pss_sha384(pump.bytes_(spki), pump.bytes_(msg), pump.bytes_(sig))
+        return verify_rsa_pss_sha384(bytes(spki), bytes(msg), bytes(sig))

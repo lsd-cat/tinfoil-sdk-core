@@ -5,7 +5,6 @@ from __future__ import annotations
 import threading
 from typing import Optional
 
-from . import pump
 from .._gen import EHBP, _dafny
 from .._gen import EHBPEvents as ev
 
@@ -26,7 +25,7 @@ class Session(ev.Session):
         return self.apply(ev.SessionAction_Begin()).generation
 
     def publish_token(self, generation: int, exported_secret: bytes, request_enc: bytes) -> None:
-        token = EHBP.Token_Token(pump.seq(exported_secret), pump.seq(request_enc))
+        token = EHBP.Token_Token(_dafny.Seq(exported_secret), _dafny.Seq(request_enc))
         self.apply(ev.SessionAction_Publish(generation, token))
 
     def clear_token(self, generation: int) -> None:
@@ -42,7 +41,7 @@ class Session(ev.Session):
         return self.begin_session()
 
     def PublishToken(self, generation: int, exported_secret: _dafny.Seq, request_enc: _dafny.Seq) -> None:
-        self.publish_token(generation, pump.bytes_(exported_secret), pump.bytes_(request_enc))
+        self.publish_token(generation, bytes(exported_secret), bytes(request_enc))
 
     def ClearToken(self, generation: int) -> None:
         self.clear_token(generation)

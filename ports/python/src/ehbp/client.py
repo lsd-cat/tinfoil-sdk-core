@@ -1,8 +1,8 @@
 """Synchronous EHBP client: the API shim over the event-driven Dafny core.
 
 Every protocol decision is made by the core (ehbp/events.dfy); this
-module only hands it the caller's values and drives it through the pump in
-:mod:`ehbp.native` (docs/ports.md section 3).
+module only hands it the caller's values, one :class:`ehbp.native.http.Http`
+fed to the core's Run per exchange (docs/ports.md section 3).
 """
 
 from __future__ import annotations
@@ -15,13 +15,12 @@ from typing import IO, Optional, Union
 
 import httpx
 
-from .native import pump as r
-from .native.http import Http
+from .native.http import CRYPTO, Http, decrypted_body, header_pairs, header_seq
 from .native.session import Session
 from . import core
-from ._gen import EHBP, Std_Wrappers
+from ._gen import EHBP, Std_Wrappers, _dafny
 from ._gen import EHBPEvents as ev
-from .errors import InvalidInputError
+from .errors import InvalidInputError, unwrap
 
 DEFAULT_TIMEOUT = 30.0
 
@@ -86,7 +85,7 @@ class Client:
         token = self._session.token()
         if token is None:
             return None
-        return core.SessionRecoveryToken(r.bytes_(token.exportedSecret), r.bytes_(token.requestEnc))
+        return core.SessionRecoveryToken(bytes(token.exportedSecret), bytes(token.requestEnc))
 
 
     # request: the one entry point; the core validates, seals, classifies and decrypts.
@@ -107,27 +106,25 @@ class Client:
         u = self._base_url.join(path)
         chunks = _as_chunks(body)
         start = ev.Event_Start(
-            r.str_(method), r.str_(str(u)), r.str_(u.scheme), r.str_(u.host),
+            _dafny.SeqOfStr(method), _dafny.SeqOfStr(str(u)), _dafny.SeqOfStr(u.scheme), _dafny.SeqOfStr(u.host),
             u.port or 0, u.port is not None, bool(u.username or u.password),
-            r.header_seq(list((headers or {}).items())), chunks is not None,
+            header_seq(list((headers or {}).items())), chunks is not None,
         )
-        initial = ev.default__.Initial(self._origin, r.seq(self._public_key))
+        initial = ev.default__.Initial(self._origin, _dafny.Seq(self._public_key))
         x = Http(initial, self._session, self._http, chunks)
-        r.feed(x, start)
-        if x.failure is not None:
-            raise x.failure
-        body_iter = chain([x.prefix], x.chunks) if x.passthrough else core.decrypted_body(x)
-        return Response(x, body_iter)
+        return Response(x, x.feed(start))
 
 
 class Response:
     """The response; its body is decrypted (or passed through) as it is read.
     Reading to the end, a failure or ``close`` ends the exchange (SPEC 6.3)."""
 
-    def __init__(self, x: Http, body: Iterator[bytes]) -> None:
-        self.status_code, self.headers = x.status, httpx.Headers(x.headers)
+    def __init__(self, x: Http, a: Optional[ev.Action]) -> None:
+        if a is None or not (a.is_Passthrough or a.is_Done):
+            raise InvalidInputError("exchange ended without an outcome")
+        self.status_code, self.headers = a.status, httpx.Headers(header_pairs(a.headers))
         self._x: Optional[Http] = x
-        self._body = self._closing(body)
+        self._body = self._closing(chain([bytes(a.prefix)], x.chunks) if a.is_Passthrough else decrypted_body(x))
 
     def _closing(self, body: Iterator[bytes]) -> Iterator[bytes]:
         try:
@@ -144,7 +141,7 @@ class Response:
     def close(self) -> None:
         if self._x is not None:
             x, self._x = self._x, None
-            r.feed(x, ev.Event_CallerClose())
+            x.feed(ev.Event_CallerClose())
 
 
 def _as_chunks(body: Body) -> Optional[Iterator[bytes]]:
@@ -165,7 +162,7 @@ def _parse_base(raw: str) -> tuple[httpx.URL, EHBP.Origin]:
     """Hands the parsed parts of ``raw`` to the core, which validates them."""
     u = httpx.URL(raw)
     port = Std_Wrappers.Option_Some(u.port) if u.port is not None else Std_Wrappers.Option_None()
-    origin = r.unwrap(EHBP.default__.MakeOrigin(r.str_(u.scheme), r.str_(u.host), port, bool(u.username or u.password)))
+    origin = unwrap(EHBP.default__.MakeOrigin(_dafny.SeqOfStr(u.scheme), _dafny.SeqOfStr(u.host), port, bool(u.username or u.password)))
     path = u.path if u.path.endswith("/") else u.path + "/"
     return httpx.URL(scheme=u.scheme, host=u.host, port=u.port, path=path), origin
 
@@ -177,11 +174,8 @@ def discover(server: str, *, http_client: Optional[httpx.Client] = None) -> byte
     """Fetch the server key configuration (SPEC 3.1); the 32-byte key to build a Client with."""
     _, origin = _parse_base(server)
     http = http_client or httpx.Client(follow_redirects=False, timeout=DEFAULT_TIMEOUT)
-    x = Http(ev.default__.Initial(origin, r.seq(b"")), Session(), http, None)
-    r.feed(x, ev.Event_DiscoverStart())
-    if x.failure is not None:
-        raise x.failure
-    return x.public_key
+    x = Http(ev.default__.Initial(origin, _dafny.Seq(b"")), Session(), http, None)
+    return bytes(x.feed(ev.Event_DiscoverStart()).publicKey)
 
 
 # selfCheck: the core's primitive vectors through this port's Crypto.
@@ -189,4 +183,4 @@ def discover(server: str, *, http_client: Optional[httpx.Client] = None) -> byte
 
 def self_check() -> list[str]:
     """Runs the core's primitive vectors through this port's Crypto; the failures."""
-    return r.self_check()
+    return [f.VerbatimString(False) for f in ev.default__.SelfCheck(CRYPTO).Elements]
