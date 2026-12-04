@@ -1,89 +1,86 @@
-// pump: docs/ports.md section 2, written by hand: the C ABI carries Step,
-// not Perform, and the HTTP bindings await, so `perform` dispatches every
-// action here and `run` is the loop. Then the bodies handed to the caller,
-// the conversions at the runtime boundary and the mapping of the core's
-// codes. Nothing here decides anything about the protocol; the files of
-// this directory mirror Go's ports/go/internal/native. (Older text called this the
-// residue.)
+// pump: what is left around the core's Run (docs/ports.md section 2): the
+// C callback that is the three trait objects, `feed`, the bodies handed to
+// the caller, the conversions at the runtime boundary and the mapping of the
+// core's codes. Nothing here decides anything about the protocol; the files
+// of this directory mirror Go's ports/go/internal/native.
 
+import EHBPCore
 import Foundation
 
-enum Control {
-    case none          // no result event
-    case event(Event)  // feed the event back
-    case stop          // the upload sink is gone; this lane ends
+/// The trait methods of ehbp/events.dfy in declaration order: the callback's method tag (docs/swift-ffi.md).
+enum Method: UInt8 {
+    case x25519, hmacSha256, aeadSeal, aeadOpen, randomBytes
+    case send, readHead, write, read, close, emitPlaintext
+    case beginSession, publishToken, clearToken
+}
+
+/// The one callback of `ehbp_run`: decodes the call, performs it on the Http
+/// behind `ctx`, hands the encoded result back malloc'd (Rust frees it).
+private let callback: EhbpCallback = { ctx, method, input, len, out, outLen in
+    let x = Unmanaged<Http>.fromOpaque(ctx!).takeUnretainedValue()
+    var r = Reader(len == 0 ? Data() : Data(bytes: input!, count: len))
+    var w = Writer()
+    switch Method(rawValue: method) {
+    case .x25519: let scalar = r.bytes(), point = r.bytes(); w.bytes(x25519(scalar, point))
+    case .hmacSha256: let key = r.bytes(), data = r.bytes(); w.bytes(hmacSha256(key, data))
+    case .aeadSeal: let key = r.bytes(), nonce = r.bytes(), plaintext = r.bytes(); w.bytes(aeadSeal(key, nonce, plaintext))
+    case .aeadOpen:
+        let key = r.bytes(), nonce = r.bytes(), ciphertext = r.bytes()
+        let (ok, plaintext) = aeadOpen(key, nonce, ciphertext)
+        w.bool(ok); w.bytes(plaintext)
+    case .randomBytes: w.bytes(randomBytes(Int(r.int())))
+    case .send: let verb = r.str(), url = r.str(), headers = r.headers(); x.send(verb, url, headers, r.bool())
+    case .readHead:
+        if let (status, headers, redirected) = x.readHead() { w.bool(true); w.int(status); w.headers(headers); w.bool(redirected) }
+        else { w.bool(false); w.int(0); w.headers([]); w.bool(false) }
+    case .write: let data = r.bytes(); x.write(data, r.bodyEnd())
+    case .read:
+        if let (data, eof) = x.read(r.stream()) { w.bool(true); w.bytes(data); w.bool(eof) }
+        else { w.bool(false); w.bytes(Data()); w.bool(false) }
+    case .close: x.close(r.stream())
+    case .emitPlaintext: let data = r.bytes(); x.lock.withLock { x.out.plain.append(data) }
+    case .beginSession:
+        let generation = x.session.beginSession()
+        x.lock.withLock { x.out.generation = generation }
+        w.u64(generation)
+    case .publishToken: let generation = r.u64(), exportedSecret = r.bytes(); x.session.publishToken(generation, exportedSecret, r.bytes())
+    case .clearToken: x.session.clearToken(r.u64())
+    case nil: return 1
+    }
+    precondition(r.atEnd, "core: trailing bytes")
+    let n = w.data.count
+    let buf = malloc(max(n, 1))!.assumingMemoryBound(to: UInt8.self)
+    w.data.copyBytes(to: buf, count: n)
+    out!.pointee = buf
+    outLen!.pointee = n
+    return 0
+}
+
+/// Runs `f` off the cooperative pool: the bindings block on the transport.
+/// shortcut: a run holds a GCD worker thread; move to a dedicated Thread if many exchanges run at once.
+private func blocking<T>(_ f: @escaping @Sendable () -> T) async -> T {
+    await withCheckedContinuation { c in DispatchQueue.global().async { c.resume(returning: f()) } }
 }
 
 extension Http {
-    /// Maps one action to one binding call and returns the result event.
-    func perform(_ a: Action) async -> Control {
-        switch a {
-        case .beginSession:
-            let generation = session.beginSession()
-            lock.withLock { out.generation = generation }
-            return .event(.sessionBegun(generation: generation))
-        case let .publishToken(generation, exportedSecret, requestEnc): session.publishToken(generation, exportedSecret, requestEnc); return .none
-        case let .clearToken(generation): session.clearToken(generation); return .none
-        case let .randomBytes(length): return .event(.randomResult(data: randomBytes(Int(length))))
-        case let .x25519(scalar, point): return .event(.x25519Result(point: x25519(scalar, point)))
-        case let .hmacSha256(key, data): return .event(.hmacResult(mac: hmacSha256(key, data)))
-        case let .aeadSeal(key, nonce, plaintext): return .event(.aeadSealResult(ciphertext: aeadSeal(key, nonce, plaintext)))
-        case let .aeadOpen(key, nonce, ciphertext):
-            let (ok, plaintext) = aeadOpen(key, nonce, ciphertext)
-            return .event(.aeadOpenResult(ok: ok, plaintext: plaintext))
-        case let .send(verb, url, headers, hasBody):
-            guard let (status, headers, redirected) = await send(verb, url, headers, hasBody) else { return .event(.streamFailed(stream: .responseBody)) }
-            return .event(.responseHead(status: status, headers: headers, redirected: redirected))
-        case let .write(data, end): return await write(data, end) ? .none : .stop
-        case let .read(stream):
-            guard let (data, eof) = await read(stream) else { return .event(.streamFailed(stream: stream)) }
-            return .event(.chunk(stream: stream, data: data, eof: eof))
-        case let .close(stream): await close(stream); return .none
-        default: return .none
-        }
-    }
-
-    /// Feeds events to Step until a terminal action. A Send with a body hands
-    /// the rest of its action list, the upload, to a second lane (a Task) so
-    /// the transaction can await the response head; this lane stops there.
-    func run(_ first: [Action]) async {
-        var acts = first
-        var events: [Event] = []
-        while true {
-            lane: for (i, a) in acts.enumerated() {
-                let settled: Bool = lock.withLock {
-                    switch a {
-                    case let .emitPlaintext(data): out.plain.append(data); return false
-                    case let .passthrough(status, headers, prefix): (out.passthrough, out.status, out.headers, out.prefix) = (true, status, headers, prefix); return true
-                    case let .done(status, headers): (out.done, out.status, out.headers) = (true, status, headers); return true
-                    case .finished: out.finished = true; return true
-                    case let .discovered(publicKey): out.publicKey = publicKey; return true
-                    case let .fail(code, message): out.failure = error(code, message, out.cause); out.cause = nil; return true
-                    case .send(_, _, _, true):
-                        let rest = Array(acts[(i + 1)...])
-                        out.lane = Task { await self.run(rest) }
-                        return false
-                    default: return false
-                    }
-                }
-                if case .emitPlaintext = a { continue }
-                if settled { return }
-                switch await perform(a) {
-                case .stop: return
-                case .event(let e): events.append(e)
-                case .none: break
-                }
-                if case .send(_, _, _, true) = a { break lane }
-            }
-            guard let e = events.popLast() else { return }
-            acts = state.step(e)
-        }
-    }
-
-    /// Runs the pump on one caller event: Start, DiscoverStart, ResponseHead
-    /// (the token-only path), CallerRead or CallerClose.
+    /// Runs the core on one caller event: Start, DiscoverStart, ResponseHead
+    /// (the token-only path), CallerRead or CallerClose; the outcome is
+    /// recorded, none when plaintext was emitted or the exchange closed.
+    /// Cancelling the caller's task cancels the transaction.
     func feed(_ e: Event) async {
-        await run(state.step(e))
+        await withTaskCancellationHandler {
+            let outcome = await blocking { self.state.run(e, callback, Unmanaged.passUnretained(self).toOpaque()) }
+            lock.withLock {
+                switch outcome {
+                case let .passthrough(status, headers, prefix): (out.passthrough, out.status, out.headers, out.prefix) = (true, status, headers, prefix)
+                case let .done(status, headers): (out.done, out.status, out.headers) = (true, status, headers)
+                case .finished: out.finished = true
+                case let .discovered(publicKey): out.publicKey = publicKey
+                case let .fail(code, message): out.failure = error(code, message, out.cause); out.cause = nil
+                default: break
+                }
+            }
+        } onCancel: { cancel() }
     }
 }
 
@@ -97,7 +94,8 @@ func passthrough(_ x: Http) -> Chunks {
     return Chunks {
         _ = lifetime
         if let p = prefix { prefix = nil; return p }
-        return try await x.response?.next()
+        guard let (chunk, eof) = await blocking({ x.read(.responseBody) }) else { throw x.out.cause ?? EHBPError.network("response body failed") }
+        return eof && chunk.isEmpty ? nil : chunk
     }
 }
 
@@ -152,12 +150,19 @@ func error(_ c: Code, _ message: String, _ cause: Error?) -> Error {
 
 // Self-check: the core's primitive vectors through this port's crypto.
 
-func selfCheck() async -> [String] {
-    let x = Http(state: CoreState(origin: Origin(scheme: "https", host: "localhost", port: 443), publicKey: Data()),
-                 session: Session(), urlSession: .shared, body: nil)
+func selfCheck() -> [String] {
     var results: [Event] = []
     for a in Core.selfCheckActions() {
-        if case .event(let e) = await x.perform(a) { results.append(e) }
+        switch a {
+        case let .hmacSha256(key, data): results.append(.hmacResult(mac: hmacSha256(key, data)))
+        case let .x25519(scalar, point): results.append(.x25519Result(point: x25519(scalar, point)))
+        case let .aeadSeal(key, nonce, plaintext): results.append(.aeadSealResult(ciphertext: aeadSeal(key, nonce, plaintext)))
+        case let .aeadOpen(key, nonce, ciphertext):
+            let (ok, plaintext) = aeadOpen(key, nonce, ciphertext)
+            results.append(.aeadOpenResult(ok: ok, plaintext: plaintext))
+        case let .randomBytes(length): results.append(.randomResult(data: randomBytes(Int(length))))
+        default: break
+        }
     }
     return Core.selfCheckJudge(results)
 }

@@ -1,13 +1,15 @@
 //! C ABI over the verified EHBP event core (ehbp/events.dfy) for the
-//! Swift SDK: an opaque State, `Step` over a binary encoding of Event and
-//! Action, and the pure helpers the API shim needs by op number. The
-//! encoding is documented in docs/swift-ffi.md; the coders of
-//! every type the ABI crosses and the op table are rendered from the Dafny
-//! datatype declarations by conformance/tools/gen_ffi.py (the `ffi:begin`
-//! region). Only the primitive coders and the six entry points are by hand.
+//! Swift SDK: an opaque State, `Run` over a binary encoding of Event and
+//! Action with the three trait objects behind one C callback, and the pure
+//! helpers the API shim needs by op number. The encoding is documented in
+//! docs/swift-ffi.md; the coders of every type the ABI crosses and the op
+//! table are rendered from the Dafny datatype declarations by
+//! conformance/tools/gen_ffi.py (the `ffi:begin` region). Only the
+//! primitive coders, the callback bridge and the six entry points are by hand.
 
-use std::sync::Arc;
+use std::{ffi::c_void, sync::Arc};
 
+use dafny_runtime::{DynAny, Object, UpcastObject, UpcastObjectFn};
 use ehbp_core::{
     EHBPEvents as ev,
     Kit::Hex as hex,
@@ -115,6 +117,16 @@ impl Writer {
         for e in v.iter() {
             w.str(&e.0);
             w.str(&e.1);
+        }
+    }
+    fn option_action(&mut self, v: &wrappers::Option<Arc<ev::Action>>) {
+        let w = self;
+        match v {
+            wrappers::Option::None {} => w.u8(0),
+            wrappers::Option::Some { value } => {
+                w.u8(1);
+                w.action(value);
+            }
         }
     }
     fn option_bytes_bytes(&mut self, v: &wrappers::Option<(Sequence<u8>, Sequence<u8>)>) {
@@ -455,6 +467,14 @@ impl<'a> Reader<'a> {
         let r = self;
         Ok({ let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push((r.str()?, r.str()?)); } Sequence::from_array_owned(v) })
     }
+    fn option_action(&mut self) -> Result<wrappers::Option<Arc<ev::Action>>, Bad> {
+        let r = self;
+        Ok(match r.u8()? {
+            0 => wrappers::Option::None {},
+            1 => wrappers::Option::Some { value: Arc::new(r.action()?) },
+            _ => return Err(Bad),
+        })
+    }
     fn option_bytes_bytes(&mut self) -> Result<wrappers::Option<(Sequence<u8>, Sequence<u8>)>, Bad> {
         let r = self;
         Ok(match r.u8()? {
@@ -732,6 +752,12 @@ pub fn call(op: u32, input: &[u8]) -> Result<Option<Vec<u8>>, Bad> {
 mod generated {
     use super::*;
 
+    fn sample_option_action() -> Vec<wrappers::Option<Arc<ev::Action>>> {
+        vec![
+            wrappers::Option::None {},
+            wrappers::Option::Some { value: Arc::new(sample_action().pop().unwrap()) },
+        ]
+    }
     fn sample_option_bytes_bytes() -> Vec<wrappers::Option<(Sequence<u8>, Sequence<u8>)>> {
         vec![
             wrappers::Option::None {},
@@ -885,6 +911,14 @@ mod generated {
     /// declaration index as the tag.
     #[test]
     fn round_trips_every_constructor() {
+        for (i, v) in sample_option_action().iter().enumerate() {
+            let mut w = Writer(Vec::new());
+            w.option_action(v);
+            assert_eq!(w.0[0], i as u8);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.option_action().unwrap(), v);
+            r.done().unwrap();
+        }
         for (i, v) in sample_option_bytes_bytes().iter().enumerate() {
             let mut w = Writer(Vec::new());
             w.option_bytes_bytes(v);
@@ -1030,6 +1064,96 @@ mod generated {
 // ffi:end
 
 // ---------------------------------------------------------------------------
+// The trait objects of Run, bridged to one C callback: the method tag (the
+// traits' methods in declaration order), then the arguments encoded as the
+// ffi region does; the callback returns its result malloc'd, released here
+// with free. A non-zero callback status panics, which `guarded` reports as -1.
+
+/// `callback(ctx, method, in, len, out, out_len)`: 0 ok, the result in a malloc'd `out`.
+pub type Callback = unsafe extern "C" fn(*mut c_void, u8, *const u8, usize, *mut *mut u8, *mut usize) -> i32;
+
+extern "C" {
+    fn free(p: *mut c_void);
+}
+
+struct Bridge {
+    callback: Callback,
+    ctx: *mut c_void,
+}
+
+// SAFETY: the Dafny traits require Send + Sync; the callback is called from the thread running ehbp_run only.
+unsafe impl Send for Bridge {}
+unsafe impl Sync for Bridge {}
+
+impl Bridge {
+    fn call(&self, method: u8, w: Writer) -> Vec<u8> {
+        let (mut out, mut len) = (std::ptr::null_mut(), 0usize);
+        // SAFETY: the buffer outlives the call; the callback hands out a malloc'd result, read once and freed.
+        unsafe {
+            let rc = (self.callback)(self.ctx, method, w.0.as_ptr(), w.0.len(), &mut out, &mut len);
+            assert!(rc == 0, "callback {method} failed with {rc}");
+            let v = if len == 0 { Vec::new() } else { std::slice::from_raw_parts(out, len).to_vec() };
+            if !out.is_null() {
+                free(out as *mut c_void);
+            }
+            v
+        }
+    }
+    /// Calls and decodes the result; a malformed one is a codec bug on the Swift side and panics (reported as -1).
+    fn read<T>(&self, method: u8, w: Writer, decode: impl FnOnce(&mut Reader) -> Result<T, Bad>) -> T {
+        let v = self.call(method, w);
+        let mut r = Reader(&v);
+        decode(&mut r).and_then(|t| r.done().map(|_| t)).unwrap_or_else(|_| panic!("callback {method} returned a malformed result"))
+    }
+}
+
+fn args() -> Writer {
+    Writer(Vec::new())
+}
+
+#[allow(non_snake_case)]
+#[rustfmt::skip]
+impl ev::Crypto for Bridge {
+    fn X25519(&self, scalar: &Sequence<u8>, point: &Sequence<u8>) -> Sequence<u8> { let mut w = args(); w.seq(scalar); w.seq(point); self.read(0, w, |r| r.seq()) }
+    fn HmacSha256(&self, key: &Sequence<u8>, data: &Sequence<u8>) -> Sequence<u8> { let mut w = args(); w.seq(key); w.seq(data); self.read(1, w, |r| r.seq()) }
+    fn AeadSeal(&self, key: &Sequence<u8>, nonce: &Sequence<u8>, plaintext: &Sequence<u8>) -> Sequence<u8> { let mut w = args(); w.seq(key); w.seq(nonce); w.seq(plaintext); self.read(2, w, |r| r.seq()) }
+    fn AeadOpen(&self, key: &Sequence<u8>, nonce: &Sequence<u8>, ciphertext: &Sequence<u8>) -> (bool, Sequence<u8>) { let mut w = args(); w.seq(key); w.seq(nonce); w.seq(ciphertext); self.read(3, w, |r| Ok((r.bool()?, r.seq()?))) }
+    fn RandomBytes(&self, length: &core::nat) -> Sequence<u8> { let mut w = args(); w.int(length); self.read(4, w, |r| r.seq()) }
+}
+
+#[allow(non_snake_case)]
+#[rustfmt::skip]
+impl ev::Http for Bridge {
+    fn Send(&self, verb: &Sequence<DafnyChar>, url: &Sequence<DafnyChar>, headers: &Headers, hasBody: bool) { let mut w = args(); w.str(verb); w.str(url); w.headers(headers); w.bool(hasBody); self.call(5, w); }
+    fn ReadHead(&self) -> (bool, DafnyInt, Headers, bool) { self.read(6, args(), |r| Ok((r.bool()?, r.int()?, r.headers()?, r.bool()?))) }
+    fn Write(&self, data: &Sequence<u8>, end: &Arc<ev::BodyEnd>) { let mut w = args(); w.seq(data); w.body_end(end); self.call(7, w); }
+    fn Read(&self, stream: &Arc<ev::Stream>) -> (bool, Sequence<u8>, bool) { let mut w = args(); w.stream(stream); self.read(8, w, |r| Ok((r.bool()?, r.seq()?, r.bool()?))) }
+    fn Close(&self, stream: &Arc<ev::Stream>) { let mut w = args(); w.stream(stream); self.call(9, w); }
+    fn EmitPlaintext(&self, data: &Sequence<u8>) { let mut w = args(); w.seq(data); self.call(10, w); }
+}
+
+#[allow(non_snake_case)]
+#[rustfmt::skip]
+impl ev::Session for Bridge {
+    fn BeginSession(&self) -> u64 { self.read(11, args(), |r| r.u64()) }
+    fn PublishToken(&self, generation: u64, exportedSecret: &Sequence<u8>, requestEnc: &Sequence<u8>) { let mut w = args(); w.u64(generation); w.seq(exportedSecret); w.seq(requestEnc); self.call(12, w); }
+    fn ClearToken(&self, generation: u64) { let mut w = args(); w.u64(generation); self.call(13, w); }
+}
+
+impl UpcastObject<DynAny> for Bridge {
+    UpcastObjectFn!(DynAny);
+}
+impl UpcastObject<dyn ev::Crypto> for Bridge {
+    UpcastObjectFn!(dyn ev::Crypto);
+}
+impl UpcastObject<dyn ev::Http> for Bridge {
+    UpcastObjectFn!(dyn ev::Http);
+}
+impl UpcastObject<dyn ev::Session> for Bridge {
+    UpcastObjectFn!(dyn ev::Session);
+}
+
+// ---------------------------------------------------------------------------
 // The C ABI. Buffers handed out are boxed slices released by ehbp_free_buf; a panic inside the core is reported, never unwound into C.
 
 pub struct EhbpState(Arc<ev::State>);
@@ -1090,22 +1214,25 @@ pub unsafe extern "C" fn ehbp_state_free(state: *mut EhbpState) {
     }
 }
 
+/// Run(state, event) over the three trait objects behind `callback`: replaces the state in place and returns
+/// the encoded `Option<Action>` outcome. Blocks for as long as the callback does.
 /// # Safety
-/// `state` is live; `event` points to `event_len` bytes; `out`/`out_len` are valid.
+/// `state` is live; `event` points to `event_len` bytes; `callback` and `ctx` stay valid for the call; `out`/`out_len` are valid.
 #[no_mangle]
-pub unsafe extern "C" fn ehbp_step(state: *mut EhbpState, event: *const u8, event_len: usize, out: *mut *mut u8, out_len: *mut usize) -> i32 {
+pub unsafe extern "C" fn ehbp_run(state: *mut EhbpState, event: *const u8, event_len: usize, callback: Callback, ctx: *mut c_void, out: *mut *mut u8, out_len: *mut usize) -> i32 {
     let bytes = std::slice::from_raw_parts(event, event_len);
     let state = &mut *state;
     guarded(out, out_len, || {
         let mut r = Reader(bytes);
         let e = r.event().and_then(|e| r.done().map(|_| e)).map_err(|Bad| 1)?;
-        let (next, acts) = ev::_default::Step(&state.0, &Arc::new(e));
+        let bridge = Object::new(Bridge { callback, ctx });
+        let c = UpcastObject::<dyn ev::Crypto>::upcast(bridge.as_ref());
+        let h = UpcastObject::<dyn ev::Http>::upcast(bridge.as_ref());
+        let s = UpcastObject::<dyn ev::Session>::upcast(bridge.as_ref());
+        let (next, outcome) = ev::_default::Run(&c, &h, &s, &state.0, &Arc::new(e));
         state.0 = next;
         let mut w = Writer(Vec::new());
-        w.len(acts.cardinality_usize());
-        for a in acts.iter() {
-            w.action(&a);
-        }
+        w.option_action(&outcome);
         Ok(w.0)
     })
 }
@@ -1147,10 +1274,31 @@ pub unsafe extern "C" fn ehbp_free_buf(buf: *mut u8, len: usize) {
 mod tests {
     use super::*;
 
-    /// The 50 000-deep problem body of the conformance suite, stepped on a
+    /// A test callback: Read(ResponseBody) hands out BODY once with eof, Close and EmitPlaintext are quiet,
+    /// ReadHead reports a 422 problem head; anything else fails the call (reported as -1).
+    static BODY: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+    unsafe extern "C" fn callback(ctx: *mut c_void, method: u8, input: *const u8, len: usize, out: *mut *mut u8, out_len: *mut usize) -> i32 {
+        *(ctx as *mut Vec<u8>) = vec![method];
+        let mut w = Writer(Vec::new());
+        match method {
+            6 => { w.bool(true); w.int(&DafnyInt::from(422i64)); w.headers(&Sequence::from_array_owned(vec![(string_of("Content-Type"), string_of("application/problem+json"))])); w.bool(false); }
+            8 => { assert_eq!(std::slice::from_raw_parts(input, len), [1]); w.bool(true); w.bytes(&std::mem::take(&mut *BODY.lock().unwrap())); w.bool(true); }
+            5 | 9 | 10 => {}
+            _ => return 1,
+        }
+        // The result is malloc'd for Rust's free, as Swift does.
+        extern "C" { fn malloc(n: usize) -> *mut c_void; }
+        let buf = malloc(w.0.len().max(1)) as *mut u8;
+        std::ptr::copy_nonoverlapping(w.0.as_ptr(), buf, w.0.len());
+        *out = buf;
+        *out_len = w.0.len();
+        0
+    }
+
+    /// The 50 000-deep problem body of the conformance suite, run on a
     /// 512 KiB thread as Swift's cooperative pool offers, with no helper thread.
     #[test]
-    fn deep_problem_body_steps_from_a_small_stack() {
+    fn deep_problem_body_runs_from_a_small_stack() {
         let rc = std::thread::Builder::new().stack_size(512 * 1024).spawn(|| unsafe {
             let mut w = Writer(Vec::new());
             w.u8(1);
@@ -1158,25 +1306,23 @@ mod tests {
             w.bytes(&[2; 32]);
             let state = ehbp_state_new(w.0.as_ptr(), w.0.len());
             let (mut out, mut len) = (std::ptr::null_mut(), 0usize);
+            *BODY.lock().unwrap() = [b"{\"type\":".to_vec(), vec![b'['; 50_000]].concat();
             let head = ev::Event::ResponseHead { status: DafnyInt::from(422i64), headers: Sequence::from_array_owned(vec![(string_of("Content-Type"), string_of("application/problem+json"))]), redirected: false };
             let mut w = Writer(Vec::new());
             w.event(&head);
-            assert_eq!(ehbp_step(state, w.0.as_ptr(), w.0.len(), &mut out, &mut len), 0);
-            ehbp_free_buf(out, len);
-            let body = [b"{\"type\":".to_vec(), vec![b'['; 50_000]].concat();
-            let mut w = Writer(Vec::new());
-            w.event(&ev::Event::Chunk { stream: Arc::new(ev::Stream::ResponseBody {}), data: Sequence::from_array_owned(body), eof: true });
-            let rc = ehbp_step(state, w.0.as_ptr(), w.0.len(), &mut out, &mut len);
-            let acts = std::slice::from_raw_parts(out, len).to_vec();
+            let mut last = Vec::new();
+            let rc = ehbp_run(state, w.0.as_ptr(), w.0.len(), callback, &mut last as *mut Vec<u8> as *mut c_void, &mut out, &mut len);
+            assert_eq!(rc, 0);
+            let outcome = std::slice::from_raw_parts(out, len).to_vec();
             ehbp_free_buf(out, len);
             ehbp_state_free(state);
-            assert_eq!(acts[4], 13, "Passthrough");
+            assert_eq!(&outcome[..2], &[1, 14], "Some(Passthrough)");
             rc
         }).unwrap().join().unwrap();
         assert_eq!(rc, 0);
     }
 
-    /// The helpers and the step function through the C entry points.
+    /// The helpers and Run through the C entry points.
     #[test]
     fn abi_runs_the_core() {
         unsafe fn take(out: *mut u8, len: usize) -> Vec<u8> {
@@ -1194,7 +1340,8 @@ mod tests {
             assert_eq!(ehbp_call(99, [0u8].as_ptr(), 1, &mut out, &mut len), 2);
             assert_eq!(ehbp_call(10, [99u8].as_ptr(), 1, &mut out, &mut len), 1);
             assert_eq!(ehbp_call(10, [14u8, 0].as_ptr(), 2, &mut out, &mut len), 1);
-            // Initial(https://h:443, pk) then DiscoverStart emits one Send.
+            // Initial(https://h:443, pk) then DiscoverStart: Send, ReadHead (a 422 from the callback), then
+            // the head is refused and the outcome is Some(Fail).
             let mut w = Writer(Vec::new());
             w.u8(0);
             w.str(&string_of("https"));
@@ -1203,12 +1350,21 @@ mod tests {
             w.bytes(&[7; 32]);
             let state = ehbp_state_new(w.0.as_ptr(), w.0.len());
             assert!(!state.is_null());
-            assert_eq!(ehbp_step(state, [1u8].as_ptr(), 1, &mut out, &mut len), 0);
-            let acts = take(out, len);
-            assert_eq!(&acts[..5], &[0, 0, 0, 1, 8]);
-            assert_eq!(ehbp_step(state, [200u8].as_ptr(), 1, &mut out, &mut len), 1);
+            let mut last = Vec::new();
+            let ctx = &mut last as *mut Vec<u8> as *mut c_void;
+            assert_eq!(ehbp_run(state, [1u8].as_ptr(), 1, callback, ctx, &mut out, &mut len), 0);
+            let outcome = take(out, len);
+            assert_eq!(&outcome[..2], &[1, 18], "Some(Fail)");
+            assert_eq!(last, [9u8], "Close(ResponseBody) was the last call");
+            // A malformed event, and a callback that fails (CallerRead in Ended state needs none, so use Start on a fresh state).
+            assert_eq!(ehbp_run(state, [200u8].as_ptr(), 1, callback, ctx, &mut out, &mut len), 1);
             assert_eq!(ehbp_keys_of(state, &mut out, &mut len), 0);
             assert_eq!(take(out, len), [0]);
+            ehbp_state_free(state);
+            let state = ehbp_state_new(w.0.as_ptr(), w.0.len());
+            let mut w = Writer(Vec::new());
+            w.event(&ev::Event::Start { verb: string_of("POST"), url: string_of("https://h/"), scheme: string_of("https"), host: string_of("h"), port: DafnyInt::from(0i64), hasPort: false, hasUserinfo: false, headers: Sequence::from_array_owned(vec![]), hasBody: false });
+            assert_eq!(ehbp_run(state, w.0.as_ptr(), w.0.len(), callback, ctx, &mut out, &mut len), -1, "BeginSession is not served by the callback");
             ehbp_state_free(state);
             assert!(ehbp_state_new([9u8].as_ptr(), 1).is_null());
         }

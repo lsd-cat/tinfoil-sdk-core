@@ -41,8 +41,8 @@ OPS = [
     ("SelfCheckActions", "EHBPEvents", [], "seq<Action>"),
     ("SelfCheckJudge", "EHBPEvents", [("results", "seq<Event>")], "seq<string>"),
 ]
-# What else crosses: ehbp_state_new's constructor arguments, Step's event and actions, KeysOf's result.
-ROOTS = ["Origin", "bytes", "Token", "Event", "seq<Action>", "Option<(bytes, bytes)>"]
+# What else crosses: ehbp_state_new's constructor arguments, Run's event and outcome, KeysOf's result.
+ROOTS = ["Origin", "bytes", "Token", "Event", "Option<Action>", "Option<(bytes, bytes)>"]
 
 PRIMITIVES = {"bool", "int", "nat", "uint64", "string"}
 BYTES = ("seq", "uint8")

@@ -1,7 +1,6 @@
 // crypto: the five primitives of the Swift native glue (docs/ports.md
-// section 1), bytes in and bytes out. The core is reached over a C ABI that
-// carries Step only, so there is no Crypto trait object here: Pump.swift
-// dispatches to these in `perform`.
+// section 1), bytes in and bytes out. The core's Crypto trait reaches them
+// through the C callback of Pump.swift, by method tag.
 
 import CryptoKit
 import Foundation

@@ -2,7 +2,7 @@
 // the types the ABI crosses with their binary coders (the `ffi:begin` region,
 // rendered from the Dafny datatype declarations by conformance/tools/gen_ffi.py;
 // the encoding is in docs/swift-ffi.md), the opaque core State with
-// its step wrapper, and the pure helpers by op number.
+// its run wrapper, and the pure helpers by op number.
 
 import EHBPCore
 import Foundation
@@ -118,6 +118,7 @@ enum SessionAction {
 
 extension Writer {
     mutating func headers(_ v: Headers) { self.len(v.count); for e in v { self.str(e.0); self.str(e.1) } }
+    mutating func optionAction(_ v: Action?) { if let v { u8(1); self.action(v) } else { u8(0) } }
     mutating func optionBytesBytes(_ v: (Data, Data)?) { if let v { u8(1); self.bytes(v.0); self.bytes(v.1) } else { u8(0) } }
     mutating func optionInt(_ v: Int64?) { if let v { u8(1); self.int(v) } else { u8(0) } }
     mutating func optionString(_ v: String?) { if let v { u8(1); self.str(v) } else { u8(0) } }
@@ -187,6 +188,13 @@ extension Writer {
 
 extension Reader {
     mutating func headers() -> Headers { (0..<len()).map { _ in (str(), str()) } }
+    mutating func optionAction() -> Action? {
+        switch u8() {
+        case 0: return nil
+        case 1: return action()
+        default: preconditionFailure("core: bad Option tag")
+        }
+    }
     mutating func optionBytesBytes() -> (Data, Data)? {
         switch u8() {
         case 0: return nil
@@ -310,15 +318,8 @@ extension Reader {
 }
 // ffi:end
 
-func decodeActions(_ data: Data) -> [Action] {
-    var r = Reader(data)
-    let acts = (0..<r.len()).map { _ in r.action() }
-    precondition(r.atEnd, "core: trailing bytes")
-    return acts
-}
-
-// The opaque core State and the step wrapper. Both lanes of an exchange step
-// the same state, so Step is serialised by a lock.
+// The opaque core State and the run wrapper; a lock serialises the runs of
+// one exchange (a dropped body closes it from another task).
 
 final class CoreState: @unchecked Sendable {
     private let ptr: OpaquePointer
@@ -340,13 +341,18 @@ final class CoreState: @unchecked Sendable {
 
     deinit { ehbp_state_free(ptr) }
 
-    func step(_ e: Event) -> [Action] {
+    /// Run(state, event) over the trait objects behind `callback` and `ctx`: the outcome, none when the
+    /// step emitted plaintext or closed the exchange. Blocks for as long as the callback does.
+    func run(_ e: Event, _ callback: EhbpCallback, _ ctx: UnsafeMutableRawPointer) -> Action? {
         var w = Writer()
         w.event(e)
         lock.lock(); defer { lock.unlock() }
-        return decodeActions(w.data.withUnsafeBytes { bytes in
-            Core.buffer { ehbp_step(ptr, bytes.baseAddress, bytes.count, $0, $1) }
+        var r = Reader(w.data.withUnsafeBytes { bytes in
+            Core.buffer { ehbp_run(ptr, bytes.baseAddress, bytes.count, callback, ctx, $0, $1) }
         })
+        let outcome = r.optionAction()
+        precondition(r.atEnd, "core: trailing bytes")
+        return outcome
     }
 
     /// KeysOf: the derived AES key and nonce base once Done was emitted.
@@ -503,14 +509,13 @@ public enum CoreHelpers {
     /// token-only exchange `DecryptStart` over `chunks` as the response body;
     /// plaintext is released frame by frame as the stream is read.
     public static func decryptWithToken(_ token: SessionRecoveryToken, responseNonce: Data, chunks: [Data]) async throws -> AsyncThrowingStream<Data, Error> {
-        var pending = chunks[...]
-        let x = tokenExchange(token, responseNonce, response: Chunks { pending.popFirst() })
+        let x = tokenExchange(token, responseNonce, response: chunks)
         await x.feed(.responseHead(status: 200, headers: [(EHBPProtocol.responseNonceHeader, responseNonce.hexString)], redirected: false))
         if let failure = x.out.failure { throw failure }
         return plaintext(x)
     }
 
-    private static func tokenExchange(_ token: SessionRecoveryToken, _ nonce: Data, response: Chunks?) -> Http {
+    private static func tokenExchange(_ token: SessionRecoveryToken, _ nonce: Data, response: [Data]?) -> Http {
         Http(state: CoreState(token: (token.exportedSecret, token.requestEnc)), session: Session(), urlSession: .shared, body: nil, response: response)
     }
 }

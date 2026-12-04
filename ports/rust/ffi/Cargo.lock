@@ -30,6 +30,7 @@ dependencies = [
 name = "ehbp-ffi"
 version = "0.7.0"
 dependencies = [
+ "dafny-runtime",
  "ehbp-events-core",
 ]
 

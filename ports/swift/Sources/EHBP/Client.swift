@@ -1,7 +1,7 @@
 // The API shim over the event-driven EHBP core (ehbp/events.dfy).
 // Every protocol decision is made by the core; this file parses URLs,
-// collects headers, wraps bodies, runs the pump in Pump.swift and turns the
-// core's terminal actions back into URLSession-shaped responses
+// collects headers, wraps bodies, runs the core's Run through Pump.swift and
+// turns its outcome back into URLSession-shaped responses
 // (docs/ports.md section 3).
 
 import Foundation
@@ -131,7 +131,7 @@ public final class EHBPClient: @unchecked Sendable {
 
     /// The failed checks of the core's self-check (ehbp/events.dfy
     /// `SelfCheckActions`) through this SDK's crypto bindings; empty on pass.
-    public static func selfCheck() async -> [String] { await EHBP.selfCheck() }
+    public static func selfCheck() async -> [String] { EHBP.selfCheck() }
 
     /// Helpers over the pure core, for the conformance adapter and tests only.
     public static var core: CoreHelpers.Type { CoreHelpers.self }

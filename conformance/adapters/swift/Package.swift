@@ -5,7 +5,7 @@ let package = Package(
     name: "EHBPAdapter",
     platforms: [.macOS(.v14)],
     dependencies: [
-        .package(path: "../../..")
+        .package(name: "tinfoil-sdk-core", path: "../../..")  // named: the identity must not depend on the checkout directory
     ],
     targets: [
         .executableTarget(

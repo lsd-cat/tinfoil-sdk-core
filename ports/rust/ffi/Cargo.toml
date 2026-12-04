@@ -11,6 +11,7 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
 ehbp-core = { path = "../generated", package = "ehbp-events-core" }
+dafny_runtime = { package = "dafny-runtime", version = "=0.3.1", features = ["small-int", "sync"] }
 
 [profile.release]
 panic = "unwind"
