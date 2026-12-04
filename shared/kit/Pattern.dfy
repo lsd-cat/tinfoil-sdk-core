@@ -85,8 +85,8 @@ module Kit.Pattern {
     if |p| >= 0x1000_0000 || |s| >= 0x1_0000_0000 { return Run(p, Closure(p, Initial(p)), s, 0); }
     var n: uint32 := |p| as uint32;
     var m: uint32 := |s| as uint32;
-    var cur := new bool[n + 1](i => i == 0);
-    var nxt := new bool[n + 1](_ => false);
+    var cur := new bool[|p| + 1](i => i == 0);   // sized by a nat: the JavaScript backend mistranslates a uint32 sum here
+    var nxt := new bool[|p| + 1](_ => false);
     assert cur[..] == Initial(p);
     Close(c, cur);
     ghost var g := cur[..];
