@@ -249,7 +249,7 @@ terms or state scope. `conformance/tools/check.py`
 | 4.2.3 | Conformance builds MAY replace a product line's chain with a supplied | informative: `Trust.amdChains` |
 | 4.3.1 | The verifier embeds the Intel SGX Provisioning Certification Root CA | `Ver_4_3_1_IntelRootIsTheAnchor` (the root is the trust material of the port, compared byte for byte); test: `TdxHappyQuote` |
 | 4.3.2 | Conformance builds MAY replace it (intel_sgx_root_pem); a production | informative: `Trust.intelRootPem` |
-| 4.4.1 | The *signing key* is the ECDSA P-256 public key whose PEM is | `Ver_4_4_1_SigningKey` |
+| 4.4.1 | The *signing key* is the ECDSA P-256 public key whose PEM is | `Ver_4_4_1_SigningKey` (the length and the key-set entry); test: `ConfigHappyVerify` (a P-256 SPKI whose hint is the PEM's) |
 | 4.4.2 | By default the key is the only config key, the only freshness key and | `Ver_4_4_2_DefaultKeys` |
 | 4.5.1 | Every certificate-signed bundle of 5.2 is verified under the Sigstore | `Ver_4_5_1_EndorsementIdentity` |
 | 4.5.2 | Code release (release profile), for the pinned repository R | `Ver_4_5_2_CodeSan` |
