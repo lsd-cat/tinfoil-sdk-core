@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections import deque
+import queue
+import threading
 from collections.abc import Iterator
 from typing import Optional
 
@@ -22,8 +23,8 @@ class Http(ev.Http):
                  body: Optional[Iterator[bytes]]) -> None:
         self.state, self.session, self.http = state, session, http
         self.body = bounded(body) if body is not None else None  # the caller's request body, None when absent
-        self.lane: Optional[Iterator[bytes]] = None  # the upload: run over the actions after Send
-        self.pipe: deque = deque()  # fed by write, pulled by httpx via run
+        self.pipe: queue.Queue = queue.Queue(maxsize=1)  # the encrypted upload: fed by write, pulled by the transport
+        self.thread: Optional[threading.Thread] = None  # the transaction, started by send
         self.response: Optional[httpx.Response] = None
         self.chunks: Optional[Iterator[bytes]] = None  # the native response body
         self.send_err = self.resp_err = self.body_err = None  # native causes behind Transport
@@ -33,28 +34,50 @@ class Http(ev.Http):
         self.status, self.headers, self.prefix, self.public_key = 0, [], b"", b""
         self.plain = bytearray()  # EmitPlaintext since the last Read
 
-    # http: the four performers over httpx (send, write, read, close), written by hand.
-    def send(self, verb: str, url: str, headers: list, has_body: bool) -> tuple[bool, int, list]:
-        """One transaction, never following a redirect; with a body httpx pulls
-        the upload lane while it waits for the head."""
-        try:
-            request = self.http.build_request(verb, url, headers=headers,
-                                              content=self.lane if has_body else None)
-            self.response = self.http.send(request, stream=True, follow_redirects=False)
-        except Exception as err:  # noqa: BLE001 - the shim re-raises the cause
-            self.send_err = err
+    # http: the performers over httpx (send, read_head, write, read, close), written by hand.
+    def send(self, verb: str, url: str, headers: list, has_body: bool) -> None:
+        """Starts one transaction on its own thread, never following a redirect;
+        with a body httpx pulls the pipe that write feeds."""
+        def transact() -> None:
+            try:
+                request = self.http.build_request(verb, url, headers=headers, content=self.upload() if has_body else None)
+                self.response = self.http.send(request, stream=True, follow_redirects=False)
+            except Exception as err:  # noqa: BLE001 - the shim re-raises the cause
+                self.send_err = err
+        self.thread = threading.Thread(target=transact, name="EHBP request", daemon=True)
+        self.thread.start()
+
+    def upload(self) -> Iterator[bytes]:
+        """The request content: the pipe until Last (None) or Aborted (an error, raised here)."""
+        while (item := self.pipe.get()) is not None:
+            if isinstance(item, BaseException):
+                raise item
+            yield item
+
+    def read_head(self) -> tuple[bool, int, list]:
+        """Waits for the transaction's head: ok, status, headers."""
+        self.thread.join()
+        if self.response is None:
             return False, 0, []
         self.chunks = self.response.iter_bytes()
         return True, self.response.status_code, self.response.headers.multi_items()
 
     def write(self, data: bytes, end: ev.BodyEnd) -> None:
-        """Feeds one encrypted chunk; Last ends the upload, Aborted fails it with the code."""
-        if data:
-            self.pipe.append(data)
+        """Feeds one encrypted chunk, blocking until the transport took it; Last
+        ends the upload, Aborted fails it with the code. Dropped once the
+        transaction is over (the transport gave up)."""
+        items = [data] if data else []
         if end.is_Last:
-            self.pipe.append(None)
+            items.append(None)
         elif end.is_Aborted:
-            self.pipe.append(pump.error(end.code, "request body failed", self.body_err))
+            items.append(pump.error(end.code, "request body failed", self.body_err))
+        for item in items:
+            while self.thread.is_alive():
+                try:
+                    self.pipe.put(item, timeout=0.05)
+                    break
+                except queue.Full:
+                    pass
 
     def read(self, stream: ev.Stream) -> tuple[bytes, bool, bool]:
         """Reads once from the caller's body or the native response: chunk, eof, ok."""
@@ -70,13 +93,15 @@ class Http(ev.Http):
             self.response.close()
 
     # The core's Http: each method converts at the runtime boundary and calls one binding.
-    def Send(self, verb: _dafny.Seq, url: _dafny.Seq, headers: _dafny.Seq, has_body: bool) -> tuple[bool, int, _dafny.Seq, bool]:
-        ok, status, head = self.send(pump.string(verb), pump.string(url), pump.header_pairs(headers), has_body)
+    def Send(self, verb: _dafny.Seq, url: _dafny.Seq, headers: _dafny.Seq, has_body: bool) -> None:
+        self.send(pump.string(verb), pump.string(url), pump.header_pairs(headers), has_body)
+
+    def ReadHead(self) -> tuple[bool, int, _dafny.Seq, bool]:
+        ok, status, head = self.read_head()
         return ok, status, pump.header_seq(head), False
 
-    def Write(self, data: _dafny.Seq, end: ev.BodyEnd) -> bool:
+    def Write(self, data: _dafny.Seq, end: ev.BodyEnd) -> None:
         self.write(pump.bytes_(data), end)
-        return True
 
     def Read(self, stream: ev.Stream) -> tuple[bool, _dafny.Seq, bool]:
         data, eof, ok = self.read(stream)

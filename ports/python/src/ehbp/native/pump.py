@@ -1,9 +1,9 @@
-"""pump: the loop of docs/ports.md section 2 over the core's Perform, the
+"""pump: feed, the entry into the core's Run (docs/ports.md section 2), the
 conversions at the runtime boundary and the mapping of the core's codes."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from typing import Any, Optional, Union
 
 from .. import errors
@@ -15,64 +15,25 @@ from .http import Http
 CRYPTO = Crypto()  # stateless: one for every exchange
 
 
-def run(x: Http, acts: list) -> Iterator[bytes]:
-    """Feeds events to Step until a terminal action. run is a generator, so the
-    actions after a Send with a body, the upload, become the request body that
-    httpx pulls while this lane waits inside send for the response head."""
-    events: list = []
-    while True:
-        for i, a in enumerate(acts):
-            if a.is_Passthrough:
-                x.passthrough, x.prefix = True, bytes_(a.prefix)
-                x.status, x.headers = a.status, header_pairs(a.headers)
-                return
-            if a.is_Done:
-                x.done, x.status, x.headers = True, a.status, header_pairs(a.headers)
-                return
-            if a.is_Finished:
-                x.finished = True
-                return
-            if a.is_Discovered:
-                x.public_key = bytes_(a.publicKey)
-                return
-            if a.is_Fail:
-                x.failure = error(a.code, string(a.message), cause(x))
-                return
-            if a.is_Send and a.hasBody:
-                x.lane = run(x, acts[i + 1:])
-            r = ev.default__.Perform(CRYPTO, x, x.session, a)
-            while x.pipe:
-                item = x.pipe.popleft()
-                if item is None:
-                    return
-                if isinstance(item, BaseException):
-                    raise item
-                yield item
-            if r.is_Stop:
-                return
-            if r.is_Got:
-                events.append(r.e)
-            if a.is_Send and a.hasBody:
-                break  # the lane owns the rest
-        if not events:
-            return
-        acts = step(x, events.pop())
-
-
-def step(x: Http, e: ev.Event) -> list:
-    x.state, acts = ev.default__.Step(x.state, e)
-    return list(acts.Elements)
-
-
-def cause(x: Http) -> Optional[BaseException]:
-    """The native error behind a Transport failure, if any."""
-    return x.send_err or x.resp_err or x.body_err
-
-
 def feed(x: Http, e: ev.Event) -> None:
-    """Runs the pump on one caller event: Start, DiscoverStart, CallerRead or CallerClose."""
-    for _ in run(x, step(x, e)):
-        pass
+    """Runs the core's Run on one caller event (Start, DiscoverStart, CallerRead,
+    CallerClose) and records the outcome; None means plaintext was emitted or
+    the exchange closed."""
+    x.state, outcome = ev.default__.Run(CRYPTO, x, x.session, x.state, e)
+    if outcome.is_None:
+        return
+    a = outcome.value
+    if a.is_Passthrough:
+        x.passthrough, x.prefix = True, bytes_(a.prefix)
+        x.status, x.headers = a.status, header_pairs(a.headers)
+    elif a.is_Done:
+        x.done, x.status, x.headers = True, a.status, header_pairs(a.headers)
+    elif a.is_Finished:
+        x.finished = True
+    elif a.is_Discovered:
+        x.public_key = bytes_(a.publicKey)
+    elif a.is_Fail:
+        x.failure = error(a.code, string(a.message), x.send_err or x.resp_err or x.body_err)
 
 # conversions: the runtime boundary only.
 
