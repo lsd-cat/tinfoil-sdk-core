@@ -82,6 +82,20 @@ same on the standard library's `sha256`, `sha512`, `ecdsa`, `ed25519` and
 the JDK's `MessageDigest` and `Signature` for the hashes and ECDSA and on
 BouncyCastle for Ed25519 and RSA-PSS (the JDK's need Android 33 and 23).
 
+Rust's `crypto` does the same over `sha2`, `p256` and `p384` (ECDSA, the
+digest form through `verify_prehash`, the curve chosen by which crate parses
+the SPKI), `ed25519-dalek` (`verify_strict`, the SPKI's one fixed prefix
+checked by hand) and `rsa` (`Pss::new_with_salt::<Sha384>(48)` over the
+message digest); `CoreCrypto` implements both translated traits and
+`CoreCrypto::object()` is the handle `sigstore.rs` and `verifier.rs` pass.
+Swift's `Crypto.swift` has the seven primitives on CryptoKit (`SHA256`,
+`SHA384`, `P256`/`P384.Signing` with a `Digest` wrapper so the digest form
+verifies without rehashing, `Curve25519.Signing`) and Security
+(`SecKeyVerifySignature` with `.rsaSignatureMessagePSSSHA384`, over the
+PKCS#1 key a small DER walk lifts out of the SPKI); the two cores reach them
+through `cryptoCallback`, the C callback of [swift-ffi.md](swift-ffi.md) by
+method tag, as EHBP's traits reach `callback` in `Http.swift`.
+
 `check.py` fails on four things. A native or role file is missing
 (`layout`). A declaration is missing or misordered (`bindings`). A file
 grew past its budget (`budgets`). An action tag has no trait method (Swift:
@@ -264,6 +278,8 @@ Some ports add files:
 | Python | `ports/python/src/ehbp/sigstore.py`, `ports/python/src/ehbp/verifier.py` | the same two shims in Python: `verify_bundle(bundle, root, policy, artifact, now=None)`, `load_trusted_root(root)` and `verify_with_root(bundle, root, policy, artifact, now=None)` with `SigstoreArtifact`, `SigstoreResult` and `SigstoreError`; `verify_attestation(document, nonce, trust, policy, now)` with `VerifierTrust`, `VerifierPolicy` (over `VerifierPin`), `VerifierResult` and `VerifierError`, and `verifier_stage(...)` for the harness; the `sigstore` and `verifier` roles of `ROLES` |
 | Go | `ports/go/sigstore/sigstore.go`, `ports/go/verifier/verifier.go` | the same two shims as packages `sigstore` and `verifier`: `VerifyBundle(bundle, root, policy, artifact)`, `LoadTrustedRoot(root)` and `VerifyWithRoot(bundle, root, policy, artifact)` with a typed `Policy` (the fixture shape as JSON tags, the clock inside it), `Artifact`, `Result` and `*Error` (`Code`); `VerifyAttestation(document, nonce, trust, policy, now)` with `Trust`, `Policy` (over `Pin`), `Result` and `*Error` (`Code`, `Cause`), and `Stage(...)` for the harness; the `sigstore` and `verifier` roles of `ROLES` |
 | Kotlin | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Sigstore.kt`, `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Verifier.kt` | the same two shims in Kotlin: `verifyBundle(bundle, root, policy, artifact)`, `loadTrustedRoot(root)` and `verifyWithRoot(bundle, root, policy, artifact)` with `SigstorePolicy` (typed, the clock inside it), `SigstoreArtifact`, `SigstoreResult` and `SigstoreError`; `verifyAttestation(document, nonce, trust, policy, now)` with `VerifierTrust`, `VerifierPolicy` (over `VerifierPin`), `VerifierResult` and `VerifierError` (`code`, `causeCode`), and `verifierStage(...)` for the harness; the `sigstore` and `verifier` roles of `ROLES` |
+| Rust | `ports/rust/src/sigstore.rs`, `ports/rust/src/verifier.rs`, `ports/rust/src/stage.rs` | the same two shims in Rust, typed in the core's shape: `verify_bundle(bundle, root, policy, artifact, now)`, `load_trusted_root(root)` and `verify_with_root(..)` with `SigstorePolicy` (`SigstorePolicyKind::Identity` or `Keys`, `SigstoreSelector`), `SigstoreArtifact`, `SigstoreResult` and `SigstoreError` (`code`, `detail`); `verify_attestation(document, nonce, trust, policy, now)` with `VerifierTrust`, `VerifierPolicy` (over `VerifierPin`), `VerifierResult` and `VerifierError` (`code`, `detail`, `cause`); `verifier_stage(..)` over `stage.rs`, the stage runner (`RunStage` of `verifier/fixtures.dfy` replayed over the core) that `ports/rust/ffi` includes by `#[path]` for Swift |
+| Swift | `ports/swift/Sources/EHBP/Sigstore.swift`, `ports/swift/Sources/EHBP/Verifier.swift` | the same two shims over the C ABI ([swift-ffi.md](swift-ffi.md)): the generated public types of `Core.swift` are the inputs and outputs (`SigstorePolicy`, `SigstoreArtifactInput`, `SigstoreVerified`; `VerifierTrust`, `VerifierPolicy`, `VerifierOutcome`); `verifyBundle`, `TrustedRoot` (an opaque core root, freed on deinit) with `verifyWithRoot`, `SigstoreError`; `verifyAttestation`, `verifierStage`, `VerifierError`; the `sigstore` and `verifier` roles of `ROLES` |
 | Swift | the `ffi` region of `Core.swift` | the same typed view |
 | Kotlin | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/identity/Identity.kt` | the public token type stays here because its package name is API |
 

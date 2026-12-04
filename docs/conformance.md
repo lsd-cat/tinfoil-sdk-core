@@ -226,15 +226,16 @@ Each case is one `sigstore_verify` operation with these fields.
 
 The adapter resolves the reference and must not special-case ids.
 
-`python3 conformance/harness/run.py --family sigstore --adapter js --adapter js-chromium --adapter python --adapter go --adapter kotlin`
+`python3 conformance/harness/run.py --family sigstore --adapter js --adapter js-chromium --adapter python --adapter go --adapter kotlin --adapter rust --adapter swift`
 runs the family through the JavaScript port (`verifyBundle`, Node and
 Chromium), the Python port (`verify_bundle`), the Go port
-(`sigstore.VerifyBundle`) and the Kotlin port (`verifyBundle`) with the
+(`sigstore.VerifyBundle`), the Kotlin port (`verifyBundle`), the Rust port
+(`verify_bundle`) and the Swift port (`verifyBundle`, over the C ABI) with the
 expected outcome and code per fixture and the cross-diff of the EHBP
 families. The harness inlines a referenced root as `trusted_root_json`, so a
 browser page needs no file. The cases name the runners whose port carries
-the core (`CORE_RUNNERS`: JavaScript, Python, Go and Kotlin), so every other
-adapter reports them as not applicable; `sigstore_verify` is therefore not in the operations table
+the core (`CORE_RUNNERS`: all six), so every other adapter (a browser runner
+without the core) reports them as not applicable; `sigstore_verify` is therefore not in the operations table
 above, which `check.py operations` holds every adapter to.
 
 ## The verifier family
@@ -252,9 +253,10 @@ The expectation is the pinned code and nested Sigstore cause, else the layer
 of the tinfoil code, and on acceptance the pinned facts, which the adapter
 reports as the UTF-8 hex of `verifierStage`'s `name=value;...` text.
 
-`python3 conformance/harness/run.py --family verifier --adapter js --adapter js-chromium --adapter python --adapter go --adapter kotlin`
+`python3 conformance/harness/run.py --family verifier --adapter js --adapter js-chromium --adapter python --adapter go --adapter kotlin --adapter rust --adapter swift`
 runs the family through the JavaScript port (Node and Chromium), the Python
-port (`verifier_stage`), the Go port (`verifier.Stage`) and the Kotlin port
+port (`verifier_stage`), the Go port (`verifier.Stage`), the Kotlin port
+(`verifierStage`), the Rust port (`verifier_stage`) and the Swift port
 (`verifierStage`). As the sigstore family, the cases name the `CORE_RUNNERS`
 only, so `verifier_stage` is not in the operations table above.
 

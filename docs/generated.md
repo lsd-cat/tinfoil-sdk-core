@@ -33,7 +33,7 @@ It is replaced whole (`gen/markers.py`). A whole file carries a "do not edit" he
 | --- | --- | --- | --- | --- |
 | `errors` | `CodeString` and the typed `const` block of `ehbp/core.dfy` (`gen/dafny_decls.py`) | the whole `errors` and `protocol` files (templates `errors`, `protocol`; Rust through `rustfmt`): the error type, one class or case per code, and the mapping from the core's `CodeString` (`code`, `error`, `unwrap`) | all six | `files`, `error_native` |
 | `core` | `ACCESSOR` in `gen/core.py`: the ops of `OPS` (`gen/ffi.py`) that take and return bytes and strings (`ParseConfig`, `MarshalConfig`, `CheckPublicKey`, `NonceFor`, `EncodeHex`, `DecodeHex`, `FormatToken`) plus `ParseToken` (parse and `ValidateTokenFields` in one call, returning the native token type); the profile's `core` section | the `core` region of the accessor file; Swift's is every op of `OPS` over the ABI | all six | `files`, `comment`, `end_gap`, `region_indent`, `casing`, `types`, `core` |
-| `ffi` | `ROOTS` and `OPS` in `gen/ffi.py` over the datatypes of both Dafny files (`SOURCES`) | the `ffi` region of `ports/rust/ffi/src/lib.rs` and `ports/swift/Sources/EHBP/Core.swift` | rust, swift | `files`, `ffi_ty`, `ffi_name`, `ffi_enc`, `ffi_dec`, `ffi_coder` |
+| `ffi` | `ROOTS`, `OPS` and `METHODS` in `gen/ffi.py` over the datatypes of the EHBP files (`SOURCES`) and of the two cores (`CORES`: `sigstore/core.dfy`, `verifier/core.dfy`, each parsed on its own and its names prefixed by the module, `SigstorePolicy`, `VerifierTrust`) | the `ffi` region of `ports/rust/ffi/src/lib.rs` (the coders, the `call` and `method` op tables, the round-trip test) and `ports/swift/Sources/EHBP/Core.swift` (the types, public for the two cores, and their coders) | rust, swift | `files`, `ffi_ty`, `ffi_name`, `ffi_enc`, `ffi_dec`, `ffi_coder` |
 | `bundle` | the roots `prune.ENTRY` and `ffi.OPS` over the modules of `build/program.dfy` (`MODULES` in `gen/bundle.py`), and every datatype their signatures reach field by field | the `bundle` region of `ports/js/src/bundle.ts`: per module the reachable datatypes (`is_<Ctor>`, `dtor_<field>`, a `create_<Ctor>` companion) and the `__default` members (a `method` with a trait parameter is a `Promise`: the asyncify pass); Sigstore and Verifier names carry the module as a prefix; the runtime's own shapes stay hand-written around the region | js | `files`, `comment` |
 
 The parsers:
@@ -98,12 +98,17 @@ Two scripts write the bundles. Both run from any directory: they cd to the repos
 | `build/generate-events.sh` | `verifier/core.dfy` (which includes `sigstore/core.dfy`) | Go | `ports/go/generated/<pkg>` | `Sigstore`, `Verifier`, `Kit_Base64`, `Kit_Utf8Strict`, `Kit_Jcs`, `Kit_Der`, `Kit_Merkle`, `Kit_Time`, `Kit_Pattern`; imports the modules above and the runtime |
 | `build/generate-events.sh` | `build/program.dfy`: `ehbp/events.dfy` (client only) and `sigstore/core.dfy` | JavaScript | `ports/js/generated/ehbp.js` | one program: `EHBP`, `EHBPEvents`, `Sigstore` and the kit and Std modules they include; no server, no tests. The EHBP modules are the same as alone; Sigstore adds about 470 KB raw (283 KB to 751 KB) |
 | `build/generate-events.sh` | `build/program.dfy`, as JavaScript | Python | `ports/python/generated/` | one module per Dafny module: `EHBP`, `EHBPEvents`, `Sigstore`, `Verifier` and the kit and Std modules they include |
-| `build/generate-events.sh` | `ehbp/events.dfy` (client only) | Rust | `ports/rust/generated/` (crate `ehbp-events-core`) | `EHBP`, `EHBPEvents` and the kit and Std modules they include |
+| `build/generate-events.sh` | `build/program.dfy`, as JavaScript, with `--enforce-determinism --rust-sync` | Rust | `ports/rust/generated/` (crate `ehbp-events-core`, 2.9 MB of source) | one crate, one module per Dafny module: `EHBP`, `EHBPEvents`, `Sigstore`, `Verifier`, `Kit`, `Std` |
 | `build/generate-events.sh` | `build/program.dfy`, as JavaScript | Java | `ports/kotlin/generated/` | one directory per Dafny module: `EHBP`, `EHBPEvents`, `Sigstore`, `Verifier` and the kit and Std modules they include. The Java backend renames a datatype field that starts with `module` (`Verifier.TcbInfo`) in its definition but not at its uses; the script renames the uses back |
 
-JavaScript, Python, Go and Java carry the Sigstore and verifier cores; Rust
-translates the client core alone: the script's structure does not force it
-to, and the Rust and Swift ports do not drive the two cores yet.
+Every bundle carries the Sigstore and verifier cores (Swift links the Rust
+crate through `ports/rust/ffi`). Two things the Rust backend needed: the
+runtime's `small-int` feature is off (`DafnyInt` is a big integer; the
+Sigstore core's curve-point check and the verifier's DER integers exceed 64
+bits), and `Kit.Utf8Strict` casts its code point through `int` before `char`
+(`shared/kit/Utf8Strict.dfy`, marked `shortcut:`): the backend emits `cp as
+char` for a `uint32`, which is not Rust. The crate builds in about 45 s
+(debug, with the runtime) to a 65 MB debug rlib, 12 MB in release.
 
 Both scripts then run `build/patch-runtime.py`. It patches whichever bundles exist.
 It rewrites one verbatim anchor per patch. It fails when an anchor is in neither its original nor its patched form.
@@ -276,6 +281,6 @@ One only a proof names becomes `ghost`.
 `build/prune.py --std` deletes every declaration outside `KEEP`, `export` sets included.
 `shared/std/README.md` lists what stays.
 
-A kit module only the Sigstore core includes (`Kit.Base64` .. `Kit.Pattern`) is translated into the JavaScript, Python, Go and Java bundles alone (`build/program.dfy`; `verifier/core.dfy` for Go).
+A kit module only the Sigstore core includes (`Kit.Base64` .. `Kit.Pattern`) is translated into every bundle (`build/program.dfy`; `verifier/core.dfy` for Go).
 Its declarations stay live through `shared/kit/tests.dfy`.
 `build/prune.py` alone prints the reachability per file.
