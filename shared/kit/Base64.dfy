@@ -39,7 +39,7 @@ module Kit.Base64 {
   }
   by method {
     var x: uint32 := v as uint32;
-    return (if x < 26 then 65 + x else if x < 52 then 71 + x else if x < 62 then x - 4 else if x == 62 then 43 else 47) as char;
+    return ((if x < 26 then 65 + x else if x < 52 then 71 + x else if x < 62 then x - 4 else if x == 62 then 43 else 47) as int) as char;  // shortcut: the Rust backend cannot cast a uint32 to char; the int form compiles, same value
   }
 
   /** The six-bit value of a standard-alphabet digit as a byte, 64 for any other character; what the decoder's
