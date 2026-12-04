@@ -308,8 +308,8 @@ module SpecRules {
   lemma Spec_5_1_EncryptIffNonEmptyBody(s: EV.State, data: bytes, eof: bool)
     requires s.phase.Peeking? && |data| <= EV.MaxReadBytes
     ensures |data| > 0 ==> var r := EV.Step(s, EV.Chunk(EV.RequestBody, data, eof)); r.1 == [EV.RandomBytes(32)] && r.0.phase.AwaitSetup? && r.0.phase.first == data
-    ensures |data| == 0 && eof ==> EV.Step(s, EV.Chunk(EV.RequestBody, data, eof)) == (s.(phase := EV.Exchanging(EV.NoUpload, EV.AwaitHead(false))), [EV.Send(s.verb, s.url, s.headers, false)])
-    ensures forall hb :: EV.Step(s.(phase := EV.AwaitSession(hb)), EV.SessionBegun(1)).1 == (if hb then [EV.Read(EV.RequestBody)] else [EV.Send(s.verb, s.url, s.headers, false)])
+    ensures |data| == 0 && eof ==> EV.Step(s, EV.Chunk(EV.RequestBody, data, eof)) == (s.(phase := EV.Exchanging(EV.NoUpload, EV.AwaitHead(false))), [EV.Send(s.verb, s.url, s.headers, false), EV.ReadHead])
+    ensures forall hb :: EV.Step(s.(phase := EV.AwaitSession(hb)), EV.SessionBegun(1)).1 == (if hb then [EV.Read(EV.RequestBody)] else [EV.Send(s.verb, s.url, s.headers, false), EV.ReadHead])
   {}
 
   /** 5.1 "A lower-level sender already committed to encryption MUST abort if the source produces no plaintext": the core commits only after a plaintext byte, so the first frame it seals is never empty. */
@@ -560,7 +560,7 @@ module SpecRules {
   lemma Spec_6_2_DecryptWithToken(token: Token, status: int, headers: Headers)
     requires ValidToken(token) && 100 <= status <= 599
     requires var d := Classify(true, Head(status, headers, false)); d.Decrypt?
-    ensures var d := Classify(true, Head(status, headers, false)); var (s, acts) := EV.DecryptStart(token, status, headers);
+    ensures var d := Classify(true, Head(status, headers, false)); var (s, acts) := EV.Step(EV.DecryptStart(token, status, headers).0, EV.DecryptStart(token, status, headers).1);
       acts == [EV.HmacSha256(token.requestEnc + d.nonce, token.exportedSecret)]
       && s.phase.Exchanging? && s.phase.response == EV.AwaitKeys(status, headers, d.requireFrame, EV.RespKdf(0, Extract(token.requestEnc + d.nonce, token.exportedSecret), [], []))
       && !s.published && EV.Inv(s)
@@ -625,7 +625,7 @@ module SpecRules {
   /** 7.4 "EHBP does not support encrypted responses for requests without a payload body ... The client sends a bodyless request without an encapsulated key and expects a plaintext response." */
   lemma Spec_7_4_BodylessRequestIsPlain(s: EV.State, e: EV.Event)
     requires EV.Inv(s) && s.phase.AwaitSession? && !s.phase.hasBody && e.SessionBegun?
-    ensures var r := EV.Step(s, e); r.1 == [EV.Send(s.verb, s.url, s.headers, false)] && HeaderValues(s.headers, EncapsulatedKeyHeader) == [] && r.0.phase == EV.Exchanging(EV.NoUpload, EV.AwaitHead(false))
+    ensures var r := EV.Step(s, e); r.1 == [EV.Send(s.verb, s.url, s.headers, false), EV.ReadHead] && HeaderValues(s.headers, EncapsulatedKeyHeader) == [] && r.0.phase == EV.Exchanging(EV.NoUpload, EV.AwaitHead(false))
   {
     NoHeaderValues(s.headers, EncapsulatedKeyHeader);
   }

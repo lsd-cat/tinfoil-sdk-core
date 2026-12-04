@@ -123,11 +123,11 @@ datatype Action =
   | Discovered(publicKey) | Fail(code, message)
 ```
 
-A port feeds one `Event`. `Step` ([`#L727`](../ehbp/events.dfy#L825))
+A port feeds one `Event`. `Step` ([`#L727`](../ehbp/events.dfy#L871))
 returns the next `State` and the `Action`s to perform. Every native result
 comes back as the event of the same name. `Initial`
-([`#L589`](../ehbp/events.dfy#L663)) is a client. `ResponseOnly`
-([`#L597`](../ehbp/events.dfy#L671)) only decrypts from a recovery token.
+([`#L589`](../ehbp/events.dfy#L708)) is a client. `ResponseOnly`
+([`#L597`](../ehbp/events.dfy#L716)) only decrypts from a recovery token.
 The server is `ServerStep` ([`ehbp/server.dfy#L434`](../ehbp/server.dfy#L434))
 over `SEvent` and `SAction`. Its crypto events and actions map one to one to
 the client's. Every field is a tag, integer, boolean, byte sequence, string
@@ -143,14 +143,14 @@ counterparts are the rule tables of [sigstore.md](sigstore.md) and
 | 3.2 Key config | `EHBP.ParseConfig` ([`#L266`](../ehbp/core.dfy#L266)), `MarshalConfig` ([`#L311`](../ehbp/core.dfy#L312)), `CheckPublicKey` ([`#L26`](../ehbp/core.dfy#L26)) |
 | 4.1 Request headers | `Kit.Hex.IsHex` / `DecodeHex` (`kit/Hex.dfy` [`#L25`](../shared/kit/Hex.dfy#L25)); `Step` emits `Send` with `Ehbp-Encapsulated-Key` when the export job completes |
 | 4.2 Response headers | `EHBP.Classify` ([`#L419`](../ehbp/core.dfy#L419)) |
-| 4.3 Framing | `EHBP.Frame` ([`#L361`](../ehbp/core.dfy#L361)); the decoder `EHBPEvents.Push` ([`ehbp/events.dfy#L581`](../ehbp/events.dfy#L581)) |
-| 4.4.1 Key derivation | `HpkeStep` ([`#L359`](../ehbp/events.dfy#L368)), HKDF as `Kit.Hkdf.JobStep` (`kit/Hkdf.dfy` [`#L40`](../shared/kit/Hkdf.dfy#L40)), `EHBP.ComputeNonce` ([`ehbp/core.dfy#L235`](../ehbp/core.dfy#L235)) |
+| 4.3 Framing | `EHBP.Frame` ([`#L361`](../ehbp/core.dfy#L361)); the decoder `EHBPEvents.Push` ([`ehbp/events.dfy#L581`](../ehbp/events.dfy#L625)) |
+| 4.4.1 Key derivation | `HpkeStep` ([`#L359`](../ehbp/events.dfy#L412)), HKDF as `Kit.Hkdf.JobStep` (`kit/Hkdf.dfy` [`#L40`](../shared/kit/Hkdf.dfy#L40)), `EHBP.ComputeNonce` ([`ehbp/core.dfy#L235`](../ehbp/core.dfy#L235)) |
 | 5.1 Client | `EHBP.MakeOrigin` ([`#L471`](../ehbp/core.dfy#L466)), `ValidateRequest` ([`#L494`](../ehbp/core.dfy#L491)), `Step` |
 | 5.2 Server | `EHBPServer.ServerStep` ([`#L419`](../ehbp/server.dfy#L434)) |
 | 5.3 Mode detection | `EHBP.Classify` |
-| 5.4 Errors and recovery | `EHBP.Code` ([`#L33`](../ehbp/core.dfy#L33)), `EHBPEvents.ParseProblem` ([`#L421`](../ehbp/events.dfy#L494)), `EHBPServer.Answer` ([`#L297`](../ehbp/server.dfy#L297)) |
+| 5.4 Errors and recovery | `EHBP.Code` ([`#L33`](../ehbp/core.dfy#L33)), `EHBPEvents.ParseProblem` ([`#L421`](../ehbp/events.dfy#L538)), `EHBPServer.Answer` ([`#L297`](../ehbp/server.dfy#L297)) |
 | 5.5 Error classes | `EHBP.Codes` ([`#L75`](../ehbp/core.dfy#L75)), rendered into every port's `errors` file |
-| 6 Recovery tokens | `EHBP.Token` ([`#L338`](../ehbp/core.dfy#L338)), `ParseToken` ([`#L431`](../ehbp/events.dfy#L504)), `FormatToken` ([`#L440`](../ehbp/events.dfy#L513)), `SessionApply` ([`#L460`](../ehbp/events.dfy#L533)), `DecryptStart` / `DeriveStart` / `KeysOf` ([`#L607`](../ehbp/events.dfy#L694)) |
+| 6 Recovery tokens | `EHBP.Token` ([`#L338`](../ehbp/core.dfy#L338)), `ParseToken` ([`#L431`](../ehbp/events.dfy#L548)), `FormatToken` ([`#L440`](../ehbp/events.dfy#L557)), `SessionApply` ([`#L460`](../ehbp/events.dfy#L577)), `DecryptStart` / `DeriveStart` / `KeysOf` ([`#L607`](../ehbp/events.dfy#L739)) |
 | 7.4 Bodyless requests | the `hasBody` branches of `Step` and the `PassRequest` action of `ServerStep` |
 
 The JSON EHBP needs is parsed in the core too: key configurations,
@@ -161,7 +161,7 @@ JSON dependency ([core.md](core.md) section 4).
 ## 3. The proofs
 
 EHBP first. Every `Step` ensures `Contract`
-([`ehbp/events.dfy#L628`](../ehbp/events.dfy#L724)):
+([`ehbp/events.dfy#L628`](../ehbp/events.dfy#L769)):
 
 ```
 predicate Contract(s: State, e: Event, r: (State, seq<Action>))
@@ -198,8 +198,8 @@ with its lemma names and line links.
    whatever the outcome. A non-terminal step never clears it.
 3. Nonces never repeat under a key. Two seals (or two opens) in one run use
    different nonces. The client lemmas are `RequestNoncesDistinct`
-   [`#L1615`](../ehbp/events.dfy#L1748) and `ResponseNoncesDistinct`
-   [`#L1632`](../ehbp/events.dfy#L1765). The server lemma is at
+   [`#L1615`](../ehbp/events.dfy#L1795) and `ResponseNoncesDistinct`
+   [`#L1632`](../ehbp/events.dfy#L1812). The server lemma is at
    [`#L754`](../ehbp/server.dfy#L817).
 4. The two directions use different key derivations.
 5. Wrong-length or all-zero results are refused. A crypto result of the
@@ -211,7 +211,7 @@ with its lemma names and line links.
 7. Framing is lossless and bounded. Any chunking decodes to the frames in
    order. An oversized prefix is refused before allocation. EOF inside a
    frame is `FRAMING_TRUNCATED` (`FramingRoundTrip`
-   [`#L1362`](../ehbp/events.dfy#L1446)).
+   [`#L1362`](../ehbp/events.dfy#L1493)).
 8. The server dispatches the handler only after a plaintext byte
    authenticated (`Inv`, [`ehbp/server.dfy#L134`](../ehbp/server.dfy#L139)).
 9. Error responses do not disclose the cause. A 422 body and headers do not
@@ -289,62 +289,50 @@ section 1 states the boundary for EHBP; [sigstore.md](sigstore.md) and
 [verifier.md](verifier.md) close their section 2 with theirs. Section 7
 below says how the trusted parts are cross-checked.
 
-## 4. The pump and the native surface
+## 4. The loop and the native surface
 
-The pump is EHBP's: it is the core that drives I/O. Sigstore and the
+The loop is EHBP's: it is the core that drives I/O. Sigstore and the
 verifier are functions. Their shims call `Verify` once with a `Crypto`
 object and return. That call is synchronous; in JavaScript it is
 asynchronous, because the asyncify pass of `build/patch-runtime.py` makes
 every member that reaches WebCrypto `async` ([generated.md](generated.md)
-section 2). For EHBP every port runs the same loop by hand
-([ports.md](ports.md) section 2):
+section 2). For EHBP the loop is `Run` in `ehbp/events.dfy`, verified with
+the core; no port writes one ([ports.md](ports.md) section 2):
 
 ```
-run(first):
+Run(c, h, s, state, first):                       # requires Inv(state), ensures Inv(final)
     events = [first]
-    loop:
-        if events is empty: return
+    while events is not empty:
         actions = Step(state, events.pop())          # the core decides
         for action in actions:
-            if action is terminal: record the outcome; return
-            if action is Send with a body:
-                lane = run on the remaining actions  # the upload, concurrently
-            match Perform(crypto, http, session, action):   # the core dispatches
+            if action is terminal: return state, Some(action)
+            match Perform(c, h, s, action):          # the core dispatches
                 Got(event) -> events.push(event)
                 Quiet      -> nothing
-                Stop       -> return
-            if action is Send with a body: break
+    return state, None                               # plaintext emitted, or the exchange closed
 ```
 
 A port supplies three objects, one Dafny trait each
-([`ehbp/events.dfy#L125`](../ehbp/events.dfy#L125)).
+([`ehbp/events.dfy#L125`](../ehbp/events.dfy#L130)), and its `feed` calls
+`Run` once per caller event (`Start`, `DiscoverStart`, `CallerRead`,
+`CallerClose`).
 
 | Trait | Supplies |
 | --- | --- |
 | `Crypto` | five primitives, bytes in and bytes out: `X25519`, `HmacSha256`, `AeadSeal` (AES-256-GCM, empty AAD), `AeadOpen`, `RandomBytes`; the Sigstore trait (`sigstore/core.dfy`) adds `Sha256`, `Sha384`, `VerifyEcdsa`, `VerifyEd25519`, the verifier's (`verifier/core.dfy`) `VerifyRsaPssSha384`, all in the same native crypto file |
-| `Http` | one HTTP transaction: `Send`, `Write`, `Read`, `Close`, and `EmitPlaintext` for its caller; the only block that holds native state |
+| `Http` | one HTTP transaction: `Send` (starts it, returns at once), `ReadHead` (waits for the response head), `Write` (returns once the chunk is accepted), `Read`, `Close`, and `EmitPlaintext` for its caller; the only block that holds native state, and where the concurrency lives: a goroutine, thread, task or unawaited promise pumps the upload to the HTTP client |
 | `Session` | a mutex around one `SessionStore` value: `BeginSession`, `PublishToken`, `ClearToken`; every decision is `SessionApply` |
 
-`KindOf` ([`#L180`](../ehbp/events.dfy#L184)) matches every `Action`
+`KindOf` ([`#L190`](../ehbp/events.dfy#L190)) matches every `Action`
 constructor to the object that performs it. `Perform`
-([`#L267`](../ehbp/events.dfy#L271)) composes `PerformCrypto`,
+([`#L278`](../ehbp/events.dfy#L284)) composes `PerformCrypto`,
 `PerformHttp` and `PerformSession`. Each calls the trait method of the same
-name and wraps the result in the event of the same name. Go, Python and
-Kotlin implement the three traits and call the generated `Perform`. So a
-new action constructor fails to compile in a port rather than being ignored.
-JavaScript, Rust and Swift await inside their HTTP bindings, which a Dafny
-trait method cannot. They hand-write the four `Http` cases in `perform`.
-Swift reaches the core over a C ABI that carries `Step` only, so it writes
-every case. `check.py actions` holds all six to the action tag list.
-
-| Port | `Perform` | Where |
-| --- | --- | --- |
-| Go | the generated `Perform` | `pump.go#L45` |
-| Python | the generated `Perform` | `pump.py#L43` |
-| Kotlin | the generated `Perform` | `Pump.kt#L41` |
-| Rust | the four `Http` cases by hand; the rest to `PerformCrypto` and `PerformSession` | `pump.rs#L42` |
-| JavaScript | the four `Http` cases by hand; the rest to `PerformSession` (WebCrypto is asynchronous too) | `pump.ts#L24` |
-| Swift | every case by hand | – |
+name and wraps the result in the event of the same name. So a new action
+constructor fails to compile in a port rather than being ignored. In
+JavaScript `Run`, the `Perform*` members and the trait calls are `async`
+(the asyncify pass) and `Step` stays synchronous. Swift reaches `Run` over a
+C ABI whose three trait objects are one C callback ([swift-ffi.md](swift-ffi.md)).
+`check.py actions` holds all six ports to the action tag list.
 
 ## 5. The ports, file by file
 
@@ -376,7 +364,7 @@ What legitimately differs per language, and where it is:
 | --- | --- | --- | --- | --- | --- | --- |
 | the HTTP transaction | `native/http.go` | `native/http.py` | `native/http.ts` | `native/http.rs` | `native/Http.kt` | `Native/Http.swift` |
 | HTTP stack | net/http | `httpx` | `fetch` (WHATWG streams; Node and browsers) | `reqwest` on tokio | OkHttp | `URLSession` with a delegate |
-| upload lane | a goroutine (`pump.go#L43`) feeding an `io.Pipe` (`http.go#L43`) | a thread | an unawaited promise feeding a `ReadableStream` | a tokio task (`pump.rs#L90`) feeding an `mpsc` channel (`http.rs#L62`) | a thread (`Pump.kt#L39`) feeding an okio `Pipe` (`Http.kt#L41`) | a `Task` (`Pump.swift#L64`), writes on a serial `DispatchQueue` (`Http.swift#L34`) |
+| the transaction (`send` starts it, `readHead` waits for it) | a goroutine around `Do`, `Write` feeds an `io.Pipe` (`http.go`) | a thread around `httpx.send`, a bounded `queue.Queue` as the body (`http.py`) | an unawaited `fetch` promise, `write` feeds a `ReadableStream` (`http.ts`) | a tokio task around `reqwest`, `write` feeds an `mpsc` channel (`http.rs`); `Run` on `spawn_blocking` | a thread around `execute`, `write` feeds an okio `Pipe` (`Http.kt`) | a `URLSessionDataTask`, `write` feeds the bound `OutputStream` (`Http.swift`) |
 | body to the caller | `io.Reader` | generator | `ReadableStream` | `Stream` of `Bytes` | `okio.Source` | `AsyncSequence` / `Data` |
 | session mutex | `sync.Mutex` (`session.go#L15`) | `threading.Lock` (`session.py#L17`) | none: single-threaded (`session.ts#L6`) | `std::sync::Mutex` (`session.rs#L16`) | `@Synchronized` (`Session.kt#L12`) | `NSLock` (`Session.swift#L6`) |
 | redirects refused | `CheckRedirect` returns `ErrUseLastResponse` (`client.go#L208`) | `follow_redirects=False` (`client.py#L61`) | `redirect: 'manual'`; an `opaqueredirect` is reported as redirected (`http.ts#L60`) | `redirect::Policy::none()` (`client.rs#L70`) | `followRedirects(false)` (`Client.kt#L118`) | `willPerformHTTPRedirection` answers nil (`Http.swift#L147`) |

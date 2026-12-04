@@ -46,7 +46,7 @@ Committed code, checked:
 
 | Code | Where described |
 | --- | --- |
-| the native files | [ports.md](ports.md) section 1; the pump is `Perform` in the core, ports.md section 2 |
+| the native files | [ports.md](ports.md) section 1; the loop is `Run` in the core, ports.md section 2 |
 | the shims | ports.md section 3 |
 | the adapters | section 3 |
 | the accessor file's exchange helpers and native token type | – |
@@ -107,7 +107,7 @@ It rewrites one verbatim anchor per patch. It fails when an anchor is in neither
 
 | Patched file | Patch |
 | --- | --- |
-| `ports/js/generated/ehbp.js` | `require('bignumber.js')` replaced by `build/bigint-shim.js` inlined (the same BigNumber API: an integer is a native number below 2^53 and a `bigint` beyond, no dependency; `node build/bigint-shim.test.mjs` is its self-test, run by `npm test`); a `seq<uint8>` built from native bytes is `_dafny.Bytes`, a `Uint8Array` whose slices are views and whose concatenations stay bytes; no array spread anywhere (`Seq.Concat`, `Seq.UnicodeFromString`, `Seq#slice` loop, the generated `Seq.of(...a.slice())` becomes `Seq.from`), so a 200,000-element sequence passes; `asyncify`: every static member of the `Sigstore` and `Verifier` modules that reaches a `Crypto` trait method (`Sha256` .. `VerifyRsaPssSha384`), directly or through another member, becomes `static async` and each call site of one (the `_outN = X(...)` statements Dafny emits for method calls) gets `await`, so the trait object is WebCrypto; the pass computes the set backward from the trait calls, prints its size, and fails when a call of an async member is left unawaited (an expression, a function, another module) or an `await` lands outside an async member; the EHBP modules and the kit stay synchronous |
+| `ports/js/generated/ehbp.js` | `require('bignumber.js')` replaced by `build/bigint-shim.js` inlined (the same BigNumber API: an integer is a native number below 2^53 and a `bigint` beyond, no dependency; `node build/bigint-shim.test.mjs` is its self-test, run by `npm test`); a `seq<uint8>` built from native bytes is `_dafny.Bytes`, a `Uint8Array` whose slices are views and whose concatenations stay bytes; no array spread anywhere (`Seq.Concat`, `Seq.UnicodeFromString`, `Seq#slice` loop, the generated `Seq.of(...a.slice())` becomes `Seq.from`), so a 200,000-element sequence passes; `asyncify`: every static member of the `Sigstore`, `Verifier` and `EHBPEvents` modules that reaches a trait method (`Sha256` .. `VerifyRsaPssSha384`; EHBP's `X25519` .. `ClearToken`), directly or through another member (`Run`, `Perform*`), becomes `static async` and each call site of one (the `_outN = X(...)` statements Dafny emits for method calls) gets `await`, so the trait object is WebCrypto; the pass computes the set backward from the trait calls, prints its size, and fails when a call of an async member is left unawaited (an expression, a function, another module) or an `await` lands outside an async member; `Step`, `EHBP` and the kit stay synchronous |
 | `ports/python/generated/_dafny/__init__.py` | a `seq<uint8>` built from `bytes` stays `bytes` |
 | `ports/go/generated/dafny/dafny.go` and `ports/go/generated/dafny/dafnyFromDafny.go` | a `[]byte`-backed `GoByteArray` |
 
@@ -251,10 +251,8 @@ It then follows the names each one references from the roots.
 | `ENTRY` names |
 | --- |
 | `Step` |
-| `Perform` |
-| `KindOf` |
+| `Run` |
 | `PerformCrypto` |
-| `PerformSession` |
 | `Initial` |
 | `KeysOf` |
 | `Push` |

@@ -382,41 +382,42 @@ impl Writer {
                 w.headers(headers);
                 w.bool(*hasBody);
             }
+            ev::Action::ReadHead {} => w.u8(9),
             ev::Action::Write { data, end } => {
-                w.u8(9);
+                w.u8(10);
                 w.seq(data);
                 w.body_end(end);
             }
             ev::Action::Read { stream } => {
-                w.u8(10);
-                w.stream(stream);
-            }
-            ev::Action::Close { stream } => {
                 w.u8(11);
                 w.stream(stream);
             }
-            ev::Action::EmitPlaintext { data } => {
+            ev::Action::Close { stream } => {
                 w.u8(12);
+                w.stream(stream);
+            }
+            ev::Action::EmitPlaintext { data } => {
+                w.u8(13);
                 w.seq(data);
             }
             ev::Action::Passthrough { status, headers, prefix } => {
-                w.u8(13);
+                w.u8(14);
                 w.int(status);
                 w.headers(headers);
                 w.seq(prefix);
             }
             ev::Action::Done { status, headers } => {
-                w.u8(14);
+                w.u8(15);
                 w.int(status);
                 w.headers(headers);
             }
-            ev::Action::Finished {} => w.u8(15),
+            ev::Action::Finished {} => w.u8(16),
             ev::Action::Discovered { publicKey } => {
-                w.u8(16);
+                w.u8(17);
                 w.seq(publicKey);
             }
             ev::Action::Fail { code, message } => {
-                w.u8(17);
+                w.u8(18);
                 w.code(code);
                 w.str(message);
             }
@@ -600,15 +601,16 @@ impl<'a> Reader<'a> {
             6 => ev::Action::AeadSeal { key: r.seq()?, nonce: r.seq()?, plaintext: r.seq()? },
             7 => ev::Action::AeadOpen { key: r.seq()?, nonce: r.seq()?, ciphertext: r.seq()? },
             8 => ev::Action::Send { verb: r.str()?, url: r.str()?, headers: r.headers()?, hasBody: r.bool()? },
-            9 => ev::Action::Write { data: r.seq()?, end: Arc::new(r.body_end()?) },
-            10 => ev::Action::Read { stream: Arc::new(r.stream()?) },
-            11 => ev::Action::Close { stream: Arc::new(r.stream()?) },
-            12 => ev::Action::EmitPlaintext { data: r.seq()? },
-            13 => ev::Action::Passthrough { status: r.int()?, headers: r.headers()?, prefix: r.seq()? },
-            14 => ev::Action::Done { status: r.int()?, headers: r.headers()? },
-            15 => ev::Action::Finished {},
-            16 => ev::Action::Discovered { publicKey: r.seq()? },
-            17 => ev::Action::Fail { code: Arc::new(r.code()?), message: r.str()? },
+            9 => ev::Action::ReadHead {},
+            10 => ev::Action::Write { data: r.seq()?, end: Arc::new(r.body_end()?) },
+            11 => ev::Action::Read { stream: Arc::new(r.stream()?) },
+            12 => ev::Action::Close { stream: Arc::new(r.stream()?) },
+            13 => ev::Action::EmitPlaintext { data: r.seq()? },
+            14 => ev::Action::Passthrough { status: r.int()?, headers: r.headers()?, prefix: r.seq()? },
+            15 => ev::Action::Done { status: r.int()?, headers: r.headers()? },
+            16 => ev::Action::Finished {},
+            17 => ev::Action::Discovered { publicKey: r.seq()? },
+            18 => ev::Action::Fail { code: Arc::new(r.code()?), message: r.str()? },
             _ => return Err(Bad),
         })
     }
@@ -854,6 +856,7 @@ mod generated {
             ev::Action::AeadSeal { key: Sequence::from_array_owned(vec![1u8, 2, 3]), nonce: Sequence::from_array_owned(vec![1u8, 2, 3]), plaintext: Sequence::from_array_owned(vec![1u8, 2, 3]) },
             ev::Action::AeadOpen { key: Sequence::from_array_owned(vec![1u8, 2, 3]), nonce: Sequence::from_array_owned(vec![1u8, 2, 3]), ciphertext: Sequence::from_array_owned(vec![1u8, 2, 3]) },
             ev::Action::Send { verb: string_of("héllo"), url: string_of("héllo"), headers: Sequence::from_array_owned(vec![(string_of("héllo"), string_of("héllo"))]), hasBody: true },
+            ev::Action::ReadHead {},
             ev::Action::Write { data: Sequence::from_array_owned(vec![1u8, 2, 3]), end: Arc::new(sample_body_end().pop().unwrap()) },
             ev::Action::Read { stream: Arc::new(sample_stream().pop().unwrap()) },
             ev::Action::Close { stream: Arc::new(sample_stream().pop().unwrap()) },

@@ -9,8 +9,8 @@ layout      the role files of every port (ROLES) and its four native files
 bindings    each native file declares the canonical names of ports.md section 1
             in order (names up to case and underscores)
 budgets     each native file within its line budget
-actions     every action tag handled: by a method of the port's Crypto, Http
-            or Session (the core's traits) or by a case of `perform` or `run`
+actions     every action tag handled by a method of the port's Crypto, Http
+            or Session (the core's traits; Swift: a case of its callback dispatch)
 operations  every operation of the conformance.md table named in every
             adapter's dispatch
 api         every member of the ports.md section 3 table spelled in the port's
@@ -40,13 +40,12 @@ LANGS = ["go", "python", "kotlin", "rust", "js", "swift"]
 FILES = ["crypto", "http", "session", "pump"]
 CANONICAL = {
     "crypto": ["x25519", "hmacSha256", "aeadSeal", "aeadOpen", "randomBytes"],
-    "http": ["send", "write", "read", "close"],
+    "http": ["send", "readHead", "write", "read", "close"],
     "session": ["beginSession", "publishToken", "clearToken", "token"],
-    "pump": ["perform", "run", "seq", "bytes", "str", "string", "headerSeq", "headerPairs", "code", "error"],
+    "pump": ["feed", "seq", "bytes", "str", "string", "headerSeq", "headerPairs", "code", "error"],
 }
 ACTION_TAGS = ["BeginSession", "PublishToken", "ClearToken", "RandomBytes", "X25519", "HmacSha256",
-               "AeadSeal", "AeadOpen", "Send", "Write", "Read", "Close", "EmitPlaintext"]
-ON_PERFORM = {"go", "python", "kotlin"}  # the loop calls the core's Perform over the three trait objects
+               "AeadSeal", "AeadOpen", "Send", "ReadHead", "Write", "Read", "Close", "EmitPlaintext"]
 
 # declaration regex per language (group 1 = name)
 PATTERNS = {
@@ -59,8 +58,7 @@ PATTERNS = {
 }
 # The native directory of every port (its file names are `FILES`, cased as
 # the language does), the line budget per file, and the canonical names the
-# port has no need for (Swift's bytes and strings cross the FFI as they are; a
-# port on Perform has no perform of its own).
+# port has no need for (Swift's bytes and strings cross the FFI as they are).
 NATIVE = {
     "go": ("ports/go/internal/native/{}.go", {"crypto": 120, "http": 170, "session": 60, "pump": 225}, set()),
     "python": ("ports/python/src/ehbp/native/{}.py", {"crypto": 90, "http": 125, "session": 60, "pump": 155}, set()),
@@ -124,19 +122,6 @@ def declarations(path: Path, pattern: str) -> list[str]:
     return names
 
 
-def bodies(path: Path, pattern: str) -> dict[str, str]:
-    """Normalised declaration name -> its text up to the next declaration (first occurrence)."""
-    out, current = {}, None
-    for line in path.read_text().splitlines():
-        m = re.match(pattern, line)
-        if m and (name := next((g for g in m.groups() if g), None)) and norm(name) not in out:
-            current = norm(name)
-            out[current] = ""
-        if current:
-            out[current] += line + "\n"
-    return out
-
-
 def report(section: str, lang: str, problems: list[str], note: str = "") -> bool:
     print(f"{section:11}{lang:13}{'ok  ' if not problems else 'FAIL'}  {note}{'; '.join(problems)}")
     return not problems
@@ -162,7 +147,7 @@ def bindings() -> bool:
             found = [norm(n) for n in declarations(ROOT / native_path(lang, file), PATTERNS[lang])]
             cursor = 0
             for want in names:
-                if want in absent or (want == "perform" and lang in ON_PERFORM):
+                if want in absent:
                     continue
                 try:
                     cursor = found.index(norm(want), cursor) + 1
@@ -186,10 +171,9 @@ def actions() -> bool:
     ok = True
     for lang in LANGS:
         methods = {n for f in ("crypto", "http", "session") for n in declarations(ROOT / native_path(lang, f), PATTERNS[lang])}
-        b = bodies(ROOT / native_path(lang, "pump"), PATTERNS[lang])
-        text = (b.get("perform", "") + b.get("run", "")).lower()  # Swift's cases are lowerCamel
+        text = (ROOT / native_path(lang, "pump")).read_text().lower() if lang == "swift" else ""  # the callback dispatch's cases are lowerCamel
         missing = [t for t in ACTION_TAGS if t not in methods and t.lower() not in text]
-        ok &= report("actions", lang, [f"unhandled {missing}"] if missing else [], f"{len(ACTION_TAGS) - len(missing)} by trait methods or perform and run; ")
+        ok &= report("actions", lang, [f"unhandled {missing}"] if missing else [], f"{len(ACTION_TAGS) - len(missing)} by trait methods; ")
     return ok
 
 

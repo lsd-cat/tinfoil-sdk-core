@@ -28,8 +28,8 @@ Start with [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). The same material is a si
 
 Everything a port writes by hand sits in `ports/<lang>/native/` plus one shim
 per core. The native files bind the four things a core cannot do itself:
-crypto, HTTP, the session store and the pump that drives the core. The core
-decides; the residue converts bytes and performs calls. Each crypto file
+crypto, HTTP, the session store and the entry into `Run`, the core's own
+loop. The core decides; the residue converts bytes and performs calls. Each crypto file
 carries a table of its methods and the core that uses them
 ([docs/ports.md](docs/ports.md) section 1). The entry points of the three
 cores, spelled per language, are one table in [docs/surface.md](docs/surface.md)
@@ -46,9 +46,10 @@ section 4.
 
 The session file is a lock around one `SessionStore` value; every change
 goes through the core's `SessionApply` (JavaScript needs no lock). The pump
-is the loop that feeds the core's actions to these three and returns the
-results. Swift reaches the core through the C ABI of `ports/rust/ffi`, so its
-pump calls these functions directly instead of through a trait object.
+file is what is left around the core's `Run`: `feed`, the bodies handed to
+the caller, the conversions and the error mapping. Swift reaches `Run`
+through the C ABI of `ports/rust/ffi`, its three objects behind one C
+callback.
 
 The natives validate nothing the core can check: an all-zero X25519 output,
 a wrong key or nonce length and a malformed signature are refused by the core

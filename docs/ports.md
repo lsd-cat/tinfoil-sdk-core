@@ -12,19 +12,19 @@ the shape described here. Its sections are `layout`, `bindings`, `budgets`,
 ## 1. The native layout
 
 Every port has four files in a directory named `native` (`NATIVE` in
-`conformance/tools/check.py`). There is one file per object plus the pump.
-Each file has the same declarations in the same order (`CANONICAL`). Names
-are compared with case and underscores removed. The first three files
-implement the three Dafny traits of `ehbp/events.dfy` where the backend has
-traits (Go, Python, Kotlin). The other ports keep the same names as plain
-types.
+`conformance/tools/check.py`). There is one file per object plus the pump,
+which now holds only the shim's entry into `Run` and the conversions. Each
+file has the same declarations in the same order (`CANONICAL`). Names are
+compared with case and underscores removed. The first three files implement
+the three Dafny traits of `ehbp/events.dfy`; Swift implements them behind
+the C callback of the FFI ([swift-ffi.md](swift-ffi.md)).
 
 | File | Trait (`ehbp/events.dfy`) | Declarations, in order | What it is |
 | --- | --- | --- | --- |
 | `crypto` | `Crypto`: `X25519`, `HmacSha256`, `AeadSeal`, `AeadOpen`, `RandomBytes` | `x25519`, `hmacSha256`, `aeadSeal`, `aeadOpen`, `randomBytes` | one native call each, bytes in, bytes out; then the trait methods, one conversion and one binding call each |
-| `http` | `Http`: `Send`, `Write`, `Read`, `Close`, `EmitPlaintext` | `send`, `write`, `read`, `close` | the only block holding native state: one `Http` per request or discovery with its request and response handles, body readers and outcome; `read` and `close` dispatch on the `Stream` tag, `write` on the `BodyEnd` tag. `EmitPlaintext` is here because the plaintext goes to the caller of this exchange |
+| `http` | `Http`: `Send`, `ReadHead`, `Write`, `Read`, `Close`, `EmitPlaintext` | `send`, `readHead`, `write`, `read`, `close` | the only block holding native state: one `Http` per request or discovery with its request and response handles, body readers and outcome; `send` starts the transaction on its own goroutine, thread or task and returns at once, `readHead` waits for its response head, `write` blocks until the chunk is accepted; `read` and `close` dispatch on the `Stream` tag, `write` on the `BodyEnd` tag. `EmitPlaintext` is here because the plaintext goes to the caller of this exchange |
 | `session` | `Session`: `BeginSession`, `PublishToken`, `ClearToken` | `beginSession`, `publishToken`, `clearToken`, `token` | a mutex around one `SessionStore`; every decision is `SessionApply`; `token` is the shim's accessor, not an action |
-| `pump` | – | `perform` (JavaScript, Rust, Swift only), `run`; `seq`, `bytes`, `str`, `string`, `headerSeq`, `headerPairs`; `code`, `error` | section 2; the conversions at the runtime boundary only; the mapping from the core's `CodeString`, no table of strings |
+| `pump` | – | `feed`; `seq`, `bytes`, `str`, `string`, `headerSeq`, `headerPairs`; `code`, `error` | `feed` runs the core's `Run` on one caller event and records the outcome (section 2); the bodies handed to the caller; the conversions at the runtime boundary only; the mapping from the core's `CodeString`, no table of strings |
 
 Nothing in `native` is rendered. The directory per port is `NATIVE` in
 `check.py` (with the line budget per file that `check.py budgets` enforces):
@@ -67,9 +67,9 @@ hands it `Verifier.Verify`.
 
 `check.py` fails on four things. A native or role file is missing
 (`layout`). A declaration is missing or misordered (`bindings`). A file
-grew past its budget (`budgets`). An action tag has no trait method,
-`perform` case or `run` case (`actions`). Everything the core does not emit as an action is
-not in `native`.
+grew past its budget (`budgets`). An action tag has no trait method (Swift:
+no case of its callback dispatch) (`actions`). Everything the core does not
+emit as an action is not in `native`.
 
 `read` hands the core one native chunk at a time:
 
@@ -87,33 +87,36 @@ frame. It refuses a chunk of 2^32 bytes or more (`MaxReadBytes`,
 `ehbp/events.dfy`).
 
 
-## 2. The pump
+## 2. The loop: `Run`
 
-Every port writes this loop once, by hand:
+The loop is the core's. `Run` in `ehbp/events.dfy` drives `Step` over the
+three trait objects until a terminal action; no port writes a loop or a
+dispatch:
 
 ```
-run(first):
-    events = [first]
-    loop:
-        if events is empty: return                   # a step may produce no event
-        actions = Step(state, events.pop())          # the core decides
-        for action in actions:
-            if action is terminal (Passthrough, Done, Finished, Discovered, Fail):
-                record the outcome; return
-            if action is Send with a body:
-                lane = run on the remaining actions  # the upload: performed concurrently
-            match Perform(crypto, http, session, action):   # the core dispatches
-                Got(event) -> events.push(event)
-                Quiet      -> nothing
-                Stop       -> return                 # the upload sink is gone; this lane ends
-            if action is Send with a body: break     # the lane owns the rest of this list
+method Run(c: Crypto, h: Http, s: Session, state: State, e: Event) returns (final: State, outcome: Option<Action>)
+  requires Inv(state)
+  ensures Inv(final)
+  ensures outcome.Some? ==> KindOf(outcome.value) == KTerminal
+  ensures outcome.Some? && !outcome.value.Done? ==> !final.published
+  decreases *
 ```
 
-`Perform(c: Crypto, h: Http, s: Session, a: Action): Performed` in
-`ehbp/events.dfy` is the dispatch. `KindOf` matches every `Action`
+From event `e`, `Step` decides and `Perform` acts, each result event fed
+back, until a terminal action (`Passthrough`, `Done`, `Finished`,
+`Discovered`, `Fail`): the outcome, with the state it was reached in. `None`
+means the step produced neither an event nor an outcome: plaintext was
+emitted for the caller, or `CallerClose` ended the exchange. The shim then
+feeds the next caller event. The ghost invariant `Inv` is carried across
+every step (`StepInv`), so the driving protocol is proved, not trusted: an
+outcome other than `Done` leaves the token unpublished, and `Ending` says
+the clear was the action before it, so `Run` has performed it when it
+returns.
+
+`Perform(c, h, s, a)` is the dispatch. `KindOf` matches every `Action`
 constructor to the object that performs it: `KCrypto`, `KHttp`, `KSession`,
-or `KTerminal` for the loop's. `PerformCrypto`, `PerformHttp` and
-`PerformSession` each call the trait method of the same name. Each wraps the
+or `KTerminal` for `Run`'s. `PerformCrypto`, `PerformHttp` and
+`PerformSession` each call the trait method of the same name and wrap the
 result in the event of the same name:
 
 ```
@@ -122,50 +125,52 @@ PerformCrypto:  X25519(s, q)      -> Got(X25519Result(c.X25519(s, q)))
                 AeadSeal(k, n, m) -> Got(AeadSealResult(c.AeadSeal(k, n, m)))
                 AeadOpen(k, n, c) -> Got(AeadOpenResult(c.AeadOpen(k, n, c)))
                 RandomBytes(n)    -> Got(RandomResult(c.RandomBytes(n)))
-PerformHttp:    Send(...)         -> Got(ResponseHead(..)) or Got(StreamFailed(ResponseBody)), by h.Send's ok
-                Write(d, end)     -> Quiet, or Stop when h.Write returns false
+PerformHttp:    Send(...)         -> h.Send(...); Quiet                        # starts the transaction, returns at once
+                ReadHead          -> Got(ResponseHead(..)) or Got(StreamFailed(ResponseBody)), by h.ReadHead's ok
+                Write(d, end)     -> h.Write(d, end); Quiet                    # returns once the native accepted the chunk
                 Read(stream)      -> Got(Chunk(stream, ..)) or Got(StreamFailed(stream)), by h.Read's ok
                 Close(stream)     -> h.Close(stream); Quiet
-                EmitPlaintext(d)  -> h.EmitPlaintext(d); Quiet                  # bytes for the caller
+                EmitPlaintext(d)  -> h.EmitPlaintext(d); Quiet                 # bytes for the caller
 PerformSession: BeginSession      -> Got(SessionBegun(s.BeginSession()))
                 PublishToken      -> s.PublishToken(generation, secret, enc); Quiet
                 ClearToken        -> s.ClearToken(generation); Quiet
-Perform:        terminal actions  -> Quiet                                      # the loop's
+Perform:        terminal actions  -> Quiet                                     # Run's outcome
 ```
 
-Each trait has one method per action of its kind. So a port on `Perform`
-cannot miss an action. A new constructor fails to compile in `KindOf`. A
-missing method fails the port's build. How each port dispatches:
-
-| Port | Dispatch |
-| --- | --- |
-| Go, Python, Kotlin | on `Perform`; `Crypto`, `Http` and `Session` implement the traits, each method one conversion at the runtime boundary and one binding call |
-| Rust | a hand-written `perform` for the four `Http` cases; the rest goes to `PerformCrypto` and `PerformSession` (its `Crypto` and `Session` implement the traits) |
-| JavaScript | a hand-written `perform` for the four `Http` cases and the five crypto cases (WebCrypto is asynchronous too); the rest goes to `PerformSession` |
-| Swift | writes all thirteen; it drives the core over a C ABI that carries `Step` only |
-
-JavaScript, Rust and Swift await inside their HTTP bindings. A Dafny trait
-method cannot await. That is why they keep a hand-written `perform`.
-`check.py actions` holds all six ports to the tag list. The server driver
-(`SHttp`, `SPerform` over the client's `Crypto` in `EHBPServer`, Go only)
-has the same shape with `Option<SEvent>` as its result.
+Each trait has one method per action of its kind, so a port cannot miss an
+action: a new constructor fails to compile in `KindOf`, a missing method
+fails the port's build. Every port implements the three traits and calls the
+generated `Run`. In JavaScript the asyncify pass of `build/patch-runtime.py`
+makes `Run`, the `Perform*` members and the trait calls `async` while `Step`
+stays synchronous ([generated.md](generated.md) section 2), so its trait
+methods await inside. Swift reaches `Run` over the C ABI: its three objects
+are one C callback into which the Rust side encodes each trait call
+([swift-ffi.md](swift-ffi.md)). `check.py actions` holds all six ports to
+the tag list. The server driver (`SHttp`, `SPerform` over the client's
+`Crypto` in `EHBPServer`, Go only) has the same shape with `Option<SEvent>`
+as its result and a loop of its own in `server.go`.
 
 `stream` is `RequestBody` (the caller's body) or `ResponseBody` (the native
 response). `end` is `More`, `Last` (the upload ends after `d`) or
 `Aborted(code)` (the upload fails with that code). The terminal set above is
-the pump's. The core's `EndsExchange` (`ehbp/events.dfy`) differs by design.
+`Run`'s. The core's `EndsExchange` (`ehbp/events.dfy`) differs by design.
 `Done` starts the decrypted body and does not end the exchange.
 `Close(ResponseBody)`, the last action of a `CallerClose` step, does end it.
-`Ending` proves that a step which ends the exchange puts `ClearToken`
-immediately before its last action. So the pump has performed the clear by
-the time it returns on a terminal action. The caller's reads of a decrypted
-body feed `CallerRead` events. Its close feeds `CallerClose`. `Done` hands
-the caller a body whose read runs the same loop. The actions after a `Send`
-with a body are the upload. The pump performs them on a concurrent lane: a
-goroutine, thread, generator, task or unawaited promise, per language. This
-is because `send` only returns once the response head arrives. For a
-streamed request that happens after the body was written.
+The caller's reads of a decrypted body feed `CallerRead` events (the shim's
+`feed`: one `Run` per caller event). Its close feeds `CallerClose`. `Done`
+hands the caller a body whose read runs the same loop.
 
+`Run` is sequential, so the event model keeps the transaction from blocking
+it: `Send` starts the request and returns at once; the `Write`s that follow
+feed the upload and return when the native accepted the chunk (the
+backpressure); `ReadHead`, which `Step` emits once the upload ended (or right
+after a bodyless `Send`), waits for the response head. The concurrency lives
+inside each `Http`: a goroutine, thread, task or unawaited promise pumps the
+upload to the HTTP client while `Run` seals the next frame. `Step` itself
+still holds the two lanes and accepts the head at any time (the tests feed
+it mid-upload); only `Run`'s order is fixed. A `Write` to a sink the server
+already closed returns at once and the data is dropped: the head then
+reports what the server answered.
 
 ## 3. The API surface
 

@@ -19,7 +19,7 @@ The cores sit over the protocol-independent kit under `shared/kit`
 `EHBP` does not include the Sigstore seven, so no EHBP bundle carries them.
 The kit's tests are in `shared/kit/tests.dfy`. Proofs travel with the code.
 
-Each SDK keeps its *native glue*: three objects, a pump loop and an API shim
+Each SDK keeps its *native glue*: three objects, the entry into `Run` and an API shim
 ([ports.md](ports.md)). The core drives the three objects (`Crypto`, `Http`,
 `Session`) through events and actions. Older text called the glue a residue.
 What is derived from a machine-readable source is rendered by
@@ -171,7 +171,7 @@ Entry points:
 | Entry point | What it is |
 | --- | --- |
 | `Initial(origin, publicKey)` | the state of a client; a request starts with `Start(..)` and discovery with `DiscoverStart` |
-| `ResponseOnly(origin, token)` | a state that only decrypts; `DecryptStart` and `DeriveStart` step it with a `ResponseHead` |
+| `ResponseOnly(origin, token)` | a state that only decrypts; `DecryptStart` and `DeriveStart` pair it with the `ResponseHead` event `Run` starts from |
 | `KeysOf` | reads the derived key and nonce base once `Done` was emitted |
 
 That is what the two token helpers every SDK exposes rest on
@@ -192,13 +192,13 @@ Predicates of `ehbp/events.dfy`, each stated in one sentence:
 
 | Predicate | States |
 | --- | --- |
-| `EndsExchange(a)` | `Fail`, `Finished`, `Passthrough`, `Discovered` and `Close` are the actions that end the exchange. This is not the pump's terminal set ([ports.md](ports.md) section 2: `Passthrough`, `Done`, `Finished`, `Discovered`, `Fail`). `Done` starts the decrypted body and does not end the exchange. `Close(ResponseBody)`, the last action of a `CallerClose` step, does. |
+| `EndsExchange(a)` | `Fail`, `Finished`, `Passthrough`, `Discovered` and `Close` are the actions that end the exchange. This is not `Run`'s terminal set ([ports.md](ports.md) section 2: `Passthrough`, `Done`, `Finished`, `Discovered`, `Fail`). `Done` starts the decrypted body and does not end the exchange. `Close(ResponseBody)`, the last action of a `CallerClose` step, does. |
 | `Ends(acts)` | the list contains an action that ends the exchange |
 | `NoClear(acts)` | no `ClearToken` |
 | `ClearsOnce(acts, g)` | exactly one `ClearToken`, and it carries generation `g` |
 | `NoEmit(acts)` | no `EmitPlaintext` |
 | `Contract(s, e, r)` | what `Step` ensures. A list that ends leaves the token unpublished. It clears the token exactly once if it was published, and never otherwise. A list that does not end never clears it. Plaintext is emitted only by the step whose event is a successful `AeadOpenResult` in the `Opening` response state. Every emitted chunk is that open's plaintext or a chunk `Opening` already held (`EmitsOpened`). The chunks `Opening` holds are empty when a body chunk starts. Otherwise they grow only by the plaintext of the successful open the step consumed (`ChunksFromOpens`). So by induction every released byte came out of an `AeadOpen` that succeeded. |
-| `Ending(s, r)` | what `End`, `Abort` and `Unexpected` ensure. The last action ends the exchange. A published token is cleared exactly once by the action just before it. So the pump has performed the clear when it returns on the last action. The token is unpublished, and nothing is emitted. |
+| `Ending(s, r)` | what `End`, `Abort` and `Unexpected` ensure. The last action ends the exchange. A published token is cleared exactly once by the action just before it. So `Run` has performed the clear when it returns on the last action. The token is unpublished, and nothing is emitted. |
 | `Kit.Hkdf.JobStep` | ensures an `Output` has the requested length (`HashLength` for extract); `Piece` ensures it is the slice it stands for |
 
 Predicates of the server (`EHBPServer`):
@@ -319,7 +319,7 @@ Ghost proofs at the end of `EHBPServer`, the same shape:
 
 ### The ten properties, in plain words
 
-Every `Step` carries `ensures Contract(s, e, r)` ([`ehbp/events.dfy#L628`](../ehbp/events.dfy#L825)). Every `ServerStep` likewise ([`ehbp/server.dfy#L269`](../ehbp/server.dfy#L434)). The predicates it is built from (`Terminal`, `Ends`, `NoClear`, `ClearsOnce`, `NoEmit`) are at [`ehbp/events.dfy#L95`](../ehbp/events.dfy#L114). Each property below is stated once. Then come the lemmas that prove it. Then what it means to a reader who does not read Dafny.
+Every `Step` carries `ensures Contract(s, e, r)` ([`ehbp/events.dfy#L628`](../ehbp/events.dfy#L871)). Every `ServerStep` likewise ([`ehbp/server.dfy#L269`](../ehbp/server.dfy#L434)). The predicates it is built from (`Terminal`, `Ends`, `NoClear`, `ClearsOnce`, `NoEmit`) are at [`ehbp/events.dfy#L95`](../ehbp/events.dfy#L116). Each property below is stated once. Then come the lemmas that prove it. Then what it means to a reader who does not read Dafny.
 
 **1. Plaintext only after authentication** (SPEC 5.4.1, 4.3)
 - **Property:** a step releases plaintext only on one event: a successful AEAD open of a response frame in the `Opening` state. What it releases is that open's plaintext or a chunk `Opening` already held. That chunk in turn came from an earlier successful open (`EmitsOpened`, `ChunksFromOpens`). The server's `Contract` says the same of its request frames: each `EmitPlaintext` carries `e.plaintext` of the successful open. It sets its payload flag only on a non-empty authenticated plaintext (`PayloadOnlyFromPlaintext`).
@@ -333,7 +333,7 @@ Every `Step` carries `ensures Contract(s, e, r)` ([`ehbp/events.dfy#L628`](../eh
 
 **3. Nonces never repeat under a key** (SPEC 4.4.1)
 - **Property:** two `AeadSeal` actions (or two `AeadOpen`) in one run under the same key carry different nonces.
-- **Lemma(s):** [`RequestNoncesDistinct` `#L1615`](../ehbp/events.dfy#L1748) on the client. [`ResponseNoncesDistinct` `#L1632`](../ehbp/events.dfy#L1765) likewise. The server has the same two lemmas. The first is at [`#L754`](../ehbp/server.dfy#L817). The second is at [`#L772`](../ehbp/server.dfy#L817). They are built from `ComputeNonceInjective` ([`ehbp/core.dfy#L586`](../ehbp/core.dfy#L583)): the nonce is injective in the sequence number for a fixed base. `SealView`/`OpenView` ([`#L1526`](../ehbp/events.dfy#L1683)) project each step onto the key, base and sequence number it issued. `MarksIncrease` ([`#L1495`](../ehbp/events.dfy#L1606)) says the sequence number strictly increases per direction. `StepInv` ([`#L1421`](../ehbp/events.dfy#L1550)) is the invariant `Step` preserves. Then `Spec_4_4_1_NoncesNeverRepeat`, `Spec_4_4_1_NoncesNeverRepeatOnTheServer`, `Spec_4_4_1_NonceIsBaseXorSequence`, `Spec_4_4_1_SequenceStartsAtZero`, `Spec_6_2_1_SequenceFromZeroPerNonEmptyFrame`.
+- **Lemma(s):** [`RequestNoncesDistinct` `#L1615`](../ehbp/events.dfy#L1795) on the client. [`ResponseNoncesDistinct` `#L1632`](../ehbp/events.dfy#L1812) likewise. The server has the same two lemmas. The first is at [`#L754`](../ehbp/server.dfy#L817). The second is at [`#L772`](../ehbp/server.dfy#L817). They are built from `ComputeNonceInjective` ([`ehbp/core.dfy#L586`](../ehbp/core.dfy#L583)): the nonce is injective in the sequence number for a fixed base. `SealView`/`OpenView` ([`#L1526`](../ehbp/events.dfy#L1730)) project each step onto the key, base and sequence number it issued. `MarksIncrease` ([`#L1495`](../ehbp/events.dfy#L1653)) says the sequence number strictly increases per direction. `StepInv` ([`#L1421`](../ehbp/events.dfy#L1597)) is the invariant `Step` preserves. Then `Spec_4_4_1_NoncesNeverRepeat`, `Spec_4_4_1_NoncesNeverRepeatOnTheServer`, `Spec_4_4_1_NonceIsBaseXorSequence`, `Spec_4_4_1_SequenceStartsAtZero`, `Spec_6_2_1_SequenceFromZeroPerNonEmptyFrame`.
 - **Means:** AES-GCM is only safe while no nonce is reused under a key. The core cannot issue a repeat in either direction on either side.
 
 **4. The two directions use different keys** (SPEC 4.4.1)
@@ -343,21 +343,21 @@ Every `Step` carries `ensures Contract(s, e, r)` ([`ehbp/events.dfy#L628`](../eh
 
 **5. Wrong-length or all-zero results are refused**
 - **Property:** a crypto result event of the wrong length (shared secret, HMAC, AEAD output, random bytes) is refused. So is an all-zero X25519 output (a low-order point, RFC 9180 section 7.1.1). Refusing ends the exchange or aborts the upload without issuing further crypto, emitting plaintext, or changing the context or response keys.
-- **Lemma(s):** [`MalformedResultRefused` `#L1693`](../ehbp/events.dfy#L1825) on the client. The server's `MalformedResultRefused` is at [`#L829`](../ehbp/server.dfy#L892). Both are over `WellFormed` ([`#L1665`](../ehbp/events.dfy#L1798)).
+- **Lemma(s):** [`MalformedResultRefused` `#L1693`](../ehbp/events.dfy#L1872) on the client. The server's `MalformedResultRefused` is at [`#L829`](../ehbp/server.dfy#L892). Both are over `WellFormed` ([`#L1665`](../ehbp/events.dfy#L1845)).
 - **Means:** a buggy or hostile native binding can make the exchange fail. It cannot feed the key schedule a result of the wrong shape. A result of the right shape but the wrong value is another matter: a MAC of 32 bytes that is not the HMAC, say. That is what the native primitives are trusted for (section 1).
 
 **6. Key binding across the exchange**
 - **Property:** the request context is created once by the HPKE setup with sequence number 0 and afterwards only advanced. The published token equals this exchange's `(exporterSecret, requestEnc)`. `PublishToken` is the first action of its step and precedes `Send`. The response context is derived once, from the in-flight token and this response's nonce.
-- **Lemma(s):** [`StepKeyFacts` `#L1705`](../ehbp/events.dfy#L1924) on the client. The server's `StepKeyFacts` is at [`#L843`](../ehbp/server.dfy#L960). Then `Spec_7_2_FreshHpkePerExchange`, `Spec_6_1_TokenIsExportAndEnc`, `Spec_6_2_DecryptWithToken`.
+- **Lemma(s):** [`StepKeyFacts` `#L1705`](../ehbp/events.dfy#L1971) on the client. The server's `StepKeyFacts` is at [`#L843`](../ehbp/server.dfy#L960). Then `Spec_7_2_FreshHpkePerExchange`, `Spec_6_1_TokenIsExportAndEnc`, `Spec_6_2_DecryptWithToken`.
 - **Means:** the keys of a response are tied to the very request that produced them. So a response cannot be replayed against or mixed with another exchange.
 
 **7. Framing is lossless and bounded** (SPEC 4.3)
 - **Property:** the concatenation of encoded frames, split at any chunk boundaries, decodes to exactly those frames in order. A length prefix above the cap is rejected on the prefix. A frame shorter than the tag fails. EOF inside a frame is `FRAMING_TRUNCATED`.
-- **Lemma(s):** [`FramingRoundTrip` `#L1362`](../ehbp/events.dfy#L1446), `PushAllIsOneShot`, `PushConsecutive`, `Spec_4_3_FramingRoundTrip`, `Spec_4_3_ChunkTooLargeRejectedOnThePrefix`, `Spec_4_3_SenderFramesBounded`, `Spec_6_2_1_PartialFrameRejectedAtEof`, `Spec_4_3_ZeroLengthFrameSkipped`.
+- **Lemma(s):** [`FramingRoundTrip` `#L1362`](../ehbp/events.dfy#L1493), `PushAllIsOneShot`, `PushConsecutive`, `Spec_4_3_FramingRoundTrip`, `Spec_4_3_ChunkTooLargeRejectedOnThePrefix`, `Spec_4_3_SenderFramesBounded`, `Spec_6_2_1_PartialFrameRejectedAtEof`, `Spec_4_3_ZeroLengthFrameSkipped`.
 - **Means:** however the network chops the body, the receiver sees the frames the sender wrote. Memory stays bounded by one frame. A cut-off body is reported rather than silently accepted.
 
 **8. The server dispatches only after authenticated plaintext** (SPEC 5.2, 7.4)
-- **Property:** `Inv` (keys derived and the handler running imply a payload byte authenticated). `Dispatches(r.1) ==> r.0.phase.Running? && r.0.payload`. `TerminalLast` (a terminal action ends its list, which the pump relies on).
+- **Property:** `Inv` (keys derived and the handler running imply a payload byte authenticated). `Dispatches(r.1) ==> r.0.phase.Running? && r.0.payload`. `TerminalLast` (a terminal action ends its list, which the server loop relies on).
 - **Lemma(s):** `Inv` and `Contract` ([`ehbp/server.dfy#L134`](../ehbp/server.dfy#L282)), `Spec_7_4_ServerDispatchAfterAuth`, `Spec_5_2_PlaintextBeforeDispatch`, `Spec_5_2_MalformedKeyRejectedBeforeDispatch`, `Spec_5_4_2_422OnlyBeforePlaintext`.
 - **Means:** an application handler never runs on a request whose first byte did not authenticate. So forged ciphertext cannot trigger it.
 

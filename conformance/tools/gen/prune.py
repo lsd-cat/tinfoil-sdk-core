@@ -38,16 +38,15 @@ KEEP = ROOT / "shared/std/KEEP"
 
 # What the ports call on the bundles besides the C ABI ops (ffi.OPS) and the
 # types that cross it (ffi.ROOTS): the entry points of core.md section 2, the
-# pump (Perform whole, or KindOf with PerformCrypto and PerformSession where
-# the HTTP cases are hand-written), what the native files and shims construct
-# or inspect, and what the port tests drive (Go's native_test steps HpkeStep
-# directly).
+# loop (Run; PerformCrypto for the self-check), what the native files and
+# shims construct or inspect, and what the port tests drive (Go's native_test
+# steps HpkeStep directly).
 ENTRY = {
     "Kit.Bytes": ["Ascii"],
     "Kit.Hkdf": ["Extract", "Expand", "JobStep"],
     "EHBP": ["RequestFrameBytes", "ComputeNonce", "ValidToken", "Codes", "ValidateRequest", "OriginUrl",
              "KeyLength", "NonceLength", "ResponseKeyLabel", "ResponseNonceLabel", "ResponseNonceLength", "ExportLabel", "HpkeRequestInfo"],
-    "EHBPEvents": ["Step", "Perform", "KindOf", "PerformCrypto", "PerformSession", "Initial", "ResponseOnly", "DecryptStart", "DeriveStart", "KeysOf", "NoOrigin",
+    "EHBPEvents": ["Step", "Run", "PerformCrypto", "Initial", "ResponseOnly", "DecryptStart", "DeriveStart", "KeysOf", "NoOrigin",
                    "JobAction", "Push", "Finish",
                    "HpkeStep", "SenderStart", "SealAction", "OpenAction"],
     "EHBPServer": ["ServerInitial", "ServerStep", "SPerform"],

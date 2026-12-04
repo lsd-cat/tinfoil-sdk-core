@@ -69,10 +69,12 @@ module EHBPTests {
 
   method {:test} DeriveAndDecryptEntries() {
     var token := Token(Seq.Repeat(1, 32), Seq.Repeat(2, 32));
-    var (s, acts) := DeriveStart(token, Seq.Repeat(3, 32));
+    var (s0, e) := DeriveStart(token, Seq.Repeat(3, 32));
+    var (s, acts) := Step(s0, e);
     expect |acts| == 1 && acts[0].HmacSha256?;
     expect KeysOf(s).None?;
-    var (s2, acts2) := DecryptStart(token, 303, []);
+    var (s1, e2) := DecryptStart(token, 303, []);
+    var (s2, acts2) := Step(s1, e2);
     expect |acts2| >= 1 && acts2[|acts2| - 1].Fail? && acts2[|acts2| - 1].code == UnexpectedRedirect;
   }
 
@@ -358,15 +360,15 @@ module EHBPTests {
     var s, log := Pump(Initial(TestOrigin, TestKey), TestStart([("Content-Length", "2"), ("X-A", "1")], true));
     expect log == [BeginSession, Read(RequestBody)];
     s, log := Pump(s, Chunk(RequestBody, A("hi"), true));
-    expect |log| >= 5;
-    // RandomBytes, X25519 x2, the key schedule, the export, then publish, send, seal, write.
+    expect |log| >= 6;
+    // RandomBytes, X25519 x2, the key schedule, the export, then publish, send, seal, write, head.
     expect log[0] == RandomBytes(32) && log[1] == X25519(Seq.Repeat(7, 32), BasePoint) && log[2] == X25519(Seq.Repeat(7, 32), TestKey);
     var secret := Seq.Repeat(9, 32);
     var enc := Seq.Repeat(8, 32);
-    expect log[|log| - 5] == PublishToken(1, secret, enc);
-    expect log[|log| - 4] == Send("POST", "https://server.test/v1", [("X-A", "1"), (EncapsulatedKeyHeader, EncodeHex(enc))], true);
-    expect log[|log| - 3].AeadSeal? && log[|log| - 3].plaintext == A("hi") && log[|log| - 3].nonce == ComputeNonce(Seq.Repeat(9, 12), 0);
-    expect log[|log| - 2 ..] == FrameWrites(A("hi") + Seq.Repeat(0, 16), BodyEnd.Last);
+    expect log[|log| - 6] == PublishToken(1, secret, enc);
+    expect log[|log| - 5] == Send("POST", "https://server.test/v1", [("X-A", "1"), (EncapsulatedKeyHeader, EncodeHex(enc))], true);
+    expect log[|log| - 4].AeadSeal? && log[|log| - 4].plaintext == A("hi") && log[|log| - 4].nonce == ComputeNonce(Seq.Repeat(9, 12), 0);
+    expect log[|log| - 3 ..] == FrameWrites(A("hi") + Seq.Repeat(0, 16), BodyEnd.Last) + [ReadHead];
     expect s.ctx.seqNo == 1 && s.published;
     // A 200 with a nonce: three HKDF steps then Done with framing headers dropped.
     s, log := Pump(s, ResponseHead(200, [NonceHeader, ("Content-Length", "99")], false));
@@ -397,7 +399,7 @@ module EHBPTests {
     expect |log| == 1 && log[0].Fail? && log[0].code == InvalidInput;
     // No body: a plaintext exchange and no token to clear.
     s, log := Pump(Initial(TestOrigin, TestKey), TestStart([], false));
-    expect log == [BeginSession, Send("POST", "https://server.test/v1", [], false)];
+    expect log == [BeginSession, Send("POST", "https://server.test/v1", [], false), ReadHead];
     s, log := Pump(s, ResponseHead(201, [("X", "y")], false));
     expect log == [Action.Passthrough(201, [("X", "y")], [])];
     // An empty body is a plaintext exchange too, after the peek.
@@ -405,7 +407,7 @@ module EHBPTests {
     s, log := Pump(s, Chunk(RequestBody, [], false));
     expect log == [Read(RequestBody)];
     s, log := Pump(s, Chunk(RequestBody, [], true));
-    expect log == [Send("POST", "https://server.test/v1", [], false)];
+    expect log == [Send("POST", "https://server.test/v1", [], false), ReadHead];
     // A body that never progresses is reported after MaxEmptyReads reads.
     s, log := Pump(Initial(TestOrigin, TestKey), TestStart([], true));
     var i := 0;
@@ -435,7 +437,7 @@ module EHBPTests {
     var log;
     s, log := Pump(Initial(TestOrigin, TestKey), TestStart([], true));
     s, log := Pump(s, Chunk(RequestBody, A("hi"), true));
-    expect |log| > 0 && Seq.Last(log).Write? && Seq.Last(log).end.Last?;
+    expect |log| > 1 && log[|log| - 2].Write? && log[|log| - 2].end.Last? && Seq.Last(log) == ReadHead;
   }
 
   method {:test} DriverFailurePaths() {
@@ -545,16 +547,16 @@ module EHBPTests {
     s, log := Pump(s, ResponseHead(502, [], false));
     expect log == [ClearToken(1), Action.Passthrough(502, [], [])];
     s, log := Pump(s, Chunk(RequestBody, [], true));
-    expect log == [Write([], BodyEnd.Last)];
+    expect log == [Write([], BodyEnd.Last), ReadHead];
     // A body failure after commitment aborts the upload only.
     s, log := Pump(Initial(TestOrigin, TestKey), TestStart([], true));
     s, log := Pump(s, Chunk(RequestBody, A("x"), false));
     s, log := Pump(s, StreamFailed(RequestBody));
-    expect log == [Write([], Aborted(Transport))] && s.published;
+    expect log == [Write([], Aborted(Transport)), ReadHead] && s.published;
     // Discovery: GET the keys path, accept 200 + media type, parse the first config.
     var cfg := MarshalConfig(TestKey).value;
     s, log := Pump(Initial(TestOrigin, []), DiscoverStart);
-    expect log == [Send("GET", "https://server.test/.well-known/hpke-keys", [], false)];
+    expect log == [Send("GET", "https://server.test/.well-known/hpke-keys", [], false), ReadHead];
     s, log := Pump(s, ResponseHead(200, [("Content-Type", "application/ohttp-keys")], false));
     expect log == [Read(ResponseBody)];
     s, log := Pump(s, Chunk(ResponseBody, cfg[.. 10], false));

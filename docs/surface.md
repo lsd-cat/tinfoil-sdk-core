@@ -31,22 +31,23 @@ Four native files, one shim per core, and the hand-written helpers of the
 | `crypto` | the `Crypto` trait | one native call per method, bytes in, bytes out |
 | `http` | the `Http` trait | the only native state: one object per request or discovery |
 | `session` | the `Session` trait | a mutex around one `SessionStore`; every decision is `SessionApply` |
-| `pump` | the loop | runs `Step` and `Perform`; the conversions at the runtime boundary only |
+| `pump` | the entry into the loop | `feed` calls the core's `Run` on one caller event; the conversions at the runtime boundary only |
 | `client` | the five entry points | idiomatic types, the language's casing, nothing else at the top level |
 
 ## 3. The native traits
 
-The three traits are declared in `ehbp/events.dfy`. `Perform` dispatches every action to one of them.
+The three traits are declared in `ehbp/events.dfy`. `Run` loops `Step` and `Perform`, which dispatches every action to one of them.
 
 | Trait | Methods | Performs |
 | --- | --- | --- |
 | `Crypto` | `X25519`, `HmacSha256`, `AeadSeal`, `AeadOpen`, `RandomBytes` | the primitives, each a pure call |
-| `Http` | `Send`, `Write`, `Read`, `Close`, `EmitPlaintext` | the request, the upload lane, the response stream, the plaintext to the caller |
+| `Http` | `Send`, `ReadHead`, `Write`, `Read`, `Close`, `EmitPlaintext` | the request (started, then its head awaited), the upload, the response stream, the plaintext to the caller |
 | `Session` | `BeginSession`, `PublishToken`, `ClearToken` | the session recovery token's lifecycle |
 
-Go, Python and Kotlin implement the traits. JavaScript, Rust and Swift await
-in their HTTP bindings, so they keep a hand-written `perform` for those cases
-([ports.md](ports.md) section 2).
+Every port implements the traits and calls `Run`; the concurrency of the
+transaction lives inside its `Http` ([ports.md](ports.md) section 2).
+JavaScript's trait methods are `async` (the asyncify pass); Swift's are
+reached through one C callback ([swift-ffi.md](swift-ffi.md)).
 
 ## 4. The entry points
 

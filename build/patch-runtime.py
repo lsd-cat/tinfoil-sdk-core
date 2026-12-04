@@ -23,13 +23,15 @@ Running it twice is a no-op.
       concatenation of two Bytes is one typed array, and the boundary copy is
       a memcpy. Seq.update copies a Bytes before writing (a view aliases).
       asyncify: the Sigstore and Verifier cores reach their Crypto trait
-      (WebCrypto, asynchronous) only through Dafny methods, so every static
-      member of those two modules that calls a trait method, directly or
-      through another member, becomes `static async` and each of its call
-      sites gets `await`. Dafny emits a method call as the statement
-      `_outN = X(...)`, so those are the lines rewritten; a call of an async
-      member anywhere else (an expression, a function, another module) fails
-      the run. EHBP, EHBPEvents and the kit stay synchronous.
+      (WebCrypto, asynchronous) and EHBPEvents its three traits (fetch and
+      WebCrypto) only through Dafny methods, so every static member of those
+      modules that calls a trait method, directly or through another member
+      (Run, Perform*), becomes `static async` and each of its call sites gets
+      `await`. Dafny emits a method call as the statement `_outN = X(...)`
+      (`X(...);` alone when it returns nothing), so those are the lines
+      rewritten; a call of an async member anywhere
+      else (an expression, a function, another module) fails the run. Step,
+      EHBP and the kit stay synchronous.
   py: Seq holds every sequence as a list, so bytes cross the boundary as boxed
       ints and every slice or concat is a list<->bytes conversion (~300x per
       frame). For byte input the backing store stays `bytes`; indexing and
@@ -425,11 +427,15 @@ def unspread(path: Path) -> None:
 
 
 # The modules whose static members may await, and the trait methods they reach
-# (Sigstore.Crypto and Verifier.Crypto in sigstore/core.dfy and verifier/core.dfy).
-ASYNC_MODULES = ("Sigstore", "Verifier")
-TRAIT_METHODS = ("Sha256", "Sha384", "VerifyEcdsa", "VerifyEcdsaSha256", "VerifyEcdsaSha384", "VerifyEd25519", "VerifyRsaPssSha384")
+# (Sigstore.Crypto and Verifier.Crypto in sigstore/core.dfy and verifier/core.dfy;
+# EHBPEvents' Crypto, Http and Session in ehbp/events.dfy).
+ASYNC_MODULES = ("Sigstore", "Verifier", "EHBPEvents")
+TRAIT_METHODS = ("Sha256", "Sha384", "VerifyEcdsa", "VerifyEcdsaSha256", "VerifyEcdsaSha384", "VerifyEd25519", "VerifyRsaPssSha384",
+                 "X25519", "HmacSha256", "AeadSeal", "AeadOpen", "RandomBytes", "Send", "ReadHead", "Write", "Read", "Close", "EmitPlaintext",
+                 "BeginSession", "PublishToken", "ClearToken")
 HEADER = re.compile(r"^    static (?:async )?(\w+)\(")
-CALL_LINE = re.compile(r"^(\s*(?:_out\d+|let _outcollector\d+) = )(?:await )?((\w+)\.__default\.(\w+)\(|\(\w+\)\.(\w+)\()")
+# A method call is the statement `_outN = X(...)`, or `X(...);` alone when it returns nothing.
+CALL_LINE = re.compile(r"^(\s*(?:(?:_out\d+|let _outcollector\d+) = )?)(?:await )?((\w+)\.__default\.(\w+)\(|\(\w+\)\.(\w+)\()")
 TRAIT_CALL = re.compile(r"\(\w+\)\.(" + "|".join(TRAIT_METHODS) + r")\(")
 
 

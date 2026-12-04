@@ -2,8 +2,8 @@
 //
 // The exchange as a pure state machine over the rules of ehbp/core.dfy: the
 // port feeds an Event, Step returns the next State and the Actions to
-// perform, and every native result comes back as another Event. Nothing here
-// blocks: the native glue is a pump loop plus one native binding per action
+// perform, and every native result comes back as another Event. Run is the
+// loop over Step and Perform; the native glue is one binding per action
 // (docs/ports.md). HPKE (RFC 9180 base mode) lives here as well, over the
 // kit's HKDF job machine and JSON parser (kit/README.md); the
 // native surface is five primitives (RandomBytes, X25519, HmacSha256,
@@ -55,8 +55,8 @@ module EHBPEvents {
     | HmacResult(mac: bytes)
     | AeadSealResult(ciphertext: bytes)
     | AeadOpenResult(ok: bool, plaintext: bytes)
-    // The result of Send: the head, or StreamFailed(ResponseBody) when the
-    // transaction failed before one.
+    // The result of ReadHead: the response head, or StreamFailed(ResponseBody)
+    // when the transaction failed before one.
     | ResponseHead(status: int, headers: Headers, redirected: bool)
     // The result of Read(stream): the next bytes, or the stream failed.
     | Chunk(stream: Stream, data: bytes, eof: bool)
@@ -66,7 +66,7 @@ module EHBPEvents {
     | CallerClose
 
   /** What the port performs, in order: the session calls, the five crypto primitives, the HTTP transaction
-      (Send, Write, Read, Close), plaintext for the caller, and the terminal outcomes (Passthrough, Done,
+      (Send, ReadHead, Write, Read, Close), plaintext for the caller, and the terminal outcomes (Passthrough, Done,
       Finished, Discovered, Fail). The result of a crypto or I/O action is the Event of the same name. */
   datatype Action =
     | BeginSession
@@ -77,9 +77,11 @@ module EHBPEvents {
     | HmacSha256(key: bytes, data: bytes)
     | AeadSeal(key: bytes, nonce: bytes, plaintext: bytes)
     | AeadOpen(key: bytes, nonce: bytes, ciphertext: bytes)
-    // Start the HTTP transaction. With a body, the actions that follow in the
-    // same list belong to the upload: Write feeds it and, by `end`, ends it.
+    // Start the HTTP transaction and return at once. With a body, the Writes
+    // that follow feed the upload and, by `end`, end it; ReadHead then waits for
+    // the response head (ResponseHead or StreamFailed(ResponseBody)).
     | Send(verb: string, url: string, headers: Headers, hasBody: bool)
+    | ReadHead
     | Write(data: bytes, end: BodyEnd)
     | Read(stream: Stream)
     | Close(stream: Stream)
@@ -92,9 +94,9 @@ module EHBPEvents {
     | Discovered(publicKey: bytes)
     | Fail(code: Code, message: string)
 
-  /** Holds for an action that ends the exchange, after which the token is consumed. This is not the pump's
-      terminal set (docs/ports.md section 2: Passthrough, Done, Finished, Discovered, Fail, where it returns): Done
-      starts the decrypted body and does not end the exchange, and Close(ResponseBody), the last action of a
+  /** Holds for an action that ends the exchange, after which the token is consumed. This is not Run's terminal
+      set (docs/ports.md section 2: Passthrough, Done, Finished, Discovered, Fail, where it returns): Done starts
+      the decrypted body and does not end the exchange, and Close(ResponseBody), the last action of a
       CallerClose step, does. */
   predicate EndsExchange(a: Action) { a.Fail? || a.Finished? || a.Passthrough? || a.Discovered? || a.Close? }
 
@@ -115,13 +117,12 @@ module EHBPEvents {
 
   // ---------------------------------------------------------------------------
   // Performing actions. A port's native glue is three objects, one trait each
-  // (docs/ports.md section 1): Crypto, Http and Session. The pump runs the
-  // loop of section 2 over Perform; KindOf matches every constructor, so a new
+  // (docs/ports.md section 1): Crypto, Http and Session. Run (section 2) loops
+  // Step and Perform over them; KindOf matches every constructor, so a new
   // action fails to compile here instead of being silently ignored by a port.
 
-  /** What performing one action yields: an event to feed back, nothing, or Stop, the end of the upload lane
-      (its sink is gone). */
-  datatype Performed = Quiet | Got(e: Event) | Stop
+  /** What performing one action yields: an event to feed back, or nothing. */
+  datatype Performed = Quiet | Got(e: Event)
 
   /** The five native primitives a port provides, bytes in and bytes out (docs/ports.md section 1); the core
       checks every result's length, and an X25519 output for zeros, before use. */
@@ -144,15 +145,20 @@ module EHBPEvents {
   }
 
   /** One HTTP transaction, the only native state (the request and response handles, the body readers, the
-      outcome). EmitPlaintext is here because the plaintext goes to the caller of this exchange. */
+      outcome). The transaction runs concurrently inside the native (a goroutine, thread or task pumps the
+      upload to the HTTP client); the methods block only for what they return. EmitPlaintext is here because
+      the plaintext goes to the caller of this exchange. */
   trait Http extends object {
-    /** Starts the transaction: ok is false when it failed before a head; redirected when the stack followed a
-        redirect on its own. With hasBody, the Writes that follow feed the body. */
-    method Send(verb: string, url: string, headers: Headers, hasBody: bool) returns (ok: bool, status: int, head: Headers, redirected: bool)
+    /** Starts the transaction and returns at once. With hasBody, the Writes that follow feed the body. */
+    method Send(verb: string, url: string, headers: Headers, hasBody: bool)
 
-    /** Feeds data to the request body and leaves it as end says; ok false means the upload sink is gone and the
-        upload lane ends. */
-    method Write(data: bytes, end: BodyEnd) returns (ok: bool)
+    /** Waits for the response head: ok is false when the transaction failed before one; redirected when the
+        stack followed a redirect on its own. */
+    method ReadHead() returns (ok: bool, status: int, head: Headers, redirected: bool)
+
+    /** Feeds data to the request body and leaves it as end says; returns once the native accepted the chunk
+        (the backpressure), at once when the sink is gone. */
+    method Write(data: bytes, end: BodyEnd)
 
     /** The next bytes of stream, eof once it has ended; ok is false when the read failed. */
     method Read(stream: Stream) returns (ok: bool, data: bytes, eof: bool)
@@ -176,7 +182,7 @@ module EHBPEvents {
     method ClearToken(generation: uint64)
   }
 
-  /** Which object performs an action; the KTerminal ones are the pump loop's. */
+  /** Which object performs an action; the KTerminal ones are Run's outcome. */
   datatype Kind = KCrypto | KHttp | KSession | KTerminal
 
   /** The Kind of every action; it matches every constructor, so a new action fails to compile here instead of
@@ -190,6 +196,7 @@ module EHBPEvents {
     case AeadOpen(_, _, _) => KCrypto
     case RandomBytes(_) => KCrypto
     case Send(_, _, _, _) => KHttp
+    case ReadHead => KHttp
     case Write(_, _) => KHttp
     case Read(_) => KHttp
     case Close(_) => KHttp
@@ -226,18 +233,20 @@ module EHBPEvents {
       return Got(RandomResult(data));
   }
 
-  /** Performs an HTTP action on h: a Send or Read yields its event, a failed Write stops the upload lane, the
-      rest are quiet. */
+  /** Performs an HTTP action on h: a ReadHead or Read yields its event, the rest are quiet. */
   method PerformHttp(h: Http, a: Action) returns (r: Performed)
     requires KindOf(a) == KHttp
   {
     match a
     case Send(verb, url, headers, hasBody) =>
-      var ok, status, head, redirected := h.Send(verb, url, headers, hasBody);
+      h.Send(verb, url, headers, hasBody);
+      return Quiet;
+    case ReadHead =>
+      var ok, status, head, redirected := h.ReadHead();
       return Got(if ok then ResponseHead(status, head, redirected) else StreamFailed(ResponseBody));
     case Write(data, end) =>
-      var ok := h.Write(data, end);
-      return if ok then Quiet else Stop;
+      h.Write(data, end);
+      return Quiet;
     case Read(stream) =>
       var ok, data, eof := h.Read(stream);
       return Got(if ok then Chunk(stream, data, eof) else StreamFailed(stream));
@@ -265,17 +274,52 @@ module EHBPEvents {
       return Quiet;
   }
 
-  /** The whole dispatch for a port whose three objects implement the traits; a port that must await inside its
-      HTTP bindings hands Crypto and Session actions here and writes the Http cases itself. A terminal action is
-      the loop's and does nothing here. */
+  /** The whole dispatch over the three objects. A terminal action is Run's outcome and does nothing here. */
   method Perform(c: Crypto, h: Http, s: Session, a: Action) returns (r: Performed)
   {
     match KindOf(a)
     case KCrypto => r := PerformCrypto(c, a);
     case KHttp => r := PerformHttp(h, a);
     case KSession => r := PerformSession(s, a);
-    // The terminal actions are the loop's: they settle the exchange's outcome.
     case KTerminal => r := Quiet;
+  }
+
+  /** The loop every port runs (docs/ports.md section 2): from event e in state, Step decides and Perform acts,
+      each result event fed back, until a terminal action (Passthrough, Done, Finished, Discovered, Fail): the
+      outcome, with the state it was reached in. None when the step produced neither an event nor an outcome
+      (plaintext was emitted for the caller, or CallerClose ended the exchange); the caller then feeds the next
+      caller event. The terminal set is not EndsExchange: Done starts the decrypted body. Inv is carried across
+      every step; an outcome other than Done leaves the token unpublished, the clear performed. */
+  method Run(c: Crypto, h: Http, s: Session, state: State, e: Event) returns (final: State, outcome: Option<Action>)
+    requires Inv(state)
+    ensures Inv(final)
+    ensures outcome.Some? ==> KindOf(outcome.value) == KTerminal
+    ensures outcome.Some? && !outcome.value.Done? ==> !final.published
+    decreases *
+  {
+    final := state;
+    var events := [e];
+    while |events| > 0
+      invariant Inv(final)
+      decreases *
+    {
+      var ev := events[|events| - 1];
+      events := events[.. |events| - 1];
+      StepInv(final, ev);
+      var r := Step(final, ev);
+      final := r.0;
+      var acts := r.1;
+      for i := 0 to |acts| {
+        var a := acts[i];
+        if KindOf(a) == KTerminal {
+          assert !a.Done? ==> Ends(acts);
+          return final, Some(a);
+        }
+        var p := Perform(c, h, s, a);
+        if p.Got? { events := events + [p.e]; }
+      }
+    }
+    return final, None;
   }
 
   // ---------------------------------------------------------------------------
@@ -603,7 +647,8 @@ module EHBPEvents {
 
   // ---------------------------------------------------------------------------
   // Driver state. After Send with a body, the upload and the response are two
-  // independent lanes: the response may arrive while the body is still going out.
+  // lanes of the state: Run performs the upload first and asks for the head
+  // (ReadHead) once it ended, but Step accepts the head at any time.
 
   /** A chunk the port read, below 2^32 bytes: the compiled runtimes index sequences with 32 bits, so a longer
       one is refused on arrival and the per-frame offsets stay fixed-width. */
@@ -676,18 +721,18 @@ module EHBPEvents {
   /** The placeholder origin of the token-only helpers. */
   const NoOrigin: Origin := Origin("https", "", 443)
 
-  /** The first step of decrypting a response with a token (SPEC 6.2): the real response head fed to
-      ResponseOnly; the pump runs the rest like any exchange. */
-  function DecryptStart(token: Token, status: int, headers: Headers): (State, seq<Action>)
+  /** Decrypting a response with a token (SPEC 6.2): the state and first event Run starts from, the real
+      response head fed to ResponseOnly; Run runs the rest like any exchange. */
+  function DecryptStart(token: Token, status: int, headers: Headers): (State, Event)
   {
-    Step(ResponseOnly(NoOrigin, token), ResponseHead(status, headers, false))
+    (ResponseOnly(NoOrigin, token), ResponseHead(status, headers, false))
   }
 
-  /** The first step of deriving the response keys from a token and nonce: a synthetic 200 carrying the nonce
-      fed to ResponseOnly; the pump stops at Done, where KeysOf reads the material. */
-  function DeriveStart(token: Token, responseNonce: bytes): (State, seq<Action>)
+  /** Deriving the response keys from a token and nonce: the state and first event Run starts from, a synthetic
+      200 carrying the nonce fed to ResponseOnly; Run stops at Done, where KeysOf reads the material. */
+  function DeriveStart(token: Token, responseNonce: bytes): (State, Event)
   {
-    Step(ResponseOnly(NoOrigin, token), ResponseHead(200, [(ResponseNonceHeader, EncodeHex(responseNonce))], false))
+    (ResponseOnly(NoOrigin, token), ResponseHead(200, [(ResponseNonceHeader, EncodeHex(responseNonce))], false))
   }
 
   /** The derived AES key and nonce base once the driver has emitted Done. */
@@ -730,7 +775,7 @@ module EHBPEvents {
   }
 
   /** Holds when r ends the exchange: the last action ends it; a published token is cleared exactly once, by the
-      action just before the last, so the pump has performed the clear when it returns on the last; the token is
+      action just before the last, so Run has performed the clear when it returns on the last; the token is
       unpublished; nothing is emitted. */
   predicate Ending(s: State, r: (State, seq<Action>))
   {
@@ -800,21 +845,22 @@ module EHBPEvents {
     s.(phase := Exchanging(s.phase.upload, rs))
   }
 
-  /** Sends the request in plaintext with no body (SPEC 7.4: a bodyless request is not encrypted). */
+  /** Sends the request in plaintext with no body (SPEC 7.4: a bodyless request is not encrypted) and waits for
+      the head. */
   function SendPlain(s: State): (State, seq<Action>)
   {
-    (s.(phase := Exchanging(NoUpload, AwaitHead(false))), [Send(s.verb, s.url, s.headers, false)])
+    (s.(phase := Exchanging(NoUpload, AwaitHead(false))), [Send(s.verb, s.url, s.headers, false), ReadHead])
   }
 
   /** Holds for the events the upload lane consumes once the exchange is under way: request-body chunks and
       failures, and seal results. */
   predicate ForUpload(e: Event) { ((e.Chunk? || e.StreamFailed?) && e.stream.RequestBody?) || e.AeadSealResult? }
 
-  /** Aborts the upload only, with Write([], Aborted(code)); the response lane goes on. */
+  /** Aborts the upload only, with Write([], Aborted(code)), then waits for the head; the response lane goes on. */
   function AbortUpload(s: State, code: Code): (State, seq<Action>)
     requires s.phase.Exchanging?
   {
-    (WithUpload(s, UpDone), [Write([], Aborted(code))])
+    (WithUpload(s, UpDone), [Write([], Aborted(code)), ReadHead])
   }
 
   // ---------------------------------------------------------------------------
@@ -829,7 +875,7 @@ module EHBPEvents {
     else match s.phase {
       case Idle =>
         if e.Start? then StepStart(s, e)
-        else if e.DiscoverStart? then (s.(phase := DiscAwaitHead), [Send("GET", OriginUrl(s.origin) + KeysPath, [], false)])
+        else if e.DiscoverStart? then (s.(phase := DiscAwaitHead), [Send("GET", OriginUrl(s.origin) + KeysPath, [], false), ReadHead])
         else Unexpected(s)
       case AwaitSession(hasBody) =>
         if !e.SessionBegun? then Unexpected(s)
@@ -914,7 +960,8 @@ module EHBPEvents {
   }
 
   /** The upload lane (what the Go reference calls EncryptingSource.Read): seals one frame per RequestFrameBytes
-      and writes it as it is sealed; an unexpected event here aborts the body, not the exchange. */
+      and writes it as it is sealed, then ReadHead once the upload ended; an unexpected event here aborts the body,
+      not the exchange. */
   function StepUpload(s: State, up: Upload, e: Event): (r: (State, seq<Action>))
     requires s.phase.Exchanging? && up == s.phase.upload
     ensures Contract(s, e, r)
@@ -933,7 +980,7 @@ module EHBPEvents {
           if next < size then
             (WithUpload(bumped, Sealing(plaintext, next, eof)),
              FrameWrites(e.ciphertext, More) + [SealAction(bumped.ctx, Piece(plaintext, next, Min32(size - next, RequestFrameBytes)))])
-          else if eof then (WithUpload(bumped, UpDone), FrameWrites(e.ciphertext, BodyEnd.Last))
+          else if eof then (WithUpload(bumped, UpDone), FrameWrites(e.ciphertext, BodyEnd.Last) + [ReadHead])
           else (WithUpload(bumped, UpReading(0)), FrameWrites(e.ciphertext, More) + [Read(RequestBody)])
       case UpReading(empty) =>
         match e {
@@ -941,7 +988,7 @@ module EHBPEvents {
           case Chunk(RequestBody, data, eof) =>
             if |data| > MaxReadBytes then AbortUpload(s, Transport)
             else if |data| > 0 then (WithUpload(s, Sealing(data, 0, eof)), [SealAction(s.ctx, Piece(data, 0, Min32(|data| as uint32, RequestFrameBytes)))])
-            else if eof then (WithUpload(s, UpDone), [Write([], BodyEnd.Last)])
+            else if eof then (WithUpload(s, UpDone), [Write([], BodyEnd.Last), ReadHead])
             else if empty + 1 == MaxEmptyReads then AbortUpload(s, Transport)
             else (WithUpload(s, UpReading(empty + 1)), [Read(RequestBody)])
           case _ => AbortUpload(s, Transport)
@@ -1812,7 +1859,7 @@ module EHBPEvents {
   }
 
   /** Holds when the step ended the exchange or aborted the upload lane. */
-  ghost predicate Refused(acts: seq<Action>) { Ends(acts) || (|acts| == 1 && acts[0].Write? && acts[0].end.Aborted?) }
+  ghost predicate Refused(acts: seq<Action>) { Ends(acts) || (|acts| == 2 && acts[0].Write? && acts[0].end.Aborted? && acts[1].ReadHead?) }
 
   /** The response context, once the response lane has one. */
   ghost function RespKeys(s: State): Option<Ctx>

@@ -96,6 +96,7 @@ enum Action {
     case aeadSeal(key: Data, nonce: Data, plaintext: Data)
     case aeadOpen(key: Data, nonce: Data, ciphertext: Data)
     case send(verb: String, url: String, headers: Headers, hasBody: Bool)
+    case readHead
     case write(data: Data, end: BodyEnd)
     case read(stream: Stream)
     case close(stream: Stream)
@@ -162,15 +163,16 @@ extension Writer {
         case .aeadSeal(let key, let nonce, let plaintext): u8(6); self.bytes(key); self.bytes(nonce); self.bytes(plaintext)
         case .aeadOpen(let key, let nonce, let ciphertext): u8(7); self.bytes(key); self.bytes(nonce); self.bytes(ciphertext)
         case .send(let verb, let url, let headers, let hasBody): u8(8); self.str(verb); self.str(url); self.headers(headers); self.bool(hasBody)
-        case .write(let data, let end): u8(9); self.bytes(data); self.bodyEnd(end)
-        case .read(let stream): u8(10); self.stream(stream)
-        case .close(let stream): u8(11); self.stream(stream)
-        case .emitPlaintext(let data): u8(12); self.bytes(data)
-        case .passthrough(let status, let headers, let prefix): u8(13); self.int(status); self.headers(headers); self.bytes(prefix)
-        case .done(let status, let headers): u8(14); self.int(status); self.headers(headers)
-        case .finished: u8(15)
-        case .discovered(let publicKey): u8(16); self.bytes(publicKey)
-        case .fail(let code, let message): u8(17); self.code(code); self.str(message)
+        case .readHead: u8(9)
+        case .write(let data, let end): u8(10); self.bytes(data); self.bodyEnd(end)
+        case .read(let stream): u8(11); self.stream(stream)
+        case .close(let stream): u8(12); self.stream(stream)
+        case .emitPlaintext(let data): u8(13); self.bytes(data)
+        case .passthrough(let status, let headers, let prefix): u8(14); self.int(status); self.headers(headers); self.bytes(prefix)
+        case .done(let status, let headers): u8(15); self.int(status); self.headers(headers)
+        case .finished: u8(16)
+        case .discovered(let publicKey): u8(17); self.bytes(publicKey)
+        case .fail(let code, let message): u8(18); self.code(code); self.str(message)
         }
     }
     mutating func sessionStore(_ v: SessionStore) { self.u64(v.generation); self.optionToken(v.token) }
@@ -283,15 +285,16 @@ extension Reader {
         case 6: return .aeadSeal(key: bytes(), nonce: bytes(), plaintext: bytes())
         case 7: return .aeadOpen(key: bytes(), nonce: bytes(), ciphertext: bytes())
         case 8: return .send(verb: str(), url: str(), headers: headers(), hasBody: bool())
-        case 9: return .write(data: bytes(), end: bodyEnd())
-        case 10: return .read(stream: stream())
-        case 11: return .close(stream: stream())
-        case 12: return .emitPlaintext(data: bytes())
-        case 13: return .passthrough(status: int(), headers: headers(), prefix: bytes())
-        case 14: return .done(status: int(), headers: headers())
-        case 15: return .finished
-        case 16: return .discovered(publicKey: bytes())
-        case 17: return .fail(code: code(), message: str())
+        case 9: return .readHead
+        case 10: return .write(data: bytes(), end: bodyEnd())
+        case 11: return .read(stream: stream())
+        case 12: return .close(stream: stream())
+        case 13: return .emitPlaintext(data: bytes())
+        case 14: return .passthrough(status: int(), headers: headers(), prefix: bytes())
+        case 15: return .done(status: int(), headers: headers())
+        case 16: return .finished
+        case 17: return .discovered(publicKey: bytes())
+        case 18: return .fail(code: code(), message: str())
         default: preconditionFailure("core: bad Action tag")
         }
     }
