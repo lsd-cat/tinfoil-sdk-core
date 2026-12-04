@@ -164,6 +164,21 @@ module Verifier {
 
   /** Holds for lowercase hex of even length (3.1.3). */
   predicate IsLowerHex(s: string) { |s| % 2 == 0 && forall i :: 0 <= i < |s| ==> IsLowerHexChar(s[i]) }
+  by method {
+    // One loop over the code points (an input of 4 GiB or more takes the quantifier).
+    if |s| % 2 != 0 { return false; }
+    if |s| >= 0x1_0000_0000 { return forall i :: 0 <= i < |s| ==> IsLowerHexChar(s[i]); }
+    var m: uint32 := |s| as uint32;
+    var i: uint32 := 0;
+    while i < m
+      invariant i <= m && forall k :: 0 <= k < i as nat ==> IsLowerHexChar(s[k])
+    {
+      var x: uint32 := s[i] as uint32;
+      if !(0x30 <= x <= 0x39 || 0x61 <= x <= 0x66) { return false; }
+      i := i + 1;
+    }
+    return true;
+  }
 
   /** The bytes of lowercase hex, when it is one. */
   function LowerHex(s: string): Option<bytes>
@@ -365,11 +380,17 @@ module Verifier {
   {
     if |s| == 0 then None else if s[0] == c then Some(0) else match IndexOf(s[1..], c) { case Some(i) => Some(i + 1) case None => None }
   } by method {
-    for i := 0 to |s|
-      invariant IndexOf(s, c) == match IndexOf(s[i..], c) { case Some(j) => Some(i + j) case None => None }
+    // uint32 indices compile to numbers; an input of 4 GiB or more takes the recursive form.
+    if |s| >= 0x1_0000_0000 { return if |s| == 0 then None else if s[0] == c then Some(0) else match IndexOf(s[1..], c) { case Some(i) => Some(i + 1) case None => None }; }
+    var x: uint32 := c as uint32;
+    var m: uint32 := |s| as uint32;
+    var i: uint32 := 0;
+    while i < m
+      invariant i <= m && IndexOf(s, c) == match IndexOf(s[i..], c) { case Some(j) => Some(i as nat + j) case None => None }
     {
-      if s[i] == c { return Some(i); }
+      if s[i] as uint32 == x { return Some(i as nat); }
       assert s[i..][1..] == s[i + 1..];
+      i := i + 1;
     }
     return None;
   }
@@ -2265,6 +2286,41 @@ module Verifier {
          else match Base64.DecodeStrict(body) { case Some(der) => Blocks(ls[1..], false, "", acc + [der]) case None => None })
       else if IndexOf(l, ':').Some? || StartsWith(l, "-----") then None
       else Blocks(ls[1..], true, body + Sigstore.StripWs(l), acc)
+  }
+  by method {
+    // The lines are scanned in place; a block's body is gathered as pieces and joined once (Concat) at its end.
+    var k, ins, out := 0, inside, acc;
+    var parts: seq<string> := [body];
+    ghost var b := body;
+    assert Jcs.Concat([body]) == body by { assert [body][..0] == []; }
+    assert Jcs.Concat([""]) == "" by { assert [""][..0] == []; }
+    while k < |ls|
+      invariant k <= |ls| && b == Jcs.Concat(parts) && Blocks(ls, inside, body, acc) == Blocks(ls[k..], ins, b, out)
+      decreases |ls| - k
+    {
+      var l := Sigstore.TrimWs(ls[k]);
+      assert ls[k..][1..] == ls[k + 1..];
+      if !ins {
+        if l == "" { parts, b := [""], ""; }
+        else if l == "-----BEGIN CERTIFICATE-----" { ins, parts, b := true, [""], ""; }
+        else { return None; }
+      } else if l == "-----END CERTIFICATE-----" {
+        var text := Jcs.Concat(parts);
+        if text == "" { return None; }
+        var der := Base64.DecodeStrict(text);
+        if der.None? { return None; }
+        out, ins, parts, b := out + [der.value], false, [""], "";
+      } else if IndexOf(l, ':').Some? || StartsWith(l, "-----") {
+        return None;
+      } else {
+        var piece := Sigstore.StripWs(l);
+        assert (parts + [piece])[..|parts|] == parts;
+        parts, b := parts + [piece], b + piece;
+      }
+      k := k + 1;
+    }
+    assert ls[k..] == [];
+    return if ins then None else Some(out);
   }
 
   // ---------------------------------------------------------------------------

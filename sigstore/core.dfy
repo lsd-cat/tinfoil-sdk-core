@@ -243,6 +243,65 @@ module Sigstore {
                }
     }
   }
+  by method {
+    // The literal runs (one slice each) and the escapes (one character each) are gathered as pieces and joined
+    // once at the closing quote, so no run is copied again per escape.
+    var a := new string[1](_ => acc);
+    var n, j, len := 1, i, |acc|;
+    ghost var run := acc;
+    assert Jcs.Concat(a[..1]) == acc by { assert a[..1] == [acc] && [acc][..0] == []; }
+    while true
+      invariant fresh(a) && i <= j <= |s| && 1 <= n <= a.Length
+      invariant run == Jcs.Concat(a[..n]) && |run| == len && len <= MaxString
+      invariant ParseStr(s, i, acc) == ParseStr(s, j, run)
+      decreases |s| - j
+    {
+      var jj := LiteralEnd(s, j);
+      if len + (jj - j) > MaxString { return None; }
+      a := Push(a, n, s[j..jj]);
+      n, run, len := n + 1, run + s[j..jj], len + (jj - j);
+      if jj == |s| { return None; }
+      var c := s[jj];
+      if c == '"' { return Some((Jcs.Concat(a[..n]), jj + 1)); }
+      if c as int < 0x20 || jj + 1 == |s| { return None; }
+      var c2 := s[jj + 1];
+      var one := if c2 == '"' || c2 == '\\' || c2 == '/' then Some([c2]) else if c2 == 'b' then Some([8 as char]) else if c2 == 'f' then Some([12 as char])
+                 else if c2 == 'n' then Some("\n") else if c2 == 'r' then Some("\r") else if c2 == 't' then Some("\t") else None;
+      var ch: string, next: nat;
+      if one.Some? {
+        ch, next := one.value, jj + 2;
+      } else if c2 != 'u' {
+        return None;
+      } else {
+        var cpO := Hex4(s, jj + 2);
+        if cpO.None? { return None; }
+        var cp := cpO.value;
+        if 0xD800 <= cp <= 0xDBFF {
+          var lo := if jj + 8 <= |s| && s[jj + 6] == '\\' && s[jj + 7] == 'u' then Hex4(s, jj + 8) else None;
+          if !(lo.Some? && 0xDC00 <= lo.value <= 0xDFFF) { return None; }
+          ch, next := [(0x10000 + (cp - 0xD800) * 0x400 + (lo.value - 0xDC00)) as char], jj + 12;
+        } else if 0xDC00 <= cp <= 0xDFFF {
+          return None;
+        } else {
+          ch, next := [cp as char], jj + 6;
+        }
+      }
+      if len + |ch| > MaxString { return None; }
+      a := Push(a, n, ch);
+      n, run, len, j := n + 1, run + ch, len + |ch|, next;
+    }
+  }
+
+  // Proof helper for ParseStr: Append with the concatenation of the pieces carried along.
+  method Push(a: array<string>, n: nat, x: string) returns (b: array<string>)
+    requires 1 <= n <= a.Length
+    modifies a
+    ensures n < b.Length && b[..n + 1] == old(a[..n]) + [x] && Jcs.Concat(b[..n + 1]) == Jcs.Concat(old(a[..n])) + x
+    ensures b == a || fresh(b)
+  {
+    b := Append(a, n, x);
+    assert b[..n + 1][..n] == old(a[..n]);
+  }
 
   function ParseVal(s: string, i: nat, depth: nat): (r: Option<(Value, nat)>)
     requires i <= |s|
@@ -259,6 +318,22 @@ module Sigstore {
     else if s[i] == 'f' then Literal(s, i, "false", JBool(false))
     else if s[i] == 'n' then Literal(s, i, "null", JNull)
     else ParseNumber(s, i)
+  }
+  by method {
+    // Dispatch on the code point, which the backends compare without allocating.
+    if i == |s| { return None; }
+    var x: uint32 := s[i] as uint32;
+    if (x == 0x7B || x == 0x5B) && depth >= MaxDepth { return None; }
+    if x == 0x7B { return ParseMembers(s, SkipWs(s, i + 1), depth + 1, [], {}, true); }
+    if x == 0x5B { return ParseItems(s, SkipWs(s, i + 1), depth + 1, [], true); }
+    if x == 0x22 {
+      var r := ParseStr(s, i + 1, []);
+      return if r.None? then None else Some((JString(r.value.0), r.value.1));
+    }
+    if x == 0x74 { return Literal(s, i, "true", JBool(true)); }
+    if x == 0x66 { return Literal(s, i, "false", JBool(false)); }
+    if x == 0x6E { return Literal(s, i, "null", JNull); }
+    return ParseNumber(s, i);
   }
 
   function ItemsFrom(s: string, i: nat, depth: nat, acc: seq<Value>, first: bool): (r: Option<(Value, nat)>)
@@ -529,26 +604,29 @@ module Sigstore {
       total, k := total + |parts[k]|, k + 1;
     }
     assert parts[..|parts|] == parts;
+    // uint32 offsets compile to numbers; an output of 4 GiB or more takes the recursive form.
+    if total >= 0x1_0000_0000 { return if |parts| == 0 then [] else Cat(parts[..|parts| - 1]) + parts[|parts| - 1]; }
     var a := new uint8[total](_ => 0);
-    var n := 0;
+    var n: uint32 := 0;
     k := 0;
     CatPrefix(parts, 0);
     while k < |parts|
-      invariant 0 <= k <= |parts| && a.Length == total && 0 <= n <= total && n == |Cat(parts[..k])| && a[..n] == Cat(parts[..k])
+      invariant 0 <= k <= |parts| && a.Length == total && 0 <= n as nat <= total && n as nat == |Cat(parts[..k])| && a[..n] == Cat(parts[..k])
     {
       CatPrefix(parts, k + 1);
       assert parts[..k + 1][..k] == parts[..k];
       var p := parts[k];
-      var j := 0;
-      while j < |p|
-        invariant 0 <= j <= |p| && n + |p| <= total && a[..n + j] == Cat(parts[..k]) + p[..j]
+      var w: uint32 := |p| as uint32;
+      var j: uint32 := 0;
+      while j < w
+        invariant 0 <= j <= w && n as nat + |p| <= total && a[..n + j] == Cat(parts[..k]) + p[..j]
       {
         a[n + j] := p[j];
         assert p[..j + 1] == p[..j] + [p[j]];
         j := j + 1;
       }
-      assert p[..|p|] == p;
-      n, k := n + |p|, k + 1;
+      assert p[..w] == p;
+      n, k := n + w, k + 1;
     }
     return a[..n];
   }
@@ -1159,11 +1237,17 @@ module Sigstore {
   {
     if |s| == 0 then None else if s[0] == c then Some(0) else match IndexOf(s[1..], c) { case Some(i) => Some(i + 1) case None => None }
   } by method {
-    for i := 0 to |s|
-      invariant IndexOf(s, c) == match IndexOf(s[i..], c) { case Some(j) => Some(i + j) case None => None }
+    // uint32 indices compile to numbers; an input of 4 GiB or more takes the recursive form.
+    if |s| >= 0x1_0000_0000 { return if |s| == 0 then None else if s[0] == c then Some(0) else match IndexOf(s[1..], c) { case Some(i) => Some(i + 1) case None => None }; }
+    var x: uint32 := c as uint32;
+    var m: uint32 := |s| as uint32;
+    var i: uint32 := 0;
+    while i < m
+      invariant i <= m && IndexOf(s, c) == match IndexOf(s[i..], c) { case Some(j) => Some(i as nat + j) case None => None }
     {
-      if s[i] == c { return Some(i); }
+      if s[i] as uint32 == x { return Some(i as nat); }
       assert s[i..][1..] == s[i + 1..];
+      i := i + 1;
     }
     return None;
   }
@@ -1681,19 +1765,77 @@ module Sigstore {
   // SPEC 5.3.5, 5.3.6: the entry body.
 
   // The ASCII bytes of a string that is ASCII; non-ASCII characters become '?', which never equals a body byte.
+  // Compiled as one loop over a preallocated array (an input of 4 GiB or more takes the comprehension).
   function AsciiBytes(s: string): bytes { seq(|s|, i requires 0 <= i < |s| => if s[i] as int < 0x80 then s[i] as int as uint8 else 0x3F) }
+  by method {
+    if |s| >= 0x1_0000_0000 { return seq(|s|, i requires 0 <= i < |s| => if s[i] as int < 0x80 then s[i] as int as uint8 else 0x3F); }
+    var m: uint32 := |s| as uint32;
+    var out := new uint8[|s|];
+    var i: uint32 := 0;
+    while i < m
+      invariant i <= m && forall k :: 0 <= k < i as nat ==> out[k] == AsciiBytes(s)[k]
+    {
+      var x: uint32 := s[i] as uint32;
+      out[i] := if x < 0x80 then x as uint8 else 0x3F;
+      i := i + 1;
+    }
+    assert out[..] == AsciiBytes(s);
+    return out[..];
+  }
 
+  // Compiled as code point comparisons, which the backends do without allocating.
   predicate PemWs(c: char) { c == '\n' || c == '\r' || c == ' ' || c == '\t' }
+  by method {
+    var x: uint32 := c as uint32;
+    return x == 0x0A || x == 0x0D || x == 0x20 || x == 0x09;
+  }
 
   function TrimWs(s: string): string
   {
     if |s| > 0 && PemWs(s[0]) then TrimWs(s[1..]) else if |s| > 0 && PemWs(s[|s| - 1]) then TrimWs(s[..|s| - 1]) else s
   }
 
+  // Compiled as one pass collecting the slices between newlines (an input of 4 GiB or more takes the recursive form).
   function Lines(s: string): seq<string>
     decreases |s|
   {
     match IndexOf(s, '\n') { case None => [s] case Some(i) => [s[..i]] + Lines(s[i + 1..]) }
+  }
+  by method {
+    if |s| >= 0x1_0000_0000 { return match IndexOf(s, '\n') { case None => [s] case Some(i) => [s[..i]] + Lines(s[i + 1..]) }; }
+    var m: uint32 := |s| as uint32;
+    var ls: seq<string> := [];
+    var start: uint32, k: uint32 := 0, 0;
+    while k < m
+      invariant start <= k <= m && Lines(s) == ls + Lines(s[start..])
+      invariant forall t :: start as nat <= t < k as nat ==> s[t] != '\n'
+    {
+      if s[k] as uint32 == 0x0A {
+        IndexOfFirst(s[start..], '\n', (k - start) as nat);
+        assert s[start..][..k - start] == s[start..k] && s[start..][k - start + 1..] == s[k + 1..];
+        ls := ls + [s[start..k]];
+        start := k + 1;
+      }
+      k := k + 1;
+    }
+    IndexOfNone(s[start..], '\n');
+    return ls + [s[start..]];
+  }
+
+  // Proof helper for Lines: the first occurrence of c.
+  lemma IndexOfFirst(x: string, c: char, j: nat)
+    requires j < |x| && x[j] == c && forall t :: 0 <= t < j ==> x[t] != c
+    ensures IndexOf(x, c) == Some(j)
+  {
+    if j > 0 { IndexOfFirst(x[1..], c, j - 1); }
+  }
+
+  // Proof helper for Lines: no occurrence of c.
+  lemma IndexOfNone(x: string, c: char)
+    requires forall t :: 0 <= t < |x| ==> x[t] != c
+    ensures IndexOf(x, c).None?
+  {
+    if |x| > 0 { IndexOfNone(x[1..], c); }
   }
 
   function Filter<T>(xs: seq<T>, keep: T -> bool): seq<T> { if |xs| == 0 then [] else (if keep(xs[0]) then [xs[0]] else []) + Filter(xs[1..], keep) }
