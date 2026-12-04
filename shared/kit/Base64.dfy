@@ -37,6 +37,10 @@ module Kit.Base64 {
     else if v < 62 then ('0' as int + v - 52) as char
     else if v == 62 then '+' else '/'
   }
+  by method {
+    var x: uint32 := v as uint32;
+    return (if x < 26 then 65 + x else if x < 52 then 71 + x else if x < 62 then x - 4 else if x == 62 then 43 else 47) as char;
+  }
 
   /** The six-bit value of a standard-alphabet digit as a byte, 64 for any other character; what the decoder's
       loop reads, one comparison chain per character. */

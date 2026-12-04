@@ -27,6 +27,10 @@ module Kit.Json {
 
   /** Holds for the four whitespace characters of RFC 8259. */
   predicate JsonWs(c: char) { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+  by method {
+    var x: uint32 := c as uint32;
+    return x == 0x20 || x == 0x09 || x == 0x0A || x == 0x0D;
+  }
 
   /** Holds for an ASCII digit. */
   predicate IsDigit(c: char) { '0' <= c <= '9' }
@@ -38,6 +42,18 @@ module Kit.Json {
     decreases |s| - i
   {
     if i < |s| && JsonWs(s[i]) then SkipWs(s, i + 1) else i
+  }
+  by method {
+    // uint32 indices compile to numbers; an input of 4 GiB or more takes the recursive form.
+    if |s| >= 0x1_0000_0000 { return if i < |s| && JsonWs(s[i]) then SkipWs(s, i + 1) else i; }
+    var k: uint32 := i as uint32;
+    var m: uint32 := |s| as uint32;
+    while k < m && JsonWs(s[k])
+      invariant i <= k as nat <= |s| && SkipWs(s, i) == SkipWs(s, k as nat)
+    {
+      k := k + 1;
+    }
+    return k as nat;
   }
 
   /** The index just past the run of digits starting at i. */
@@ -85,15 +101,18 @@ module Kit.Json {
     if i == |s| || s[i] == '"' || s[i] == '\\' || s[i] as int < 0x20 then i else LiteralEnd(s, i + 1)
   }
   by method {
-    var k := i;
-    while k < |s|
-      invariant i <= k <= |s| && LiteralEnd(s, i) == LiteralEnd(s, k)
+    // uint32 indices compile to numbers; an input of 4 GiB or more takes the recursive spec.
+    if |s| >= 0x1_0000_0000 { return if i == |s| || s[i] == '"' || s[i] == '\\' || s[i] as int < 0x20 then i else LiteralEnd(s, i + 1); }
+    var k: uint32 := i as uint32;
+    var m: uint32 := |s| as uint32;
+    while k < m
+      invariant i <= k as nat <= |s| && LiteralEnd(s, i) == LiteralEnd(s, k as nat)
     {
-      var x := s[k] as int;
-      if x == 0x22 || x == 0x5C || x < 0x20 { return k; }
+      var x: uint32 := s[k] as uint32;
+      if x == 0x22 || x == 0x5C || x < 0x20 { return k as nat; }
       k := k + 1;
     }
-    return k;
+    return k as nat;
   }
 
   /** Parses a string body from i (just after the opening quote): the decoded text and the index after the

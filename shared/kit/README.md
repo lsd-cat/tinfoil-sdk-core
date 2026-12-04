@@ -261,6 +261,7 @@ The JSON Canonicalization Scheme (RFC 8785) over Kit.Json.Value.
 | `MaxSafeInteger` | `: nat := 0x20_0000_0000_0000 // 2^53` | 2^53, the first integer Serialize refuses. |
 | `IsCanonicalInt` | `(raw: string)` | Holds for the number texts Serialize accepts: a non-negative integer below 2^53, digits without a leading zero. |
 | `Serialize` | `(v: Value): Option<string>` | The RFC 8785 canonical text of v: members sorted by Less, no whitespace, minimal escapes; None when any number is not IsCanonicalInt (floats are out of scope). |
+| `Emit` | `(v: Value) returns (ok: bool, parts: seq<string>)` | The pieces of Serialize(v): ok when it is Some, and then Concat(parts) is its text. |
 
 **Proofs**
 
@@ -327,9 +328,9 @@ A strict DER reader (ITU-T X.690) over bytes.
 | `ValidArcs` | `(arcs: seq<nat>)` | Holds for an arc list an OID can encode: at least two arcs, the first at most 2, the second below 40 under 0 or 1. |
 | `EncodeRest` | `(arcs: seq<nat>, k: nat): bytes` | The encoding of arcs[k..], one subidentifier each. |
 | `EncodeArcs` | `(arcs: seq<nat>): Option<bytes>` | The DER content of an OID with these arcs; None unless ValidArcs. |
-| `NatString` | `(n: nat): string` | The decimal text of n. |
-| `OidString` | `(arcs: seq<nat>): string` | The dotted form of arcs, "1.3.6.1.4.1.57264.1.8". |
-| `AsciiString` | `(c: bytes): Option<string>` | The content as a string when every byte is ASCII, else None. |
+| `NatString` | `(n: nat): string` | The decimal text of n; compiled as two loops, one counting the digits and one writing them into an array from the right, proved equal to the recursive form (2^32 digits or more take it). |
+| `OidString` | `(arcs: seq<nat>): string` | The dotted form of arcs, "1.3.6.1.4.1.57264.1.8"; compiled as a loop over the arcs. |
+| `AsciiString` | `(c: bytes): Option<string>` | The content as a string when every byte is ASCII, else None; compiled as one loop over a preallocated array that stops at the first non-ASCII byte, proved equal to the comprehension (an input of 4 GiB or more takes it). |
 | `Utf8StringValue` | `(b: bytes, n: Node): Result<string, string>` | The text of a UTF8String node, strictly decoded (Kit.Utf8Strict). |
 | `IsPrintable` | `(c: char)` | Holds for a character of the PrintableString alphabet. |
 | `PrintableStringValue` | `(b: bytes, n: Node): Result<string, string>` | The text of a PrintableString node; every character must be IsPrintable. |
@@ -449,7 +450,12 @@ The anchored identity pattern language.
 | `Reach` | `(p: string, st: seq<bool>, i: nat): bool` | Holds when position i is reachable from a position in st by skipping stars (which match the empty run). |
 | `Closure` | `(p: string, st: seq<bool>): seq<bool>` | The positions reachable from st through stars. |
 | `Advance` | `(p: string, st: seq<bool>, c: char): seq<bool>` | The positions reachable after consuming c from the closed set st. |
-| `Run` | `(p: string, st: seq<bool>, s: string, j: nat): bool` | Holds when s[j..] drives the automaton from st to the end of p; compiled as a loop over two position arrays (the pattern copied to an array once), each step writing Advance then Reach in place, proved equal to the recursive form. |
+| `Run` | `(p: string, st: seq<bool>, s: string, j: nat): bool` | Holds when s[j..] drives the automaton from st to the end of p. |
+| `Compiled` | `= Compiled` | A pattern with its tables, built once by Compile for many MatchesCompiled calls: the code points of p, its double stars (Double), and whether it has at most MaxStars stars. |
+| `Compile` | `(p: string): Compiled` | The tables of p. |
+| `MatchesCompiled` | `(c: Compiled, s: string): bool` | Holds when c.p matches s (Matches); compiled as the automaton loop over c's tables: two position arrays and, per input character, one Step writing Advance then Reach in place, proved equal to Run (a pattern of 2^28 characters or more, or an input of 4 GiB or more, takes the recursive spec). |
+| `Step` | `(c: Compiled, cur: array<bool>, nxt: array<bool>, ch: char)` | One automaton step over the tables: nxt becomes Closure(Advance(cur, ch)). |
+| `Close` | `(c: Compiled, a: array<bool>)` | Closes a in place: a becomes Closure(c.p, a). |
 | `Initial` | `(p: string): seq<bool>` | The state before any input: position 0 only. |
 | `Matches` | `(p: string, s: string): bool` | Holds when p matches all of s: a character matches itself, one star any run without '/', two or more stars any run. |
 

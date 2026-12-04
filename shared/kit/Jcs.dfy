@@ -7,7 +7,8 @@
 // other number makes it None. Bytes to hash come from Utf8Strict.Encode.
 // Nothing recurses per character or per member: Quote and Sort run as array
 // loops over their recursive specifications, Concat as a balanced tree of
-// concatenations; Serialize recurses per nesting level only.
+// concatenations; Serialize gathers the pieces of its text through Emit,
+// recursing per nesting level only, and joins them with one Concat.
 // Proved: Sort yields a sorted permutation (SortSorted).
 // TODO: the parser inversion ParseJson(Serialize(v)) == Some(Canon(v))
 // (idempotence) is tested in shared/kit/tests.dfy on the RFC 8785 examples and a
@@ -236,7 +237,9 @@ module Kit.Jcs {
   // --- The serializer --------------------------------------------------------
 
   /** The RFC 8785 canonical text of v: members sorted by Less, no whitespace, minimal escapes; None when any
-      number is not IsCanonicalInt (floats are out of scope). */
+      number is not IsCanonicalInt (floats are out of scope). Compiled through Emit: the pieces of the text,
+      one per token and per string, gathered once and joined by one Concat, proved equal to the recursive
+      form. */
   function Serialize(v: Value): Option<string>
     decreases v
   {
@@ -257,6 +260,222 @@ module Kit.Jcs {
         var sorted := Sort(seq(|ms|, i requires 0 <= i < |ms| => (ms[i].0, parts[i].value)));
         Some("{" + Join(seq(|sorted|, i requires 0 <= i < |sorted| => Quote(sorted[i].0) + ":" + sorted[i].1), ",") + "}")
       else None
+  }
+  by method {
+    var ok, parts := Emit(v);
+    if !ok { return None; }
+    return Some(Concat(parts));
+  }
+
+  /** The pieces of Serialize(v): ok when it is Some, and then Concat(parts) is its text. */
+  method {:isolate_assertions} Emit(v: Value) returns (ok: bool, parts: seq<string>)
+    ensures ok == Serialize(v).Some?
+    ensures ok ==> Concat(parts) == Serialize(v).value
+    decreases v
+  {
+    hide *;
+    match v
+    case JNull => ok, parts := true, ["null"]; ConcatOne("null"); reveal Serialize;
+    case JBool(x) => ok, parts := true, [if x then "true" else "false"]; ConcatOne(parts[0]); reveal Serialize;
+    case JNumber(raw) => ok, parts := IsCanonicalInt(raw), [raw]; ConcatOne(raw); reveal Serialize;
+    case JString(s) => ok, parts := true, [Quote(s)]; ConcatOne(Quote(s)); reveal Serialize;
+    case JArray(items) =>
+      parts := ["["];
+      ConcatOne("["); JoinNil(",");
+      var i := 0;
+      while i < |items|
+        invariant i <= |items| && forall k :: 0 <= k < i ==> Serialize(items[k]).Some?
+        invariant Concat(parts) == "[" + Join(Texts(items, i), ",")
+      {
+        var okI, sub := Emit(items[i]);
+        if !okI { ok, parts := false, []; ArrayNone(items, i); return; }
+        var sep: seq<string> := if i == 0 then [] else [","];
+        ghost var x := Serialize(items[i]).value;
+        ConcatAppend(parts, sep); ConcatAppend(parts + sep, sub); ConcatNil(); ConcatOne(",");
+        JoinSnoc(Texts(items, i), ",", x);
+        TextsSnoc(items, i);
+        parts := parts + sep + sub;
+        i := i + 1;
+      }
+      ConcatAppend(parts, ["]"]); ConcatOne("]");
+      parts := parts + ["]"];
+      ok := true;
+      ArraySome(items);
+    case JObject(ms) =>
+      var subs: seq<(string, seq<string>)> := [];
+      var i := 0;
+      while i < |ms|
+        invariant i <= |ms| && |subs| == i && forall k :: 0 <= k < i ==> Serialize(ms[k].1).Some? && subs[k].0 == ms[k].0 && Concat(subs[k].1) == Serialize(ms[k].1).value
+      {
+        var okI, sub := Emit(ms[i].1);
+        if !okI { ok, parts := false, []; ObjectNone(ms, i); return; }
+        subs := subs + [(ms[i].0, sub)];
+        i := i + 1;
+      }
+      var sorted := Sort(subs);
+      ghost var st := Map(sorted, Concat);
+      assert MemberTexts(ms) == Map(subs, Concat);
+      SortMap(subs, Concat);
+      parts := ["{"];
+      ConcatOne("{"); JoinNil(",");
+      i := 0;
+      while i < |sorted|
+        invariant i <= |sorted| && Concat(parts) == "{" + Join(Entries(st, i), ",")
+      {
+        var sep: seq<string> := if i == 0 then [] else [","];
+        var head := [Quote(sorted[i].0), ":"];
+        ghost var x := Quote(st[i].0) + ":" + st[i].1;
+        ConcatAppend(parts, sep); ConcatAppend(parts + sep, head); ConcatAppend(parts + sep + head, sorted[i].1); ConcatNil(); ConcatOne(",");
+        assert Concat(head) == Quote(sorted[i].0) + ":" by { assert head == [Quote(sorted[i].0)] + [":"]; ConcatAppend([Quote(sorted[i].0)], [":"]); ConcatOne(":"); ConcatOne(Quote(sorted[i].0)); }
+        JoinSnoc(Entries(st, i), ",", x);
+        EntriesSnoc(st, i);
+        parts := parts + sep + head + sorted[i].1;
+        i := i + 1;
+      }
+      ConcatAppend(parts, ["}"]); ConcatOne("}");
+      parts := parts + ["}"];
+      ok := true;
+      ObjectSome(ms);
+  }
+
+  /** Proof helper for Emit. */
+  lemma ConcatNil()
+    ensures Concat([]) == ""
+  {}
+
+  /** Proof helper for Emit. */
+  lemma JoinNil(sep: string)
+    ensures Join([], sep) == ""
+  {}
+
+  /** Proof helper for Emit: an item without a text makes the array None. */
+  lemma ArrayNone(items: seq<Value>, i: nat)
+    requires i < |items| && Serialize(items[i]).None?
+    ensures Serialize(JArray(items)).None?
+  {
+    assert seq(|items|, k requires 0 <= k < |items| => Serialize(items[k]))[i].None?;
+  }
+
+  /** Proof helper for Emit: the array's text when every item has one. */
+  lemma ArraySome(items: seq<Value>)
+    requires forall k :: 0 <= k < |items| ==> Serialize(items[k]).Some?
+    ensures Serialize(JArray(items)) == Some("[" + Join(Texts(items, |items|), ",") + "]")
+  {
+    var parts := seq(|items|, k requires 0 <= k < |items| => Serialize(items[k]));
+    assert Texts(items, |items|) == seq(|parts|, i requires 0 <= i < |parts| => parts[i].value);
+  }
+
+  /** Proof helper for Emit: the members' names and texts, in input order. */
+  ghost function MemberTexts(ms: seq<(string, Value)>): seq<(string, string)>
+    requires forall k :: 0 <= k < |ms| ==> Serialize(ms[k].1).Some?
+    ensures |MemberTexts(ms)| == |ms| && forall i :: 0 <= i < |ms| ==> MemberTexts(ms)[i] == (ms[i].0, Serialize(ms[i].1).value)
+  {
+    seq(|ms|, i requires 0 <= i < |ms| => (ms[i].0, Serialize(ms[i].1).value))
+  }
+
+  /** Proof helper for Emit: a member without a text makes the object None. */
+  lemma ObjectNone(ms: seq<(string, Value)>, i: nat)
+    requires i < |ms| && Serialize(ms[i].1).None?
+    ensures Serialize(JObject(ms)).None?
+  {
+    assert seq(|ms|, k requires 0 <= k < |ms| => Serialize(ms[k].1))[i].None?;
+  }
+
+  /** Proof helper for Emit: the object's text when every member has one. */
+  lemma ObjectSome(ms: seq<(string, Value)>)
+    requires forall k :: 0 <= k < |ms| ==> Serialize(ms[k].1).Some?
+    ensures var sorted := Sort(MemberTexts(ms)); Serialize(JObject(ms)) == Some("{" + Join(Entries(sorted, |sorted|), ",") + "}")
+  {
+    var parts := seq(|ms|, i requires 0 <= i < |ms| => Serialize(ms[i].1));
+    assert MemberTexts(ms) == seq(|ms|, i requires 0 <= i < |ms| => (ms[i].0, parts[i].value));
+    var sorted := Sort(MemberTexts(ms));
+    assert Entries(sorted, |sorted|) == seq(|sorted|, i requires 0 <= i < |sorted| => Quote(sorted[i].0) + ":" + sorted[i].1);
+  }
+
+  /** Proof helper for Emit: one more item's text. */
+  lemma TextsSnoc(items: seq<Value>, i: nat)
+    requires i < |items| && forall k :: 0 <= k <= i ==> Serialize(items[k]).Some?
+    ensures Texts(items, i + 1) == Texts(items, i) + [Serialize(items[i]).value]
+  {}
+
+  /** Proof helper for Emit: one more member's entry. */
+  lemma EntriesSnoc(ms: seq<(string, string)>, i: nat)
+    requires i < |ms|
+    ensures Entries(ms, i + 1) == Entries(ms, i) + [Quote(ms[i].0) + ":" + ms[i].1]
+  {}
+
+  /** Proof helper for Emit: the texts of the first i items. */
+  ghost function Texts(items: seq<Value>, i: nat): seq<string>
+    requires i <= |items| && forall k :: 0 <= k < i ==> Serialize(items[k]).Some?
+    ensures |Texts(items, i)| == i
+  {
+    seq(i, k requires 0 <= k < i => Serialize(items[k]).value)
+  }
+
+  /** Proof helper for Emit: the first i members as name:text. */
+  ghost function Entries(ms: seq<(string, string)>, i: nat): seq<string>
+    requires i <= |ms|
+    ensures |Entries(ms, i)| == i
+  {
+    seq(i, k requires 0 <= k < i => Quote(ms[k].0) + ":" + ms[k].1)
+  }
+
+  /** Proof helper for Emit. */
+  lemma ConcatOne(x: string)
+    ensures Concat([x]) == x
+  {
+    assert [x][..0] == [];
+  }
+
+  /** Proof helper for Emit: Concat distributes over +. */
+  lemma ConcatAppend(a: seq<string>, b: seq<string>)
+    ensures Concat(a + b) == Concat(a) + Concat(b)
+  {
+    ConcatSplit(a + b, |a|);
+    assert (a + b)[..|a|] == a && (a + b)[|a|..] == b;
+  }
+
+  /** Proof helper for Emit: one more part extends a Join by the separator and the part. */
+  lemma JoinSnoc(ps: seq<string>, sep: string, x: string)
+    ensures Join(ps + [x], sep) == Join(ps, sep) + (if |ps| == 0 then "" else sep) + x
+  {
+    var q := ps + [x];
+    var parts := seq(|q|, i requires 0 <= i < |q| => if i == 0 then q[0] else sep + q[i]);
+    assert parts[..|ps|] == seq(|ps|, i requires 0 <= i < |ps| => if i == 0 then ps[0] else sep + ps[i]);
+    assert Concat(parts) == Concat(parts[..|ps|]) + parts[|ps|];
+  }
+
+  /** Proof helper for Emit: f applied to every member's value. */
+  ghost function Map<T, U>(s: seq<(string, T)>, f: T -> U): seq<(string, U)>
+    ensures |Map(s, f)| == |s| && forall i :: 0 <= i < |s| ==> Map(s, f)[i] == (s[i].0, f(s[i].1))
+  {
+    seq(|s|, i requires 0 <= i < |s| => (s[i].0, f(s[i].1)))
+  }
+
+  /** Proof helper for Emit: Insert compares names only, so it commutes with Map. */
+  lemma InsertMap<T, U>(m: (string, T), s: seq<(string, T)>, f: T -> U)
+    ensures Insert((m.0, f(m.1)), Map(s, f)) == Map(Insert(m, s), f)
+    decreases |s|
+  {
+    if |s| == 0 || !Less(m.0, s[|s| - 1].0) {
+      assert Map(s + [m], f) == Map(s, f) + [(m.0, f(m.1))];
+    } else {
+      InsertMap(m, s[..|s| - 1], f);
+      assert Map(s, f)[..|s| - 1] == Map(s[..|s| - 1], f);
+      assert Map(Insert(m, s[..|s| - 1]) + [s[|s| - 1]], f) == Map(Insert(m, s[..|s| - 1]), f) + [(s[|s| - 1].0, f(s[|s| - 1].1))];
+    }
+  }
+
+  /** Proof helper for Emit: Sort compares names only, so it commutes with Map. */
+  lemma SortMap<T, U>(s: seq<(string, T)>, f: T -> U)
+    ensures Sort(Map(s, f)) == Map(Sort(s), f)
+    decreases |s|
+  {
+    if |s| > 0 {
+      SortMap(s[..|s| - 1], f);
+      assert Map(s, f)[..|s| - 1] == Map(s[..|s| - 1], f);
+      InsertMap(s[|s| - 1], Sort(s[..|s| - 1]), f);
+    }
   }
 
   // ---------------------------------------------------------------------------

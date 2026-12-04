@@ -362,21 +362,74 @@ module Kit.Der {
     if !ValidArcs(arcs) then None else Some(Sub(arcs[0] * 40 + arcs[1]) + EncodeRest(arcs, 2))
   }
 
-  /** The decimal text of n. */
+  /** The decimal text of n; compiled as two loops, one counting the digits and one writing them into an array
+      from the right, proved equal to the recursive form (2^32 digits or more take it). */
   function NatString(n: nat): string
     decreases n
   {
     (if n >= 10 then NatString(n / 10) else "") + [('0' as int + n % 10) as char]
   }
+  by method {
+    var d: nat, t: nat := 1, n;
+    while t >= 10
+      invariant |NatString(n)| == |NatString(t)| + d - 1
+    {
+      t, d := t / 10, d + 1;
+    }
+    if d >= 0x1_0000_0000 { return (if n >= 10 then NatString(n / 10) else "") + [('0' as int + n % 10) as char]; }
+    var a := new char[d];
+    var k: uint32 := d as uint32;
+    t := n;
+    while k > 0
+      invariant k as nat <= d
+      invariant k > 0 ==> |NatString(t)| == k as nat && NatString(n) == NatString(t) + a[k..]
+      invariant k == 0 ==> NatString(n) == a[..]
+    {
+      ghost var pre := if t >= 10 then NatString(t / 10) else "";
+      a[k - 1] := ('0' as int + t % 10) as char;
+      assert NatString(n) == pre + a[k - 1..];
+      t, k := t / 10, k - 1;
+    }
+    return a[..];
+  }
 
-  /** The dotted form of arcs, "1.3.6.1.4.1.57264.1.8". */
+  /** The dotted form of arcs, "1.3.6.1.4.1.57264.1.8"; compiled as a loop over the arcs. */
   function OidString(arcs: seq<nat>): string {
     if |arcs| == 0 then "" else OidString(arcs[..|arcs| - 1]) + (if |arcs| == 1 then "" else ".") + NatString(arcs[|arcs| - 1])
   }
+  by method {
+    var r := "";
+    for k := 0 to |arcs|
+      invariant r == OidString(arcs[..k])
+    {
+      r := r + (if k == 0 then "" else ".") + NatString(arcs[k]);
+      assert arcs[..k + 1][..k] == arcs[..k];
+    }
+    assert arcs[..|arcs|] == arcs;
+    return r;
+  }
 
-  /** The content as a string when every byte is ASCII, else None. */
+  /** The content as a string when every byte is ASCII, else None; compiled as one loop over a preallocated
+      array that stops at the first non-ASCII byte, proved equal to the comprehension (an input of 4 GiB or
+      more takes it). */
   function AsciiString(c: bytes): Option<string> {
     if forall i :: 0 <= i < |c| ==> c[i] < 0x80 then Some(seq(|c|, i requires 0 <= i < |c| => c[i] as char)) else None
+  }
+  by method {
+    if |c| >= 0x1_0000_0000 { return if forall i :: 0 <= i < |c| ==> c[i] < 0x80 then Some(seq(|c|, i requires 0 <= i < |c| => c[i] as char)) else None; }
+    var m: uint32 := |c| as uint32;
+    var a := new char[|c|];
+    var i: uint32 := 0;
+    while i < m
+      invariant i <= m && forall k :: 0 <= k < i as nat ==> c[k] < 0x80 && a[k] == c[k] as char
+    {
+      var b := c[i];
+      if b >= 0x80 { return None; }
+      a[i] := b as char;
+      i := i + 1;
+    }
+    assert a[..] == seq(|c|, i requires 0 <= i < |c| => c[i] as char);
+    return Some(a[..]);
   }
 
   /** The text of a UTF8String node, strictly decoded (Kit.Utf8Strict). */
