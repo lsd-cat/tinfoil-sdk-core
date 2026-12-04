@@ -1,9 +1,9 @@
 // crypto: the native primitives of the JavaScript glue (docs/ports.md
-// section 1), bytes in and bytes out. EHBP's five are awaited by pump.ts in
-// `perform`. The Sigstore and verifier cores call their Crypto traits from
-// methods that build/patch-runtime.py makes asynchronous (asyncify), so the
-// trait methods are WebCrypto too; `sigstoreCrypto` and `verifierCrypto` are
-// the trait objects the shims hand the cores. Only the digest form of ECDSA
+// section 1), bytes in and bytes out. The three cores call their Crypto
+// traits from methods that build/patch-runtime.py makes asynchronous
+// (asyncify), so the trait methods are WebCrypto; `ehbpCrypto`,
+// `sigstoreCrypto` and `verifierCrypto` are the trait objects handed to the
+// cores. Only the digest form of ECDSA
 // stays synchronous, on noble: WebCrypto hashes the message itself.
 //
 // | method             | used by  | library                                          |
@@ -21,7 +21,7 @@
 // | verifyRsaPssSha384 | Verifier | WebCrypto RSA-PSS over the message (async)       |
 import { ed25519, x25519 as curve } from '@noble/curves/ed25519.js';
 import { p256, p384 } from '@noble/curves/nist.js';
-import { type Bytes, EMPTY, Sigstore, core, num } from '../bundle.js';
+import { type BigNumber, type Bytes, EMPTY, Sigstore, core, num } from '../bundle.js';
 import { bytes, seq } from './pump.js';
 
 // crypto: one native call each, bytes in, bytes out. A failure is an empty
@@ -160,6 +160,15 @@ export async function verifyRsaPssSha384(spkiDer: Uint8Array, msg: Uint8Array, s
     return await subtle.verify({ name: 'RSA-PSS', saltLength: 48 }, key, buf(sig), buf(msg));
   } catch { return false; }
 }
+
+/** The EHBP core's Crypto trait object (PerformCrypto in ehbp/events.dfy): one conversion and one binding call per method. */
+export const ehbpCrypto = {
+  X25519(scalar: Bytes, point: Bytes): Bytes { return seq(x25519(bytes(scalar), bytes(point))); },
+  async HmacSha256(key: Bytes, data: Bytes): Promise<Bytes> { return seq(await hmacSha256(bytes(key), bytes(data))); },
+  async AeadSeal(key: Bytes, nonce: Bytes, plaintext: Bytes): Promise<Bytes> { return seq(await aeadSeal(bytes(key), bytes(nonce), bytes(plaintext))); },
+  async AeadOpen(key: Bytes, nonce: Bytes, ciphertext: Bytes): Promise<[boolean, Bytes]> { const [ok, plaintext] = await aeadOpen(bytes(key), bytes(nonce), bytes(ciphertext)); return [ok, seq(plaintext)]; },
+  RandomBytes(length: BigNumber): Bytes { return seq(randomBytes(num(length))); },
+};
 
 /** The Sigstore core's Crypto trait object: one conversion and one binding call per method. */
 export const sigstoreCrypto = {

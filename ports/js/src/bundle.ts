@@ -65,9 +65,9 @@ interface Events {
   SessionApply(store: SessionStore, action: Datatype): SessionStore;
   SelfCheckActions: Seq<Action>;
   SelfCheckJudge(results: Seq<Event>): Seq<Str>;
-  /** Which object performs an action (`is_KCrypto` .. `is_KTerminal`) and the core's dispatch for the Session ones. */
-  KindOf(a: Action): Datatype;
-  PerformSession(s: { BeginSession(): BigNumber; PublishToken(g: BigNumber, s: Bytes, e: Bytes): void; ClearToken(g: BigNumber): void }, a: Action): Datatype;
+  /** The loop over Step and Perform (docs/ports.md section 2) and the crypto dispatch the self-check uses; both asynchronous (asyncify in build/patch-runtime.py), the trait objects are native/crypto.ts, native/http.ts and native/session.ts. */
+  Run(c: unknown, h: unknown, s: unknown, state: State, e: Event): Promise<[State, Option<Action>]>;
+  PerformCrypto(c: unknown, a: Action): Promise<{ is_Got: boolean; dtor_e: Event }>;
   JobAction(j: Job): Action;
   ParseToken(json: Str): [Option<Str>, Option<Str>];
   FormatToken(exportedSecretHex: Str, requestEncHex: Str): Str;

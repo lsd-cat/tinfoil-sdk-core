@@ -1,12 +1,12 @@
 // Locals inside binding bodies are `let`: the checker's JS regex reads an
 // indented `const` as a new declaration and would cut the binding's row.
-import { type Datatype, type State, EMPTY } from '../bundle.js';
+import { type BigNumber, type Bytes, type Datatype, type HeadersSeq, type State, type Str, EMPTY, int } from '../bundle.js';
 import { canStreamUpload, collect, spool } from '../spool.js';
-import { error } from './pump.js';
+import { bytes, error, headerPairs, headerSeq, seq, string } from './pump.js';
 import { type Session } from './session.js';
 
 // http: the only block holding native state. One Http per request or
-// discovery; the bindings are its methods and the pump below drives it. Native
+// discovery; the bindings are its methods and the core's Run drives it. Native
 // policy (redirects, browser spooling, cancellation via the caller's signal in
 // `template`) lives in send.
 
@@ -23,7 +23,9 @@ export class Http {
   private bodyReader?: ReadableStreamDefaultReader<Uint8Array>;
   private pending?: Uint8Array; // the rest of a native chunk beyond ReadChunkBytes
   private respReader?: ReadableStreamDefaultReader<Uint8Array>;
-  handed = false; // the upload lane owns body
+  private head?: Promise<[number, Headers, boolean] | undefined>; // the transaction send started; readHead awaits it
+  private answered = false; // the head arrived (or the transaction failed): writes stop waiting for the stack's pull
+  handed = false; // the transaction owns body
   sendErr?: unknown; respErr?: unknown; bodyErr?: unknown; // native causes behind a Transport failure
   /** Set when the browser spool failed before anything was sent; a replayable body may be retried in memory. */
   spoolFailed = false;
@@ -43,9 +45,20 @@ export class Http {
     if (body) this.frames = new ReadableStream<Uint8Array>({ start: (c) => { this.sink = c; }, pull: () => this.wake?.(), cancel: (reason) => this.dropSink(reason) });
   }
 
-  // http: the four performers over fetch (send, write, read, close), written by hand.
-  /** One transaction; with a body it awaits the response head while the upload lane feeds the frames. A redirect is never followed; a caller's 'error' mode stays. */
-  async send(verb: string, url: string, headers: [string, string][], hasBody: boolean): Promise<[boolean, number, Headers, boolean]> {
+  // http: the five performers over fetch (send, readHead, write, read, close), written by hand.
+  /** Starts one transaction and returns at once: the fetch (streaming the frames, or spooling them first) runs unawaited until readHead. */
+  send(verb: string, url: string, headers: [string, string][], hasBody: boolean): void {
+    this.handed = hasBody;
+    this.head = this.transact(verb, url, headers, hasBody);
+  }
+
+  /** The head of the transaction send started, or undefined once it failed (the cause in sendErr). */
+  readHead(): Promise<[number, Headers, boolean] | undefined> {
+    return this.head ?? Promise.resolve(undefined);
+  }
+
+  /** A redirect is never followed; a caller's 'error' mode stays. */
+  private async transact(verb: string, url: string, headers: [string, string][], hasBody: boolean): Promise<[number, Headers, boolean] | undefined> {
     let init = { ...this.template, method: verb, headers: new Headers(headers), body: null as BodyInit | null, duplex: 'half' } as RequestInit;
     let cleanup: (() => Promise<void>) | undefined;
     try {
@@ -58,36 +71,39 @@ export class Http {
       let response = await this.fetchImpl(request, request.redirect === 'error' ? undefined : { redirect: 'manual' });
       this.response = response;
       // An opaqueredirect hides a 3xx the stack refused to follow; it is reported as one.
-      return [true, response.status, response.headers, response.redirected || response.type === 'opaqueredirect'];
+      return [response.status, response.headers, response.redirected || response.type === 'opaqueredirect'];
     } catch (err) {
       this.sendErr = err;
-      this.dropSink(); // the transport gave up; unblock the upload lane
-      return [false, 0, new Headers(), false];
+      this.dropSink(); // the transport gave up; unblock the writes
+      return undefined;
     } finally {
+      this.answered = true;
+      this.wake?.();
       // Response headers mean the upload finished; a removal failure must neither fail the exchange nor mask an error.
       await cleanup?.().catch(() => {});
     }
   }
 
-  /** Feeds one encrypted chunk; WriteBatchBytes are enqueued at a time and awaited by the stack's pull. Last closes the upload, Aborted errors it with the code; false once the transport is gone. */
-  async write(data: Uint8Array, end: Datatype): Promise<boolean> {
+  /** Feeds one encrypted chunk; WriteBatchBytes are enqueued at a time and awaited by the stack's pull (the backpressure); once the transport is gone the data is dropped. Last closes the upload, Aborted errors it with the code. */
+  async write(data: Uint8Array, end: Datatype): Promise<void> {
     if (data.length > 0) { this.held.push(data); this.heldBytes += data.length; }
-    if (end.is_More) return this.heldBytes < WriteBatchBytes || this.flush();
-    if (!(await this.flush())) return false;
+    if (end.is_More) { if (this.heldBytes >= WriteBatchBytes) await this.flush(); return; }
+    await this.flush();
     let reason = end.is_Aborted ? error(end.dtor_code, 'request body failed', this.bodyErr) : undefined;
     try { if (reason) this.sink?.error(reason); else this.sink?.close(); } catch { /* already gone */ }
     this.closeBody(reason);
-    return true;
   }
 
   /** Enqueues the held writes as one chunk and waits for the stack to pull it; false once the transport is gone. */
   private async flush(): Promise<boolean> {
+    if (this.sinkDead) { this.held = []; this.heldBytes = 0; return false; }
     if (this.heldBytes === 0) return true;
     let chunk = this.held[0];
     if (this.held.length > 1) { chunk = new Uint8Array(this.heldBytes); let at = 0; for (let part of this.held) { chunk.set(part, at); at += part.length; } }
     this.held = []; this.heldBytes = 0;
     try { this.sink!.enqueue(chunk); } catch { this.closeBody(this.sendErr); return false; }
-    if ((this.sink!.desiredSize ?? 1) <= 0) await new Promise<void>((r) => { this.wake = r; });
+    // shortcut: once the head arrived the rest of the upload is buffered unbounded, since a stack (or a mock) that answered early may never pull again; bound it if a streamed upload after an early head matters.
+    if ((this.sink!.desiredSize ?? 1) <= 0 && !this.answered) await new Promise<void>((r) => { this.wake = r; });
     return !this.sinkDead;
   }
 
@@ -129,4 +145,18 @@ export class Http {
   private closeBody(reason?: unknown): void {
     (this.bodyReader ??= this.body?.getReader())?.cancel(reason).catch(() => {});
   }
+
+  // The core's Http (PerformHttp in ehbp/events.dfy): each method converts at the runtime boundary and calls one binding.
+  Send(verb: Str, url: Str, headers: HeadersSeq, hasBody: boolean): void { this.send(string(verb), string(url), headerPairs(headers), hasBody); }
+  async ReadHead(): Promise<[boolean, BigNumber, HeadersSeq, boolean]> {
+    let head = await this.readHead();
+    return head ? [true, int(head[0]), headerSeq(head[1]), head[2]] : [false, int(0), headerSeq(new Headers()), false];
+  }
+  Write(data: Bytes, end: Datatype): Promise<void> { return this.write(bytes(data), end); }
+  async Read(stream: Datatype): Promise<[boolean, Bytes, boolean]> {
+    let [data, eof, ok] = await this.read(stream);
+    return [ok, seq(data), eof];
+  }
+  Close(stream: Datatype): void { this.close(stream); }
+  EmitPlaintext(data: Bytes): void { this.plain.push(bytes(data)); }
 }
