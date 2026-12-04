@@ -184,7 +184,7 @@ async fn request_stream_errors_fail_the_request_and_clear_the_token() {
         Err(std::io::Error::other("request stream failed")),
     ]);
     let sent = client
-        .request("POST", "/secure", &[], Some(Body::stream(body).into()))
+        .request("POST", "/secure", &[], Some(Body::stream(body)))
         .await;
     assert!(sent.is_err());
     assert!(client.session_recovery_token().is_none());
@@ -316,7 +316,7 @@ where
     let (public_key, private_key) = keypair();
     let client = client_at(addr, public_key).await;
     let _ = client
-        .request("POST", "/secure", &[], Some(Body::stream(source).into()))
+        .request("POST", "/secure", &[], Some(Body::stream(source)))
         .await;
     let raw = captured.lock().unwrap().clone();
     (raw, private_key)
