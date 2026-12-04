@@ -181,12 +181,7 @@ let callback: EhbpCallback = { ctx, method, input, len, out, outLen in
     case nil: return 1
     }
     precondition(r.atEnd, "core: trailing bytes")
-    let n = w.data.count
-    let buf = malloc(max(n, 1))!.assumingMemoryBound(to: UInt8.self)
-    w.data.copyBytes(to: buf, count: n)
-    out!.pointee = buf
-    outLen!.pointee = n
-    return 0
+    return handOut(w, out, outLen)
 }
 
 /// Runs `f` off the cooperative pool: the bindings block on the transport.
