@@ -1,13 +1,13 @@
 // The JavaScript API shim over the event-driven EHBP core (ehbp/events.dfy):
-// fetch-shaped calls in, every exchange driven by native/pump.ts, the
-// core's outcome back out as a Response. Every protocol decision is the core's.
-// The surface is docs/ports.md section 3 and nothing else.
-import { type State, EHBPEvents, EMPTY, Event, Option, Token, core, ev, int } from './bundle.js';
-import { Http } from './native/http.js';
-import { bytes, decrypted, feed, headerSeq, originOf, prefixed, seq, str, string, unwrap } from './native/pump.js';
+// fetch-shaped calls in, every exchange one native Http fed to the core's
+// Run, the terminal action back out as a Response. Every protocol decision
+// is the core's. The surface is docs/ports.md section 3 and nothing else.
+import { type Origin, type Result, type State, EHBP, EHBPEvents, EMPTY, Event, Option, Seq, Std_Wrappers, Token, _dafny, core, ev, int } from './bundle.js';
+import { Http, decrypted, headerPairs, headerSeq, prefixed } from './native/http.js';
+import { ehbpCrypto } from './native/crypto.js';
 import { Session } from './native/session.js';
 import { canStreamUpload } from './spool.js';
-import { InvalidInputError } from './errors.js';
+import { InvalidInputError, unwrap } from './errors.js';
 import type { SessionRecoveryToken } from './core.js';
 import { forwardedRequestInit } from './request-options.js';
 
@@ -44,10 +44,10 @@ function divert(input: RequestInfo | URL, init: RequestInit | undefined, hasInit
 /** Decrypts a response from a SessionRecoveryToken alone (SPEC 6.2); exported through `core` for conformance and tests. */
 export async function decryptWithToken(response: Response, token: SessionRecoveryToken): Promise<Response> {
   const { Phase, Upload, Response: Resp } = EHBPEvents;
-  const s = ev.Initial(unwrap(core.MakeOrigin(str('https'), str('localhost'), Option.create_None(), false)), seq(EMPTY)); // the response lane never reads the origin
+  const s = ev.Initial(unwrap(core.MakeOrigin(Seq.UnicodeFromString('https'), Seq.UnicodeFromString('localhost'), Option.create_None(), false)), new _dafny.Bytes(EMPTY)); // the response lane never reads the origin
   const state: State = EHBPEvents.State.create_State(Phase.create_Exchanging(Upload.create_NoUpload(), Resp.create_AwaitHead(true)),
     s.dtor_origin, s.dtor_publicKey, s.dtor_verb, s.dtor_url, s.dtor_headers, s.dtor_generation, false,
-    Token.create_Token(seq(token.exportedSecret), seq(token.requestEnc)), s.dtor_ctx);
+    Token.create_Token(new _dafny.Bytes(token.exportedSecret), new _dafny.Bytes(token.requestEnc)), s.dtor_ctx);
   const x = new Http(state, new Session(), null!, {}, null); // nothing is sent
   x.response = response;
   return outcome(x, Event.create_ResponseHead(int(response.status), headerSeq(response.headers), false));
@@ -60,15 +60,23 @@ export type ResolvedKeys = { config: Uint8Array } | { publicKey: Uint8Array };
 /** `keys` for Transport.create: `discover` fetches `/.well-known/hpke-keys` (SPEC 3.1). */
 export type KeySource = ResolvedKeys | { discover: true };
 
-/** The native Response for an outcome: the stack's own when its body is untouched, else a rebuilt one over the exchange. */
+/** The parsed parts of a URL for MakeOrigin; a URL the platform cannot parse is InvalidInput. */
+function originOf(url: string, base?: string): Result<Origin> {
+  let u: URL;
+  try { u = new URL(url, base); } catch { return Std_Wrappers.Result.create_Failure(EHBP.Fault.create_Fault(EHBP.Code.create_InvalidInput(), Seq.UnicodeFromString(`invalid URL: ${url}`))); }
+  return core.MakeOrigin(Seq.UnicodeFromString(u.protocol.slice(0, -1)), Seq.UnicodeFromString(u.hostname), u.port ? Option.create_Some(int(Number(u.port))) : Option.create_None(), Boolean(u.username || u.password));
+}
+
+/** The native Response for the terminal action of `first`: the stack's own when its body is untouched, else a rebuilt one over the exchange. */
 async function outcome(x: Http, first: Event): Promise<Response> {
-  await feed(x, first);
-  if (x.failure) throw x.failure;
+  const a = await x.feed(first);
   const native = x.response!;
   const init = { status: native.status, statusText: native.statusText };
-  if (x.passthrough && x.prefix.length === 0) return native;
-  if (x.passthrough) return new Response(prefixed(x), { ...init, headers: native.headers });
-  if (x.done) return new Response(decrypted(x), { ...init, headers: x.headers });
+  if (a?.is_Passthrough) {
+    const prefix = a.dtor_prefix.toBytes();
+    return prefix.length === 0 ? native : new Response(prefixed(x, prefix), { ...init, headers: native.headers });
+  }
+  if (a?.is_Done) return new Response(decrypted(x), { ...init, headers: new Headers(headerPairs(a.dtor_headers)) });
   throw new Error('exchange ended without an outcome');
 }
 
@@ -76,10 +84,9 @@ async function outcome(x: Http, first: Event): Promise<Response> {
 
 /** The same discovery Transport.create runs (SPEC 3.1), for callers that cache keys: the server's 32-byte public key. */
 export async function discover(server: string, options: TransportOptions = {}): Promise<Uint8Array> {
-  const x = new Http(ev.Initial(unwrap(originOf(server)), seq(EMPTY)), new Session(), fetchOf(options), { ...options.discoverInit }, null);
-  await feed(x, Event.create_DiscoverStart());
-  if (x.failure) throw x.failure;
-  return x.publicKey!;
+  const x = new Http(ev.Initial(unwrap(originOf(server)), new _dafny.Bytes(EMPTY)), new Session(), fetchOf(options), { ...options.discoverInit }, null);
+  const a = await x.feed(Event.create_DiscoverStart());
+  return a!.dtor_publicKey.toBytes();
 }
 
 export class Transport {
@@ -92,7 +99,7 @@ export class Transport {
   constructor(server: string, keys: ResolvedKeys, options: TransportOptions = {}) {
     this.fetchImpl = fetchOf(options);
     this.origin = unwrap(originOf(server));
-    this.publicKey = 'config' in keys ? bytes(unwrap(core.ParseConfig(seq(keys.config)))) : bytes(unwrap(core.CheckPublicKey(seq(keys.publicKey))));
+    this.publicKey = 'config' in keys ? unwrap(core.ParseConfig(new _dafny.Bytes(keys.config))).toBytes() : unwrap(core.CheckPublicKey(new _dafny.Bytes(keys.publicKey))).toBytes();
   }
 
   /** The constructor path for every key source; `{ discover: true }` fetches the server's key configuration first. */
@@ -105,7 +112,7 @@ export class Transport {
   /** The token of the exchange in flight (SPEC 6), or undefined. */
   sessionRecoveryToken(): SessionRecoveryToken | undefined {
     const t = this.session.token();
-    return t && { exportedSecret: bytes(t.dtor_exportedSecret), requestEnc: bytes(t.dtor_requestEnc) };
+    return t && { exportedSecret: t.dtor_exportedSecret.toBytes(), requestEnc: t.dtor_requestEnc.toBytes() };
   }
 
   // request: the one entry point with fetch() semantics; the verbs are one-line wrappers.
@@ -124,17 +131,17 @@ export class Transport {
     // The URL and headers exactly as fetch() would combine them, validated by the
     // core before the platform Request constructor can reject credentials uncoded
     // or a caller-supplied stream is touched.
-    const u = new URL(inputUrl, string(core.OriginUrl(this.origin)));
+    const u = new URL(inputUrl, core.OriginUrl(this.origin).toVerbatimString(false));
     const headers = init?.headers !== undefined ? new Headers(init.headers) : input instanceof Request ? input.headers : new Headers();
     unwrap(core.ValidateRequest(this.origin, originOf(u.href), headerSeq(headers)));
     const normalized = new Request(input, init);
     const template = forwardedRequestInit(normalized);
     // Firefox does not expose Request.body even when payload bytes are present; buffer there.
     const source = diverted ?? normalized.body ?? new Blob([await normalized.arrayBuffer()]).stream();
-    const start = Event.create_Start(str(normalized.method), str(u.href), str(u.protocol.slice(0, -1)), str(u.hostname),
+    const start = Event.create_Start(Seq.UnicodeFromString(normalized.method), Seq.UnicodeFromString(u.href), Seq.UnicodeFromString(u.protocol.slice(0, -1)), Seq.UnicodeFromString(u.hostname),
       int(u.port ? Number(u.port) : 0), u.port !== '', Boolean(u.username || u.password), headerSeq(normalized.headers), true);
     const exchange = (body: ReadableStream<Uint8Array> | Blob, memoryOnly = false) =>
-      new Http(ev.Initial(this.origin, seq(this.publicKey)), this.session, this.fetchImpl, template,
+      new Http(ev.Initial(this.origin, new _dafny.Bytes(this.publicKey)), this.session, this.fetchImpl, template,
         body instanceof Blob ? body.stream() : body, body instanceof Blob ? body.size : undefined, memoryOnly);
     const x = exchange(source);
     try {
@@ -153,4 +160,8 @@ export class Transport {
 }
 
 // selfCheck: the core's primitive vectors through this port's crypto.
-export { selfCheck } from './native/pump.js';
+
+/** The core's self-check through this port's crypto: the failed checks, empty on pass. */
+export async function selfCheck(): Promise<string[]> {
+  return Array.from(await ev.SelfCheck(ehbpCrypto), (s) => s.toVerbatimString(false));
+}

@@ -1,14 +1,18 @@
 // Locals inside binding bodies are `let`: the checker's JS regex reads an
 // indented `const` as a new declaration and would cut the binding's row.
-import { type BigNumber, type Bytes, type Datatype, type HeadersSeq, type State, type Str, EMPTY, int } from '../bundle.js';
+import { type Action, type BigNumber, type Bytes, type Datatype, type HeadersSeq, type State, type Str, EMPTY, Event, Seq, Stream, Tuple, _dafny, ev, int } from '../bundle.js';
+import { error } from '../errors.js';
 import { canStreamUpload, collect, spool } from '../spool.js';
-import { bytes, error, headerPairs, headerSeq, seq, string } from './pump.js';
+import { ehbpCrypto } from './crypto.js';
 import { type Session } from './session.js';
 
 // http: the only block holding native state. One Http per request or
-// discovery; the bindings are its methods and the core's Run drives it. Native
-// policy (redirects, browser spooling, cancellation via the caller's signal in
-// `template`) lives in send.
+// discovery; the bindings are its methods and the core's Run drives it
+// (`feed`, docs/ports.md section 2; the bundle's Run is asynchronous, the
+// asyncify pass of build/patch-runtime.py). Native policy (redirects,
+// browser spooling, cancellation via the caller's signal in `template`)
+// lives in send. Then the bodies handed to the caller and the header
+// conversions, the only ones the runtime lacks.
 
 const ReadChunkBytes = 64 << 10;
 const WriteBatchBytes = 64 << 10; // frames are batched, as Go's bufio: a frame header rides with its ciphertext
@@ -30,11 +34,8 @@ export class Http {
   /** Set when the browser spool failed before anything was sent; a replayable body may be retried in memory. */
   spoolFailed = false;
 
-  // The outcome, written by the terminal actions and read by the shim.
   response?: Response; // the native response, every field the stack set
-  failure?: Error;
-  passthrough = false; done = false; finished = false;
-  prefix = EMPTY; publicKey?: Uint8Array; headers?: Headers;
+  failure?: Error; // the Fail feed threw: the reason the response body is cancelled with
   plain: Uint8Array[] = []; // EmitPlaintext since the last Read
 
   /** Binds a core state to the native pieces: fetchImpl performs one transaction from template; body is the caller's body or null. */
@@ -43,6 +44,17 @@ export class Http {
     private readonly body: ReadableStream<Uint8Array> | null, private readonly bodySize?: number, private readonly memoryOnly = false,
   ) {
     if (body) this.frames = new ReadableStream<Uint8Array>({ start: (c) => { this.sink = c; }, pull: () => this.wake?.(), cancel: (reason) => this.dropSink(reason) });
+  }
+
+  /** Runs the core's Run on one caller event (Start, DiscoverStart, CallerRead or CallerClose): the terminal action it reached, if any, read through its accessors; a Fail is thrown instead. */
+  async feed(e: Event): Promise<Action | undefined> {
+    let [state, outcome] = await ev.Run(ehbpCrypto, this, this.session, this.state, e);
+    this.state = state;
+    if (!this.handed) this.close(Stream.create_RequestBody()); // the core never asked for it
+    if (outcome.is_None) return undefined;
+    let a: Action = outcome.dtor_value;
+    if (a.is_Fail) throw (this.failure = error(a.dtor_code, a.dtor_message.toVerbatimString(false), this.sendErr ?? this.respErr ?? this.bodyErr));
+    return a;
   }
 
   // http: the five performers over fetch (send, readHead, write, read, close), written by hand.
@@ -147,16 +159,61 @@ export class Http {
   }
 
   // The core's Http (PerformHttp in ehbp/events.dfy): each method converts at the runtime boundary and calls one binding.
-  Send(verb: Str, url: Str, headers: HeadersSeq, hasBody: boolean): void { this.send(string(verb), string(url), headerPairs(headers), hasBody); }
+  Send(verb: Str, url: Str, headers: HeadersSeq, hasBody: boolean): void { this.send(verb.toVerbatimString(false), url.toVerbatimString(false), headerPairs(headers), hasBody); }
   async ReadHead(): Promise<[boolean, BigNumber, HeadersSeq, boolean]> {
     let head = await this.readHead();
     return head ? [true, int(head[0]), headerSeq(head[1]), head[2]] : [false, int(0), headerSeq(new Headers()), false];
   }
-  Write(data: Bytes, end: Datatype): Promise<void> { return this.write(bytes(data), end); }
+  Write(data: Bytes, end: Datatype): Promise<void> { return this.write(data.toBytes(), end); }
   async Read(stream: Datatype): Promise<[boolean, Bytes, boolean]> {
     let [data, eof, ok] = await this.read(stream);
-    return [ok, seq(data), eof];
+    return [ok, new _dafny.Bytes(data), eof];
   }
   Close(stream: Datatype): void { this.close(stream); }
-  EmitPlaintext(data: Bytes): void { this.plain.push(bytes(data)); }
+  EmitPlaintext(data: Bytes): void { this.plain.push(data.toBytes()); }
+}
+
+/** A pass-through body: the bytes the core read ahead, then the rest of the native body. */
+export function prefixed(x: Http, prefix: Uint8Array): ReadableStream<Uint8Array> {
+  let ahead: Uint8Array | undefined = prefix;
+  return new ReadableStream<Uint8Array>({
+    async pull(c) {
+      if (ahead) { c.enqueue(ahead); ahead = undefined; return; }
+      let [chunk, eof, ok] = await x.read(Stream.create_ResponseBody());
+      if (!ok) return c.error(new Error('response body failed'));
+      if (chunk.length > 0) c.enqueue(chunk);
+      if (eof) c.close();
+    },
+    cancel: () => x.close(Stream.create_ResponseBody()),
+  });
+}
+
+/** The decrypted body after Done: each pull drives the core with CallerRead until it emits plaintext, finishes or fails; cancel releases it. */
+export function decrypted(x: Http): ReadableStream<Uint8Array> {
+  let release = () => x.feed(Event.create_CallerClose()).then(() => {}, () => {});
+  return new ReadableStream<Uint8Array>({
+    async pull(c) {
+      let a: Action | undefined;
+      try { a = await x.feed(Event.create_CallerRead()); } catch (err) {
+        c.error(err);
+        return release(); // an errored stream is never cancelled by its consumer: release the native body now
+      }
+      for (let chunk of x.plain.splice(0)) c.enqueue(chunk);
+      if (a?.is_Finished) c.close();
+    },
+    cancel: release,
+  });
+}
+
+// conversions: headers, the one shape the runtime lacks (bytes and strings are its own: `new _dafny.Bytes`, `toBytes`, `Seq.UnicodeFromString`, `toVerbatimString`).
+
+/** Native headers to the core's seq<(string, string)>, one entry per value. */
+export function headerSeq(h: Headers): HeadersSeq {
+  let s = new Seq<[Str, Str]>();
+  for (let [name, value] of h) s.push(Tuple.of(Seq.UnicodeFromString(name), Seq.UnicodeFromString(value)) as [Str, Str]);
+  return s;
+}
+/** The core's header list back to name/value pairs (a `Headers` init). */
+export function headerPairs(s: HeadersSeq): [string, string][] {
+  return Array.from(s, ([name, value]) => [name.toVerbatimString(false), value.toVerbatimString(false)]);
 }

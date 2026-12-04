@@ -22,6 +22,9 @@ Running it twice is a no-op.
       the seq<uint8> the port builds from native bytes: a slice is a view, a
       concatenation of two Bytes is one typed array, and the boundary copy is
       a memcpy. Seq.update copies a Bytes before writing (a view aliases).
+      toBytes is the port's way out: a view of a Bytes (the core never writes
+      a sequence, so a caller must not mutate it while the core may hold it),
+      a copy of a boxed Seq.
       asyncify: the Sigstore and Verifier cores reach their Crypto trait
       (WebCrypto, asynchronous) and EHBPEvents its three traits (fetch and
       WebCrypto) only through Dafny methods, so every static member of those
@@ -153,6 +156,11 @@ BigNumber.config({ MODULO_MODE: BigNumber.EUCLID })
       const s = Number(start), r = new Seq(Number(end) - s);
       for (let i = 0; i < r.length; i++) r[i] = this[s + i];
       return r;
+    }
+    toBytes() {
+      const b = new Uint8Array(this.length);
+      for (let i = 0; i < b.length; i++) b[i] = this[i];
+      return b;
     }""",
     ),
     (
@@ -169,6 +177,9 @@ BigNumber.config({ MODULO_MODE: BigNumber.EUCLID })
     }
     slice(start = 0, end = this.length) {
       return this.subarray(Number(start), Number(end));
+    }
+    toBytes() {
+      return new Uint8Array(this.buffer, this.byteOffset, this.length);
     }
     toString() {
       return "[" + arrayElementsToString(this) + "]";

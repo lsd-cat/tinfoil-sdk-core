@@ -5,13 +5,12 @@ import { it } from 'node:test';
 import assert from 'node:assert';
 // @ts-expect-error the generated CommonJS module has no declarations.
 import gen from '../gen/ehbp.cjs';
-import { seq } from '../native/pump.js';
 
 it('generated printers redact secrets', () => {
-  const { EHBP, EHBPEvents, Std_Wrappers } = gen;
-  const secret = seq(new Uint8Array(32).fill(0xab));
+  const { EHBP, EHBPEvents, Std_Wrappers, _dafny } = gen;
+  const secret = new _dafny.Bytes(new Uint8Array(32).fill(0xab));
   const token = EHBP.Token.create_Token(secret, secret);
-  const ctx = EHBPEvents.Ctx.create_Ctx(secret, seq(new Uint8Array(12)), secret, 0);
+  const ctx = EHBPEvents.Ctx.create_Ctx(secret, new _dafny.Bytes(new Uint8Array(12)), secret, 0);
   const store = EHBPEvents.SessionStore.create_SessionStore(1, Std_Wrappers.Option.create_Some(token));
   for (const value of [token, ctx, store, EHBPEvents.Action.create_PublishToken(1, secret, secret)]) {
     const rendered = String(value);

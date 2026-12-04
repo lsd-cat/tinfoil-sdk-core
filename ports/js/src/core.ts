@@ -3,10 +3,9 @@
 // hex, nonce, key derivation, and decrypting a response from a token. Not
 // public API; nothing an application needs lives here. The pure members are
 // rendered by conformance/tools/gen_core.py.
-import { type BigNumber, type Job, EHBP, Token, core as pure, ev, hkdf, int, kit, kitHex } from './bundle.js';
+import { type BigNumber, type Job, EHBP, Seq, Token, _dafny, core as pure, ev, hkdf, int, kit, kitHex } from './bundle.js';
 import { hmacSha256 } from './native/crypto.js';
-import { bytes, error, seq, str, string, unwrap } from './native/pump.js';
-import { InvalidInputError } from './errors.js';
+import { InvalidInputError, error, unwrap } from './errors.js';
 import { decryptWithToken } from './client.js';
 
 /** `n` as the core's uint64; the typed ports reject anything else at compile time, so this is the one place a range check lives. */
@@ -25,9 +24,9 @@ export interface SessionRecoveryToken {
 async function job(j: Job): Promise<Uint8Array> {
   for (;;) {
     const a = ev.JobAction(j);
-    const out = hkdf.JobStep(j, seq(await hmacSha256(bytes(a.dtor_key), bytes(a.dtor_data))));
-    if (out.is_Output) return bytes(out.dtor_data);
-    if (out.is_JobFailed) throw error(EHBP.Code.create_HpkeSetupFailed(), string(out.dtor_message));
+    const out = hkdf.JobStep(j, new _dafny.Bytes(await hmacSha256(a.dtor_key.toBytes(), a.dtor_data.toBytes())));
+    if (out.is_Output) return out.dtor_data.toBytes();
+    if (out.is_JobFailed) throw error(EHBP.Code.create_HpkeSetupFailed(), out.dtor_message.toVerbatimString(false));
     j = out.dtor_job;
   }
 }
@@ -37,46 +36,46 @@ export const core = {
   // core: the pure helpers over the core, bytes and strings in and out (docs/ports.md section 3).
   /** The public key of the first key configuration in `config` (RFC 9458, SPEC 3.2). */
   parseConfig(config: Uint8Array): Uint8Array {
-    return bytes(unwrap(pure.ParseConfig(seq(config))));
+    return unwrap(pure.ParseConfig(new _dafny.Bytes(config))).toBytes();
   },
   /** The RFC 9458 key configuration for `publicKey` under the pinned suite; the key id is opaque and always 0. */
   marshalConfig(publicKey: Uint8Array): Uint8Array {
-    return bytes(unwrap(pure.MarshalConfig(seq(publicKey))));
+    return unwrap(pure.MarshalConfig(new _dafny.Bytes(publicKey))).toBytes();
   },
   /** `publicKey` itself once the core has checked its length. */
   checkPublicKey(publicKey: Uint8Array): Uint8Array {
-    return bytes(unwrap(pure.CheckPublicKey(seq(publicKey))));
+    return unwrap(pure.CheckPublicKey(new _dafny.Bytes(publicKey))).toBytes();
   },
   /** `nonceBase` XOR `seqNo`, big-endian in the last 8 bytes (SPEC 4.4). */
   nonceFor(nonceBase: Uint8Array, seqNo: bigint | number): Uint8Array {
-    return bytes(unwrap(pure.NonceFor(seq(nonceBase), uint64(seqNo))));
+    return unwrap(pure.NonceFor(new _dafny.Bytes(nonceBase), uint64(seqNo))).toBytes();
   },
   /** Lowercase hex. */
   encodeHex(data: Uint8Array): string {
-    return string(kitHex.EncodeHex(seq(data)));
+    return kitHex.EncodeHex(new _dafny.Bytes(data)).toVerbatimString(false);
   },
   /** Strict hex decoding; none on any malformation. */
   decodeHex(hex: string): Uint8Array | undefined {
-    let o = kitHex.DecodeHex(str(hex));
-    return o.is_Some ? bytes(o.dtor_value) : undefined;
+    let o = kitHex.DecodeHex(Seq.UnicodeFromString(hex));
+    return o.is_Some ? o.dtor_value.toBytes() : undefined;
   },
   /** The SPEC 6.1.1 JSON form of a token from its two hex fields. */
   formatToken(exportedSecretHex: string, requestEncHex: string): string {
-    return string(ev.FormatToken(str(exportedSecretHex), str(requestEncHex)));
+    return ev.FormatToken(Seq.UnicodeFromString(exportedSecretHex), Seq.UnicodeFromString(requestEncHex)).toVerbatimString(false);
   },
   /** The token of a SPEC 6.1.1 JSON document; any malformation is INVALID_TOKEN. */
   parseToken(json: string): SessionRecoveryToken {
-    let t = unwrap(pure.ValidateTokenFields(...ev.ParseToken(str(json))));
-    return { exportedSecret: bytes(t.dtor_exportedSecret), requestEnc: bytes(t.dtor_requestEnc) };
+    let t = unwrap(pure.ValidateTokenFields(...ev.ParseToken(Seq.UnicodeFromString(json))));
+    return { exportedSecret: t.dtor_exportedSecret.toBytes(), requestEnc: t.dtor_requestEnc.toBytes() };
   },
   // core:end
   /** Response key derivation (SPEC 4.4), the core's HKDF jobs as its response lane runs them. */
   async deriveKeys(exportedSecret: Uint8Array, requestEnc: Uint8Array, responseNonce: Uint8Array): Promise<{ key: Uint8Array; nonceBase: Uint8Array }> {
-    if (!pure.ValidToken(Token.create_Token(seq(exportedSecret), seq(requestEnc)))) throw new InvalidInputError('token fields must be 32 bytes');
+    if (!pure.ValidToken(Token.create_Token(new _dafny.Bytes(exportedSecret), new _dafny.Bytes(requestEnc)))) throw new InvalidInputError('token fields must be 32 bytes');
     if (responseNonce.length !== pure.ResponseNonceLength.toNumber()) throw new InvalidInputError('response nonce must be 32 bytes');
-    const prk = await job(hkdf.Extract(seq(new Uint8Array([...requestEnc, ...responseNonce])), seq(exportedSecret)));
-    const key = await job(hkdf.Expand(seq(prk), kit.Ascii(pure.ResponseKeyLabel), pure.KeyLength));
-    const nonceBase = await job(hkdf.Expand(seq(prk), kit.Ascii(pure.ResponseNonceLabel), pure.NonceLength));
+    const prk = await job(hkdf.Extract(new _dafny.Bytes(new Uint8Array([...requestEnc, ...responseNonce])), new _dafny.Bytes(exportedSecret)));
+    const key = await job(hkdf.Expand(new _dafny.Bytes(prk), kit.Ascii(pure.ResponseKeyLabel), pure.KeyLength));
+    const nonceBase = await job(hkdf.Expand(new _dafny.Bytes(prk), kit.Ascii(pure.ResponseNonceLabel), pure.NonceLength));
     return { key, nonceBase };
   },
   decryptWithToken,

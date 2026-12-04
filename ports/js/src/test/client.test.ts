@@ -6,7 +6,7 @@ import { describe, it, before } from 'node:test';
 import assert from 'node:assert';
 import { Transport, InvalidInputError, UnexpectedRedirectError, PROTOCOL, Code, EhbpError, codeOf, core } from '../index.js';
 import { core as pure } from '../bundle.js';
-import { code, error } from '../native/pump.js';
+import { code, error } from '../errors.js';
 import { setSpoolThresholdForTests } from '../spool.js';
 import { type Key } from 'hpke';
 import { serverKeys, encryptedResponse, openFrames, hex, buf } from './support.js';

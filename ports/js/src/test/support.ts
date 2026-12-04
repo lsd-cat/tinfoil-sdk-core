@@ -6,12 +6,11 @@ import { CipherSuite, KDF_HKDF_SHA256, AEAD_AES_256_GCM, type Key } from 'hpke';
 import { KEM_DHKEM_X25519_HKDF_SHA256 } from '@panva/hpke-noble';
 import { PROTOCOL, core } from '../index.js';
 import { core as pure } from '../bundle.js';
-import { string } from '../native/pump.js';
 
 const suite = new CipherSuite(KEM_DHKEM_X25519_HKDF_SHA256, KDF_HKDF_SHA256, AEAD_AES_256_GCM);
 const ascii = (s: string) => new TextEncoder().encode(s);
-const INFO = ascii(string(pure.HpkeRequestInfo));
-const EXPORT_LABEL = ascii(string(pure.ExportLabel));
+const INFO = ascii(pure.HpkeRequestInfo.toVerbatimString(false));
+const EXPORT_LABEL = ascii(pure.ExportLabel.toVerbatimString(false));
 export const NONCE_LENGTH = pure.ResponseNonceLength.toNumber();
 
 export const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');

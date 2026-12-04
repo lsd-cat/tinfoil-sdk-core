@@ -21,8 +21,7 @@
 // | verifyRsaPssSha384 | Verifier | WebCrypto RSA-PSS over the message (async)       |
 import { ed25519, x25519 as curve } from '@noble/curves/ed25519.js';
 import { p256, p384 } from '@noble/curves/nist.js';
-import { type BigNumber, type Bytes, EMPTY, Sigstore, core, num } from '../bundle.js';
-import { bytes, seq } from './pump.js';
+import { type BigNumber, type Bytes, EMPTY, Sigstore, _dafny, core, num } from '../bundle.js';
 
 // crypto: one native call each, bytes in, bytes out. A failure is an empty
 // result (or ok false for aeadOpen), which the core rejects by length.
@@ -109,7 +108,7 @@ function rawSig(sig: Uint8Array, n: number): Uint8Array | undefined {
 
 /** The curve of an EC SPKI as the core parses it: its WebCrypto name and coordinate size. */
 function curveOf(spkiDer: Uint8Array): { name: 'P-256' | 'P-384'; n: number } | undefined {
-  const k = Sigstore.__default.ParseSpki(seq(spkiDer));
+  const k = Sigstore.__default.ParseSpki(new _dafny.Bytes(spkiDer));
   if (!k.is_Ok) return undefined;
   return k.dtor_value.dtor_kind.is_P256 ? { name: 'P-256', n: 32 } : k.dtor_value.dtor_kind.is_P384 ? { name: 'P-384', n: 48 } : undefined;
 }
@@ -117,10 +116,10 @@ function curveOf(spkiDer: Uint8Array): { name: 'P-256' | 'P-384'; n: number } | 
 /** ECDSA over a precomputed digest (no prehash), DER Ecdsa-Sig-Value; high-S accepted as OpenSSL does. */
 export function verifyEcdsa(spkiDer: Uint8Array, digest: Uint8Array, derSig: Uint8Array): boolean {
   try {
-    const k = Sigstore.__default.ParseSpki(seq(spkiDer));
+    const k = Sigstore.__default.ParseSpki(new _dafny.Bytes(spkiDer));
     if (!k.is_Ok) return false;
     const ecdsa = k.dtor_value.dtor_kind.is_P256 ? p256 : k.dtor_value.dtor_kind.is_P384 ? p384 : undefined;
-    return ecdsa !== undefined && ecdsa.verify(derSig, digest, bytes(k.dtor_value.dtor_point), { prehash: false, lowS: false, format: 'der' });
+    return ecdsa !== undefined && ecdsa.verify(derSig, digest, k.dtor_value.dtor_point.toBytes(), { prehash: false, lowS: false, format: 'der' });
   } catch { return false; }
 }
 
@@ -139,13 +138,13 @@ export const verifyEcdsaSha384 = (spkiDer: Uint8Array, msg: Uint8Array, derSig: 
 /** Ed25519 over the message, 64-byte signature; strict RFC 8032 (no ZIP215), as the Python reference's OpenSSL. WebCrypto where it has Ed25519, else noble. */
 export async function verifyEd25519(spkiDer: Uint8Array, msg: Uint8Array, sig: Uint8Array): Promise<boolean> {
   try {
-    const k = Sigstore.__default.ParseSpki(seq(spkiDer));
+    const k = Sigstore.__default.ParseSpki(new _dafny.Bytes(spkiDer));
     if (!k.is_Ok || !k.dtor_value.dtor_kind.is_Ed25519 || sig.length !== 64) return false;
     try {
       const key = await subtle.importKey('spki', buf(spkiDer), 'Ed25519', false, ['verify']);
       return await subtle.verify('Ed25519', key, buf(sig), buf(msg));
     } catch {
-      return ed25519.verify(sig, msg, bytes(k.dtor_value.dtor_point), { zip215: false });
+      return ed25519.verify(sig, msg, k.dtor_value.dtor_point.toBytes(), { zip215: false });
     }
   } catch { return false; }
 }
@@ -163,25 +162,25 @@ export async function verifyRsaPssSha384(spkiDer: Uint8Array, msg: Uint8Array, s
 
 /** The EHBP core's Crypto trait object (PerformCrypto in ehbp/events.dfy): one conversion and one binding call per method. */
 export const ehbpCrypto = {
-  X25519(scalar: Bytes, point: Bytes): Bytes { return seq(x25519(bytes(scalar), bytes(point))); },
-  async HmacSha256(key: Bytes, data: Bytes): Promise<Bytes> { return seq(await hmacSha256(bytes(key), bytes(data))); },
-  async AeadSeal(key: Bytes, nonce: Bytes, plaintext: Bytes): Promise<Bytes> { return seq(await aeadSeal(bytes(key), bytes(nonce), bytes(plaintext))); },
-  async AeadOpen(key: Bytes, nonce: Bytes, ciphertext: Bytes): Promise<[boolean, Bytes]> { const [ok, plaintext] = await aeadOpen(bytes(key), bytes(nonce), bytes(ciphertext)); return [ok, seq(plaintext)]; },
-  RandomBytes(length: BigNumber): Bytes { return seq(randomBytes(num(length))); },
+  X25519(scalar: Bytes, point: Bytes): Bytes { return new _dafny.Bytes(x25519(scalar.toBytes(), point.toBytes())); },
+  async HmacSha256(key: Bytes, data: Bytes): Promise<Bytes> { return new _dafny.Bytes(await hmacSha256(key.toBytes(), data.toBytes())); },
+  async AeadSeal(key: Bytes, nonce: Bytes, plaintext: Bytes): Promise<Bytes> { return new _dafny.Bytes(await aeadSeal(key.toBytes(), nonce.toBytes(), plaintext.toBytes())); },
+  async AeadOpen(key: Bytes, nonce: Bytes, ciphertext: Bytes): Promise<[boolean, Bytes]> { const [ok, plaintext] = await aeadOpen(key.toBytes(), nonce.toBytes(), ciphertext.toBytes()); return [ok, new _dafny.Bytes(plaintext)]; },
+  RandomBytes(length: BigNumber): Bytes { return new _dafny.Bytes(randomBytes(num(length))); },
 };
 
 /** The Sigstore core's Crypto trait object: one conversion and one binding call per method. */
 export const sigstoreCrypto = {
-  Sha256: async (b: Bytes): Promise<Bytes> => seq(await sha256(bytes(b))),
-  Sha384: async (b: Bytes): Promise<Bytes> => seq(await sha384(bytes(b))),
-  VerifyEcdsa: (spki: Bytes, digest: Bytes, sig: Bytes): boolean => verifyEcdsa(bytes(spki), bytes(digest), bytes(sig)),
-  VerifyEcdsaSha256: (spki: Bytes, msg: Bytes, sig: Bytes): Promise<boolean> => verifyEcdsaSha256(bytes(spki), bytes(msg), bytes(sig)),
-  VerifyEcdsaSha384: (spki: Bytes, msg: Bytes, sig: Bytes): Promise<boolean> => verifyEcdsaSha384(bytes(spki), bytes(msg), bytes(sig)),
-  VerifyEd25519: (spki: Bytes, msg: Bytes, sig: Bytes): Promise<boolean> => verifyEd25519(bytes(spki), bytes(msg), bytes(sig)),
+  Sha256: async (b: Bytes): Promise<Bytes> => new _dafny.Bytes(await sha256(b.toBytes())),
+  Sha384: async (b: Bytes): Promise<Bytes> => new _dafny.Bytes(await sha384(b.toBytes())),
+  VerifyEcdsa: (spki: Bytes, digest: Bytes, sig: Bytes): boolean => verifyEcdsa(spki.toBytes(), digest.toBytes(), sig.toBytes()),
+  VerifyEcdsaSha256: (spki: Bytes, msg: Bytes, sig: Bytes): Promise<boolean> => verifyEcdsaSha256(spki.toBytes(), msg.toBytes(), sig.toBytes()),
+  VerifyEcdsaSha384: (spki: Bytes, msg: Bytes, sig: Bytes): Promise<boolean> => verifyEcdsaSha384(spki.toBytes(), msg.toBytes(), sig.toBytes()),
+  VerifyEd25519: (spki: Bytes, msg: Bytes, sig: Bytes): Promise<boolean> => verifyEd25519(spki.toBytes(), msg.toBytes(), sig.toBytes()),
 };
 
 /** The verifier core's Crypto trait object: the Sigstore one plus RSASSA-PSS. */
 export const verifierCrypto = {
   ...sigstoreCrypto,
-  VerifyRsaPssSha384: (spki: Bytes, msg: Bytes, sig: Bytes): Promise<boolean> => verifyRsaPssSha384(bytes(spki), bytes(msg), bytes(sig)),
+  VerifyRsaPssSha384: (spki: Bytes, msg: Bytes, sig: Bytes): Promise<boolean> => verifyRsaPssSha384(spki.toBytes(), msg.toBytes(), sig.toBytes()),
 };

@@ -4,11 +4,12 @@
 // (EHBPEvents), the Sigstore verifier (`Sigstore`, driven by sigstore.ts), the
 // attestation verifier (`Verifier`, driven by verifier.ts) and the kit modules `kit` (Kit_Bytes), `kitHex` (Kit_Hex) and `hkdf` (Kit_Hkdf).
 // Every protocol decision is made there; the conversions between JS and Dafny
-// values live in native/pump.ts.
+// values are the patched runtime's (build/patch-runtime.py): `new _dafny.Bytes`,
+// `toBytes`, `Seq.UnicodeFromString`, `toVerbatimString`.
 // @ts-expect-error the generated CommonJS module has no declarations; the parts used are typed below.
 import gen from './gen/ehbp.cjs';
 
-export type Seq<T> = T[] & { toVerbatimString(asLiteral: boolean): string };
+export type Seq<T> = T[] & { toVerbatimString(asLiteral: boolean): string; toBytes(): Uint8Array };
 export type Bytes = Seq<number>;
 export type Str = Seq<unknown>;
 export type HeadersSeq = Seq<[Str, Str]>;
@@ -63,11 +64,9 @@ interface Events {
   Step(s: State, e: Event): [State, Seq<Action>];
   NewSession: SessionStore;
   SessionApply(store: SessionStore, action: Datatype): SessionStore;
-  SelfCheckActions: Seq<Action>;
-  SelfCheckJudge(results: Seq<Event>): Seq<Str>;
-  /** The loop over Step and Perform (docs/ports.md section 2) and the crypto dispatch the self-check uses; both asynchronous (asyncify in build/patch-runtime.py), the trait objects are native/crypto.ts, native/http.ts and native/session.ts. */
+  /** The loop over Step and Perform (docs/ports.md section 2) and the self-check over the crypto trait; both asynchronous (asyncify in build/patch-runtime.py), the trait objects are native/crypto.ts, native/http.ts and native/session.ts. */
   Run(c: unknown, h: unknown, s: unknown, state: State, e: Event): Promise<[State, Option<Action>]>;
-  PerformCrypto(c: unknown, a: Action): Promise<{ is_Got: boolean; dtor_e: Event }>;
+  SelfCheck(c: unknown): Promise<Seq<Str>>;
   JobAction(j: Job): Action;
   ParseToken(json: Str): [Option<Str>, Option<Str>];
   FormatToken(exportedSecretHex: Str, requestEncHex: Str): Str;
@@ -147,7 +146,7 @@ export const { EHBP, EHBPEvents, Sigstore, Verifier, Kit_Bytes, Kit_Hex, Kit_Hkd
     Selector: Ctors; Instant: Ctors; Window: Ctors; ArtifactInput: Ctors;
   };
   Verifier: { __default: VerifierCore; Pin: Ctors; Policy: Ctors; Trust: Ctors };
-  _dafny: { Seq: SeqClass; Bytes: new (b: Uint8Array | number) => Uint8Array; Tuple: { of<T>(...items: T[]): T[] }; CodePoint: new (value: number) => unknown };
+  _dafny: { Seq: SeqClass; Bytes: new (b: Uint8Array | number) => Bytes; Tuple: { of<T>(...items: T[]): T[] }; CodePoint: new (value: number) => unknown };
 };
 export const core = EHBP.__default;
 export const ev = EHBPEvents.__default;
