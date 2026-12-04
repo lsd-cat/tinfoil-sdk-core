@@ -43,9 +43,9 @@ cat > "$OUT/js/generated/package.json" <<'JSON'
 }
 JSON
 
-dafny translate py --no-verify --include-runtime --output "$TMP/ehbp_events" ehbp/events.dfy
+dafny translate py --no-verify --include-runtime --output "$TMP/program" build/program.dfy
 rm -rf "$OUT/python/generated" && mkdir -p "$OUT/python/generated"
-cp -R "$TMP/ehbp_events-py/." "$OUT/python/generated/"
+cp -R "$TMP/program-py/." "$OUT/python/generated/"
 rm -f "$OUT/python/generated/__main__.py"
 
 dafny translate rs --no-verify --enforce-determinism --rust-sync --include-runtime --output "$TMP/ehbp_events" ehbp/events.dfy
