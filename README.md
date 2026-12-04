@@ -10,7 +10,7 @@ The verified core of the Tinfoil SDKs. One Dafny source per protocol, compiled i
 
 Each core is a pure state machine or function. Every native call goes through a small trait: crypto, one HTTP transaction, a mutex. The ports implement those traits and nothing else. [docs/surface.md](docs/surface.md) is the API an SDK calls.
 
-Start with [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). The same material is a site built from the tree, published by Pages on every push to `main`.
+Start with [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). The same material is a site built from the tree, published by the `site` job of CI on every push to `main`.
 
 ## Layout
 

@@ -35,6 +35,9 @@ docs/site/build.py`); `conformance/tools/tests/test_site.py` builds it and check
 template leaks, every local link and anchor resolves, every rule has a panel and the search
 index is valid. `build.py` also writes `report.json` with the per-spec link counts.
 
-GitHub Pages: `.github/workflows/pages.yml` builds and deploys the site on every push to
-`main` and `feat/dafny-core`. Enable it once in the repository settings, Pages, with
-"GitHub Actions" as the source; the site is then at `https://<owner>.github.io/<repo>/`.
+GitHub Pages: the `site` job of `.github/workflows/ci.yml` builds the site with the six
+`bench-<lang>` artifacts in `conformance/bench/` and deploys it on every push to `main`.
+Enable it once in the repository settings, Pages, with "GitHub Actions" as the source; the
+site is then at `https://<owner>.github.io/<repo>/`. Without the artifacts (a local build)
+the benchmark sections say "not measured in this build"; `BENCH_DIR` points `build.py` at
+another results directory.

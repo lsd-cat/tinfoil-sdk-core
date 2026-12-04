@@ -522,8 +522,11 @@ push and pull request. No secrets, no publishing. Every port job needs
 | `check` | macos | `conformance/tools/check.py`, `fixture_check.py`, `sigstore_run.py`, `sigstore_spec_check.py`, `verifier/spec_check.py`, `pytest conformance/tools/tests`, the harness cross-diff over all adapters | `conformance-report` |
 
 The `check` job's cross-diff runs go, python, js, rust, swift, kotlin,
-js-chromium and js-firefox. `pages.yml` builds `docs/site` and deploys it to
-GitHub Pages. `zizmor.yml` lints the workflows. The same gates by hand:
+js-chromium and js-firefox. Every port job ends with
+`bench_ports.py --lang <l>` and uploads `bench-<l>`. The `site` job collects
+the six into `conformance/bench/`, builds `docs/site` and deploys it to
+GitHub Pages on a push to `main`. `zizmor.yml` lints the workflows. The same
+gates by hand:
 
 ```
 dafny verify --verification-time-limit 120 shared/kit/*.dfy ehbp/*.dfy sigstore/*.dfy

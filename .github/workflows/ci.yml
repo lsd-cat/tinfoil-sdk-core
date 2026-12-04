@@ -2,8 +2,9 @@ name: CI
 
 # One workflow: verify the Dafny sources, generate every port's bundle once,
 # then build, test and run the conformance harness per port, and finish with
-# the gate and the cross-language matrix on macOS (Swift needs it). Nothing
-# here publishes and no job needs a secret.
+# the gate and the cross-language matrix on macOS (Swift needs it). Every port
+# job ends with its benchmarks; the site job renders them and deploys the site
+# to GitHub Pages on a push to main (the only job with a write permission).
 
 on:
   push:
@@ -123,6 +124,13 @@ jobs:
         run: python3 conformance/harness/run.py --family sigstore --adapter go
       - name: Run the verifier family
         run: python3 conformance/harness/run.py --family verifier --adapter go
+      - name: Benchmark the port
+        # No threshold: only a benchmark that fails to run fails the job (docs/benchmarks.md).
+        run: python3 conformance/tools/bench_ports.py --lang go
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-go
+          path: conformance/bench/go.json
       - name: Pack the module
         run: tar czf go-module.tgz ports/go
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -165,6 +173,13 @@ jobs:
         run: python3 conformance/harness/run.py --family sigstore --adapter js --adapter js-chromium
       - name: Run the verifier family
         run: python3 conformance/harness/run.py --family verifier --adapter js --adapter js-chromium
+      - name: Benchmark the port
+        # No threshold: only a benchmark that fails to run fails the job (docs/benchmarks.md).
+        run: python3 conformance/tools/bench_ports.py --lang js
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-js
+          path: conformance/bench/js.json
       - name: Pack the package
         working-directory: ports/js
         run: npm pack
@@ -204,6 +219,13 @@ jobs:
         run: python3 conformance/harness/run.py --family sigstore --adapter python
       - name: Run the verifier family
         run: python3 conformance/harness/run.py --family verifier --adapter python
+      - name: Benchmark the port
+        # No threshold: only a benchmark that fails to run fails the job (docs/benchmarks.md).
+        run: conformance/.venv/bin/python conformance/tools/bench_ports.py --lang python
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-python
+          path: conformance/bench/python.json
       - name: Build the wheel
         run: conformance/.venv/bin/python -m build --wheel ports/python
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -239,6 +261,13 @@ jobs:
           cargo build --release --manifest-path ports/rust/ffi/Cargo.toml
       - name: Run the harness
         run: python3 conformance/harness/run.py --adapter rust
+      - name: Benchmark the port
+        # No threshold: only a benchmark that fails to run fails the job (docs/benchmarks.md).
+        run: python3 conformance/tools/bench_ports.py --lang rust
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-rust
+          path: conformance/bench/rust.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rust-crate
@@ -295,6 +324,13 @@ jobs:
         run: python3 conformance/harness/run.py --family sigstore --adapter kotlin
       - name: Run the verifier family
         run: python3 conformance/harness/run.py --family verifier --adapter kotlin
+      - name: Benchmark the port
+        # No threshold: only a benchmark that fails to run fails the job (docs/benchmarks.md).
+        run: python3 conformance/tools/bench_ports.py --lang kotlin
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-kotlin
+          path: conformance/bench/kotlin.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: kotlin-jar
@@ -329,6 +365,13 @@ jobs:
           swift test
       - name: Run the harness
         run: python3 conformance/harness/run.py --adapter swift
+      - name: Benchmark the port
+        # No threshold: only a benchmark that fails to run fails the job (docs/benchmarks.md).
+        run: python3 conformance/tools/bench_ports.py --lang swift
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-swift
+          path: conformance/bench/swift.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: swift-xcframework
@@ -416,3 +459,49 @@ jobs:
             conformance/report.md
             conformance/report.json
             conformance/report.html
+
+  site:
+    # docs/site from the tree plus the six benchmark results. The deploy is
+    # its own job: only it holds the Pages permissions, and only on main.
+    needs: [generate, go, js, python, rust, kotlin, swift, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: generated
+      - run: tar xzf generated.tgz
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: bench-*
+          path: conformance/bench
+          merge-multiple: true
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Build the site
+        run: |
+          python3 -m pip install markdown pygments jinja2 jsonschema
+          python3 conformance/tools/check.py bench
+          python3 docs/site/build.py --out _site
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+  deploy:
+    needs: site
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

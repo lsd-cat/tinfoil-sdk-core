@@ -240,7 +240,7 @@ One workflow, `.github/workflows/ci.yml`, on push and pull_request. No secrets, 
 | `swift` | macos | generate | `ports/swift/build-core.sh`, `swift build`, `swift test`, harness `--adapter swift` | `swift-xcframework` |
 | `check` | macos | generate | `conformance/tools/check.py`, `fixture_check.py`, `sigstore_run.py`, `sigstore_spec_check.py`, `verifier/spec_check.py`, `pytest conformance/tools/tests`, the harness cross-diff over all adapters (go, python, js, rust, swift, kotlin, js-chromium, js-firefox) | `conformance-report` |
 
-`pages.yml` builds `docs/site` and deploys it to GitHub Pages. `zizmor.yml` lints the workflows.
+Every port job also runs `conformance/tools/bench_ports.py` and uploads `bench-<lang>`; the `site` job (after `check`) builds `docs/site` with those results and deploys it to GitHub Pages on `main`. `zizmor.yml` lints the workflows.
 The old workflows (test, conformance, release, reproducibility) are gone.
 
 ## 5. What the bundles leave out
