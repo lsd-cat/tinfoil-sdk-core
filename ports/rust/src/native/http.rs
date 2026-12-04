@@ -9,13 +9,25 @@ use std::{
 
 use bytes::Bytes;
 use dafny_runtime::{DynAny, Object, UpcastObject, UpcastObjectFn};
-use ehbp_core::{EHBPEvents as ev, Std::Wrappers as wrappers, EHBP::{string_of, DafnyChar, DafnyInt, Sequence}};
+use ehbp_core::{
+    EHBPEvents as ev,
+    Std::Wrappers as wrappers,
+    EHBP::{string_of, DafnyChar, DafnyInt, Sequence},
+};
 use futures_core::Stream;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
-use tokio::{runtime::Handle, sync::{mpsc, oneshot}, task::AbortHandle};
+use tokio::{
+    runtime::Handle,
+    sync::{mpsc, oneshot},
+    task::AbortHandle,
+};
 
 use super::{crypto::Crypto, session::Session};
-use crate::{core::{bytes, seq, string}, error::error, Error, Result};
+use crate::{
+    core::{bytes, seq, string},
+    error::error,
+    Error, Result,
+};
 
 pub(crate) type BodyStream = std::pin::Pin<Box<dyn Stream<Item = Result<Bytes>> + Send>>;
 pub(crate) type Headers = Sequence<(Sequence<DafnyChar>, Sequence<DafnyChar>)>;
@@ -32,7 +44,7 @@ pub(crate) struct Http {
     pub(super) state: Mutex<Arc<ev::State>>,
     pub session: Object<Session>,
     client: reqwest::Client,
-    handle: Handle, // the runtime the transaction runs on
+    handle: Handle,                  // the runtime the transaction runs on
     body: Mutex<Option<BodyStream>>, // the caller's request body, None when absent
     tx: Mutex<Option<mpsc::Sender<Result<Bytes>>>>, // the encrypted upload, fed by write
     rx: Mutex<Option<mpsc::Receiver<Result<Bytes>>>>,
@@ -54,8 +66,15 @@ pub(crate) struct Native {
 /// thread: the core's values are `Rc`-based and cannot cross to the task.
 pub(crate) enum Outcome {
     None,
-    Passthrough { status: u16, headers: HeaderMap, prefix: Vec<u8> },
-    Done { status: u16, headers: HeaderMap },
+    Passthrough {
+        status: u16,
+        headers: HeaderMap,
+        prefix: Vec<u8>,
+    },
+    Done {
+        status: u16,
+        headers: HeaderMap,
+    },
     Finished,
     Discovered(Vec<u8>),
 }

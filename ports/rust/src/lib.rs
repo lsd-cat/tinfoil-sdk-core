@@ -19,5 +19,8 @@ pub mod core;
 /// `SelfCheckActions`) through this crate's crypto bindings, judged by the
 /// core's `SelfCheckJudge`; the failed checks, empty on pass.
 pub async fn self_check() -> Vec<String> {
-    ehbp_core::EHBPEvents::_default::SelfCheck(&native::crypto::Crypto::object()).iter().map(|line| core::string(&line)).collect()
+    ehbp_core::EHBPEvents::_default::SelfCheck(&native::crypto::Crypto::object())
+        .iter()
+        .map(|line| core::string(&line))
+        .collect()
 }

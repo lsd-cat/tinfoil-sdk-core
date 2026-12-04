@@ -191,7 +191,11 @@ fn run_job(mut job: Arc<hkdf::Job>) -> Result<Vec<u8>> {
             hkdf::JobOut::Pending { job: next } => job = next.clone(),
             hkdf::JobOut::Output { data } => return Ok(bytes(data)),
             hkdf::JobOut::JobFailed { message } => {
-                return Err(error(&Arc::new(core::Code::HpkeSetupFailed {}), &string(message), None))
+                return Err(error(
+                    &Arc::new(core::Code::HpkeSetupFailed {}),
+                    &string(message),
+                    None,
+                ))
             }
         }
     }
@@ -295,6 +299,43 @@ impl ResponseDecryptor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The generated printers of the secret-bearing datatypes are redacted by
+    // build/patch-runtime.py (SECRET_TYPES): rendering a token, a context or a
+    // value holding one must not expose key material.
+    #[test]
+    fn generated_printers_redact_secrets() {
+        let secret = [0xABu8; 32];
+        let token = core_token(&secret, &secret);
+        let ctx = ev::Ctx::Ctx {
+            key: seq(&secret),
+            baseNonce: seq(&[0; 12]),
+            exporterSecret: seq(&secret),
+            seqNo: 0,
+        };
+        let store = ev::SessionStore::SessionStore {
+            generation: 1,
+            token: Arc::new(wrappers::Option::Some {
+                value: token.clone(),
+            }),
+        };
+        let action = ev::Action::PublishToken {
+            generation: 1,
+            exportedSecret: seq(&secret),
+            requestEnc: seq(&secret),
+        };
+        for rendered in [
+            format!("{:?}", token),
+            format!("{:?}", ctx),
+            format!("{:?}", store),
+            format!("{:?}", action),
+        ] {
+            assert!(
+                rendered.contains("(<redacted>)") && !rendered.contains("171"),
+                "{rendered}"
+            );
+        }
+    }
 
     #[test]
     fn debug_redacts_secrets() {
