@@ -28,6 +28,10 @@ typedef int32_t (*EhbpCallback)(void *ctx, uint8_t method, const uint8_t *in, si
  * Blocks for as long as the callback does. 0 ok; 1 malformed input; -1 the core or the callback failed. */
 int32_t ehbp_run(EhbpState *state, const uint8_t *event, size_t event_len, EhbpCallback callback, void *ctx, uint8_t **out, size_t *out_len);
 
+/* SelfCheck over the Crypto behind the callback (ctx may be NULL: no other method is called): the encoded
+ * seq<string> of failed checks, empty on pass. */
+int32_t ehbp_self_check(EhbpCallback callback, void *ctx, uint8_t **out, size_t *out_len);
+
 /* KeysOf(state): encoded Option<(bytes, bytes)>. */
 int32_t ehbp_keys_of(const EhbpState *state, uint8_t **out, size_t *out_len);
 

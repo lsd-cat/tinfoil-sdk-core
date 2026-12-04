@@ -1,24 +1,22 @@
+import EHBPCore
 import Foundation
 
 // http: the only block holding native state. One Http per request or
 // discovery; the bindings are its methods, reached from the core's Run
-// through the callback in Pump.swift, so they block: `send` starts the
+// through `callback` below, so they block: `send` starts the
 // URLSession task and returns, `readHead` waits for its head, `write` fills
 // the bound stream pair URLSession reads as a chunked body, `read` pops what
-// the per-task delegate collected.
+// the per-task delegate collected. `feed` is the entry into Run
+// (docs/ports.md section 2); then the bodies handed to the caller and the
+// header conversions (bytes and strings cross the FFI as they are).
 
 /// Pull-based request body: return the next plaintext chunk, or nil at end.
 public typealias RequestBodySource = () throws -> Data?
 
 typealias Chunks = AsyncThrowingStream<Data, Error>
 
-/// The outcome, written by the terminal actions and read by the shim.
+/// What the trait methods write for the shim.
 struct Outcome {
-    var failure: Error?
-    var passthrough = false, done = false, finished = false
-    var status: Int64 = 0
-    var headers: Headers = []
-    var prefix = Data(), publicKey = Data()
     var plain = Data()        // EmitPlaintext since the last Read
     var cause: Error?         // the native error behind a Transport failure
     var generation: UInt64?   // what beginSession handed out, for cancellation
@@ -127,6 +125,122 @@ final class Http: @unchecked Sendable {
         task?.cancel()
         if let generation { session.clearToken(generation) }
     }
+}
+
+/// The trait methods of ehbp/events.dfy in declaration order: the callback's method tag (docs/swift-ffi.md).
+enum Method: UInt8 {
+    case x25519, hmacSha256, aeadSeal, aeadOpen, randomBytes
+    case send, readHead, write, read, close, emitPlaintext
+    case beginSession, publishToken, clearToken
+}
+
+/// The one callback of `ehbp_run` and `ehbp_self_check`: decodes the call, performs it on the Http
+/// behind `ctx` (nil for the crypto methods of a self-check), hands the encoded result back malloc'd (Rust frees it).
+let callback: EhbpCallback = { ctx, method, input, len, out, outLen in
+    let x = { Unmanaged<Http>.fromOpaque(ctx!).takeUnretainedValue() }
+    var r = Reader(len == 0 ? Data() : Data(bytes: input!, count: len))
+    var w = Writer()
+    switch Method(rawValue: method) {
+    case .x25519: let scalar = r.bytes(), point = r.bytes(); w.bytes(x25519(scalar, point))
+    case .hmacSha256: let key = r.bytes(), data = r.bytes(); w.bytes(hmacSha256(key, data))
+    case .aeadSeal: let key = r.bytes(), nonce = r.bytes(), plaintext = r.bytes(); w.bytes(aeadSeal(key, nonce, plaintext))
+    case .aeadOpen:
+        let key = r.bytes(), nonce = r.bytes(), ciphertext = r.bytes()
+        let (ok, plaintext) = aeadOpen(key, nonce, ciphertext)
+        w.bool(ok); w.bytes(plaintext)
+    case .randomBytes: w.bytes(randomBytes(Int(r.int())))
+    case .send: let verb = r.str(), url = r.str(), headers = r.headers(); x().send(verb, url, headers, r.bool())
+    case .readHead:
+        if let (status, headers, redirected) = x().readHead() { w.bool(true); w.int(status); w.headers(headers); w.bool(redirected) }
+        else { w.bool(false); w.int(0); w.headers([]); w.bool(false) }
+    case .write: let data = r.bytes(); x().write(data, r.bodyEnd())
+    case .read:
+        if let (data, eof) = x().read(r.stream()) { w.bool(true); w.bytes(data); w.bool(eof) }
+        else { w.bool(false); w.bytes(Data()); w.bool(false) }
+    case .close: x().close(r.stream())
+    case .emitPlaintext: let data = r.bytes(), x = x(); x.lock.withLock { x.out.plain.append(data) }
+    case .beginSession:
+        let x = x(), generation = x.session.beginSession()
+        x.lock.withLock { x.out.generation = generation }
+        w.u64(generation)
+    case .publishToken: let generation = r.u64(), exportedSecret = r.bytes(); x().session.publishToken(generation, exportedSecret, r.bytes())
+    case .clearToken: x().session.clearToken(r.u64())
+    case nil: return 1
+    }
+    precondition(r.atEnd, "core: trailing bytes")
+    let n = w.data.count
+    let buf = malloc(max(n, 1))!.assumingMemoryBound(to: UInt8.self)
+    w.data.copyBytes(to: buf, count: n)
+    out!.pointee = buf
+    outLen!.pointee = n
+    return 0
+}
+
+/// Runs `f` off the cooperative pool: the bindings block on the transport.
+/// shortcut: a run holds a GCD worker thread; move to a dedicated Thread if many exchanges run at once.
+private func blocking<T>(_ f: @escaping @Sendable () -> T) async -> T {
+    await withCheckedContinuation { c in DispatchQueue.global().async { c.resume(returning: f()) } }
+}
+
+extension Http {
+    /// Runs the core's Run on one caller event (Start, DiscoverStart, ResponseHead on the token-only path,
+    /// CallerRead or CallerClose): the terminal action it reached, if any, read through its associated
+    /// values; a Fail is thrown instead. Cancelling the caller's task cancels the transaction.
+    func feed(_ e: Event) async throws -> Action? {
+        let outcome = await withTaskCancellationHandler {
+            await blocking { self.state.run(e, callback, Unmanaged.passUnretained(self).toOpaque()) }
+        } onCancel: { cancel() }
+        if case let .fail(code, message) = outcome {
+            throw lock.withLock { defer { out.cause = nil }; return error(code, message, out.cause) }
+        }
+        return outcome
+    }
+}
+
+/// Keeps `onDrop` alive with the caller's stream; dropping the stream runs it.
+private final class Lifetime { let onDrop: () -> Void; init(_ onDrop: @escaping () -> Void) { self.onDrop = onDrop }; deinit { onDrop() } }
+
+/// The pass-through body: the bytes the core read ahead, then the rest of the native response.
+func passthrough(_ x: Http, prefix: Data) -> Chunks {
+    let lifetime = Lifetime { x.cancel() }
+    var ahead: Data? = prefix.isEmpty ? nil : prefix
+    return Chunks {
+        _ = lifetime
+        if let p = ahead { ahead = nil; return p }
+        guard let (chunk, eof) = await blocking({ x.read(.responseBody) }) else { throw x.out.cause ?? EHBPError.network("response body failed") }
+        return eof && chunk.isEmpty ? nil : chunk
+    }
+}
+
+/// The decrypted body after Done: each pull drives the core with CallerRead until it emits plaintext, finishes or fails.
+func plaintext(_ x: Http) -> Chunks {
+    var ended = false
+    let lifetime = Lifetime { if !ended { Task { _ = try? await x.feed(.callerClose) } } }
+    return Chunks {
+        _ = lifetime
+        while !ended {
+            let a: Action?
+            do { a = try await x.feed(.callerRead) } catch { ended = true; throw error }
+            let plain = x.lock.withLock { defer { x.out.plain = Data() }; return x.out.plain }
+            if case .finished = a { ended = true }
+            if !plain.isEmpty { return plain }
+        }
+        return nil
+    }
+}
+
+// conversions: headers, the one shape that changes at the FFI.
+
+/// The core's header list: URLSession coalesces repeated names into one value.
+func headerSeq(_ response: HTTPURLResponse) -> Headers {
+    response.allHeaderFields.compactMap { name, value in (name as? String).map { ($0, "\(value)") } }
+}
+
+/// The core's header list back as the native dictionary; repeated names join with ", ".
+func headerPairs(_ headers: Headers) -> [String: String] {
+    var map = [String: String]()
+    for (name, value) in headers { map[name] = map[name].map { "\($0), \(value)" } ?? value }
+    return map
 }
 
 /// One URLSession transaction: the head, then the body as chunks, handed to blocking readers.

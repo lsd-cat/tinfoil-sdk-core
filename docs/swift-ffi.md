@@ -21,6 +21,7 @@ writes no loop and no dispatch: `Run` calls back for every trait method.
 | `void ehbp_state_free(state)` | Releases it. |
 | `int32_t ehbp_run(state, event, len, callback, ctx, out, out_len)` | `Run(state, event)` over the three trait objects behind `callback`: replaces the state in place and returns the encoded `Option<Action>`, the outcome (`None` when the step emitted plaintext or closed the exchange). Blocks for as long as the callback does. |
 | `int32_t ehbp_keys_of(state, out, out_len)` | `KeysOf(state)`: encoded `Option<(bytes, bytes)>`, the derived key and nonce base after `Done`. |
+| `int32_t ehbp_self_check(callback, ctx, out, out_len)` | `SelfCheck` over the `Crypto` behind `callback` (`ctx` may be NULL: no other method is called): the encoded `seq<string>` of failed checks, empty on pass. |
 | `int32_t ehbp_call(op, in, len, out, out_len)` | One pure core function by op number (`OPS` in `conformance/tools/gen/ffi.py`), encoded arguments in, encoded result out. |
 | `void ehbp_free_buf(buf, len)` | Releases a buffer the core handed out. |
 
@@ -33,7 +34,7 @@ Every entry point runs on the caller's thread under `catch_unwind`
 (`guarded` in `lib.rs`). The core parses JSON without deep recursion, so a
 512 KiB thread is enough: the test `deep_problem_body_runs_from_a_small_stack`
 runs a 50 000-deep problem body from one. Swift calls `ehbp_run` off the
-cooperative pool (`blocking` in `Pump.swift`), since its `Http` bindings
+cooperative pool (`blocking` in `Native/Http.swift`), since its `Http` bindings
 block on the transport.
 
 ### The callback (`ehbp_run`)
@@ -46,7 +47,7 @@ with the coders below, calls back, and decodes the result; `ctx` is the Swift
 callback and released by Rust with `free`; a method without a result returns
 an empty buffer. A status other than `0` fails the run (`-1`); a result the
 Rust reader cannot decode is a codec bug and fails it the same way. The Swift
-side is `callback` in `Pump.swift`, a `switch` over `Method`, the same table.
+side is `callback` in `Native/Http.swift`, a `switch` over `Method`, the same table.
 
 | Tag | Method | Arguments | Result |
 | --- | --- | --- | --- |

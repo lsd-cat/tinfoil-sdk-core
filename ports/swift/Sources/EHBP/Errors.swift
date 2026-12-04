@@ -47,3 +47,21 @@ public struct EHBPError: Error, LocalizedError {
         return "\(code.rawValue): \(detail)"
     }
 }
+
+// mapping: from the core's CodeString; no table of strings.
+
+/// The canonical code of a core code; Transport has none.
+func code(_ c: Code) -> EHBPErrorCode? {
+    EHBPErrorCode(rawValue: Core.codeString(c))
+}
+
+/// A core failure as a Swift error: a coded protocol error, or the native
+/// cause of a Transport failure.
+func error(_ c: Code, _ message: String, _ cause: Error?) -> Error {
+    switch (code(c), cause) {
+    case (let code?, let cause?): return EHBPError(code, "\(message): \(cause.localizedDescription)")
+    case (let code?, nil): return EHBPError(code, message)
+    case (nil, let cause?): return cause
+    case (nil, nil): return EHBPError.network(message)
+    }
+}

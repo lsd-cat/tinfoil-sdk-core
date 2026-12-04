@@ -727,21 +727,6 @@ pub fn call(op: u32, input: &[u8]) -> Result<Option<Vec<u8>>, Bad> {
             let out = ev::_default::NewSession();
             w.session_store(&out);
         }
-        13 => {
-            let out = ev::_default::SelfCheckActions();
-            w.len(out.cardinality_usize());
-            for e in out.iter() {
-                w.action(&e);
-            }
-        }
-        14 => {
-            let a0 = { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(Arc::new(r.event()?)); } Sequence::from_array_owned(v) };
-            let out = ev::_default::SelfCheckJudge(&a0);
-            w.len(out.cardinality_usize());
-            for e in out.iter() {
-                w.str(&e);
-            }
-        }
         _ => return Ok(None),
     }
     r.done()?;
@@ -1233,6 +1218,24 @@ pub unsafe extern "C" fn ehbp_run(state: *mut EhbpState, event: *const u8, event
         state.0 = next;
         let mut w = Writer(Vec::new());
         w.option_action(&outcome);
+        Ok(w.0)
+    })
+}
+
+/// SelfCheck over the Crypto behind `callback` (the other methods are never called, so `ctx` may be null):
+/// the encoded `seq<string>` of failed checks, empty on pass.
+/// # Safety
+/// `callback` and `ctx` stay valid for the call; `out`/`out_len` are valid.
+#[no_mangle]
+pub unsafe extern "C" fn ehbp_self_check(callback: Callback, ctx: *mut c_void, out: *mut *mut u8, out_len: *mut usize) -> i32 {
+    guarded(out, out_len, || {
+        let bridge = Object::new(Bridge { callback, ctx });
+        let failures = ev::_default::SelfCheck(&UpcastObject::<dyn ev::Crypto>::upcast(bridge.as_ref()));
+        let mut w = Writer(Vec::new());
+        w.len(failures.cardinality_usize());
+        for f in failures.iter() {
+            w.str(&f);
+        }
         Ok(w.0)
     })
 }

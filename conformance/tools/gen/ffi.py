@@ -38,8 +38,6 @@ OPS = [
     ("CodeString", "EHBP", [("code", "Code")], "string"),
     ("SessionApply", "EHBPEvents", [("store", "SessionStore"), ("action", "SessionAction")], "SessionStore"),
     ("NewSession", "EHBPEvents", [], "SessionStore"),
-    ("SelfCheckActions", "EHBPEvents", [], "seq<Action>"),
-    ("SelfCheckJudge", "EHBPEvents", [("results", "seq<Event>")], "seq<string>"),
 ]
 # What else crosses: ehbp_state_new's constructor arguments, Run's event and outcome, KeysOf's result.
 ROOTS = ["Origin", "bytes", "Token", "Event", "Option<Action>", "Option<(bytes, bytes)>"]

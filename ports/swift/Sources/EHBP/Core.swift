@@ -362,6 +362,15 @@ final class CoreState: @unchecked Sendable {
     }
 }
 
+extension Core {
+    /// SelfCheck over this port's crypto through `callback` (no Http: a nil ctx); the failed checks, empty on pass.
+    static func selfCheck() -> [String] {
+        var r = Reader(buffer { ehbp_self_check(callback, nil, $0, $1) })
+        defer { precondition(r.atEnd, "core: trailing bytes") }
+        return (0..<r.len()).map { _ in r.str() }
+    }
+}
+
 /// The pure core functions by op number (OPS in gen_ffi.py); the wrappers are
 /// rendered by conformance/tools/gen_core.py.
 enum Core {
@@ -445,16 +454,6 @@ enum Core {
         let w = Writer()
         var r = call(12, w); defer { precondition(r.atEnd, "core: trailing bytes") }; return r.sessionStore()
     }
-
-    static func selfCheckActions() -> [Action] {
-        let w = Writer()
-        var r = call(13, w); defer { precondition(r.atEnd, "core: trailing bytes") }; return (0..<r.len()).map { _ in r.action() }
-    }
-
-    static func selfCheckJudge(_ results: [Event]) -> [String] {
-        var w = Writer(); w.len(results.count); for e in results { w.event(e) }
-        var r = call(14, w); defer { precondition(r.atEnd, "core: trailing bytes") }; return (0..<r.len()).map { _ in r.str() }
-    }
     // core:end
 }
 
@@ -497,8 +496,7 @@ public enum CoreHelpers {
     /// token-only exchange `DeriveStart` up to `Done`, then `KeysOf`.
     public static func deriveResponseKeys(exportedSecret: Data, requestEnc: Data, responseNonce: Data) async throws -> (key: Data, nonceBase: Data) {
         let x = tokenExchange(SessionRecoveryToken(exportedSecret: exportedSecret, requestEnc: requestEnc), responseNonce, response: nil)
-        await x.feed(.responseHead(status: 200, headers: [(EHBPProtocol.responseNonceHeader, responseNonce.hexString)], redirected: false))
-        if let failure = x.out.failure { throw failure }
+        _ = try await x.feed(.responseHead(status: 200, headers: [(EHBPProtocol.responseNonceHeader, responseNonce.hexString)], redirected: false))
         guard let keys = x.state.keysOf() else { throw EHBPError.network("derivation ended without keys") }
         return keys
     }
@@ -510,8 +508,7 @@ public enum CoreHelpers {
     /// plaintext is released frame by frame as the stream is read.
     public static func decryptWithToken(_ token: SessionRecoveryToken, responseNonce: Data, chunks: [Data]) async throws -> AsyncThrowingStream<Data, Error> {
         let x = tokenExchange(token, responseNonce, response: chunks)
-        await x.feed(.responseHead(status: 200, headers: [(EHBPProtocol.responseNonceHeader, responseNonce.hexString)], redirected: false))
-        if let failure = x.out.failure { throw failure }
+        _ = try await x.feed(.responseHead(status: 200, headers: [(EHBPProtocol.responseNonceHeader, responseNonce.hexString)], redirected: false))
         return plaintext(x)
     }
 

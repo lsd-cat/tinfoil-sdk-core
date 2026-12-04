@@ -1,7 +1,7 @@
 // The API shim over the event-driven EHBP core (ehbp/events.dfy).
 // Every protocol decision is made by the core; this file parses URLs,
-// collects headers, wraps bodies, runs the core's Run through Pump.swift and
-// turns its outcome back into URLSession-shaped responses
+// collects headers, wraps bodies, feeds one Http to the core's Run and
+// turns the terminal action back into URLSession-shaped responses
 // (docs/ports.md section 3).
 
 import Foundation
@@ -50,9 +50,8 @@ public final class EHBPClient: @unchecked Sendable {
 
     private static func discover(_ origin: Origin, _ session: URLSession) async throws -> Data {
         let x = Http(state: CoreState(origin: origin, publicKey: Data()), session: Session(), urlSession: session, body: nil)
-        await x.feed(.discoverStart)
-        if let failure = x.out.failure { throw failure }
-        return x.out.publicKey
+        guard case let .discovered(publicKey) = try await x.feed(.discoverStart) else { throw EHBPError.network("discovery ended without a key") }
+        return publicKey
     }
 
     // token: the exchange in flight.
@@ -83,17 +82,20 @@ public final class EHBPClient: @unchecked Sendable {
             throw EHBPError(.invalidInput, "invalid URL: \(path)")
         }
         let x = Http(state: CoreState(origin: origin, publicKey: publicKey), session: session, urlSession: urlSession, body: bodySource)
-        await x.feed(.start(
+        let a = try await x.feed(.start(
             verb: method, url: url.absoluteString, scheme: u.scheme ?? "", host: u.host ?? "",
             port: Int64(u.port ?? 0), hasPort: u.port != nil, hasUserinfo: u.user != nil || u.password != nil,
             headers: headers.map { ($0.key, $0.value) }, hasBody: bodySource != nil))
-        if let failure = x.out.failure { throw failure }
-        guard let response = HTTPURLResponse(url: url, statusCode: Int(x.out.status), httpVersion: "HTTP/1.1", headerFields: headerPairs(x.out.headers)) else {
+        let (status, headers, body): (Int64, Headers, Chunks)
+        switch a {
+        case let .passthrough(s, h, prefix): (status, headers, body) = (s, h, passthrough(x, prefix: prefix))
+        case let .done(s, h): (status, headers, body) = (s, h, plaintext(x))
+        default: throw EHBPError.network("exchange ended without an outcome")
+        }
+        guard let response = HTTPURLResponse(url: url, statusCode: Int(status), httpVersion: "HTTP/1.1", headerFields: headerPairs(headers)) else {
             throw EHBPError.network("transport reported an impossible status")
         }
-        if x.out.passthrough { return (passthrough(x), response) }
-        if x.out.done { return (plaintext(x), response) }
-        throw EHBPError.network("exchange ended without an outcome")
+        return (body, response)
     }
 
     /// Reads the whole response of `requestStream`.
@@ -131,7 +133,7 @@ public final class EHBPClient: @unchecked Sendable {
 
     /// The failed checks of the core's self-check (ehbp/events.dfy
     /// `SelfCheckActions`) through this SDK's crypto bindings; empty on pass.
-    public static func selfCheck() async -> [String] { EHBP.selfCheck() }
+    public static func selfCheck() async -> [String] { Core.selfCheck() }
 
     /// Helpers over the pure core, for the conformance adapter and tests only.
     public static var core: CoreHelpers.Type { CoreHelpers.self }
