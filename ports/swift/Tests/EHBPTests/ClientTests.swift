@@ -13,7 +13,7 @@ final class ClientTests: XCTestCase {
         return try await EHBPClient(server: "http://configured.example", keys: .publicKey(publicKey), session: URLSession(configuration: configuration))
     }
 
-    override func tearDown() { ScriptedURLProtocol.script = nil; ScriptedURLProtocol.release = nil }
+    override func tearDown() { ScriptedURLProtocol.script = nil }
 
     func testUnencryptedErrorPassesThroughAsAStream() async throws {
         ScriptedURLProtocol.script = { _ in (502, ["Content-Type": "text/plain", "X-Upstream": "proxy"], Data("upstream unavailable".utf8)) }
@@ -76,21 +76,16 @@ final class ClientTests: XCTestCase {
     }
 
     func testAbandonedDecryptedStreamConsumesTheToken() async throws {
-        // A 200 with a nonce and no body: Done is reached, the stream is dropped unread.
-        // One byte of body, held open: URLSession delivers the head only with data or the end, and an
-        // empty body that ends at once would be consumed before the check. The core waits for the rest
-        // of the frame; dropping the stream cancels the task and clears the token.
-        ScriptedURLProtocol.script = { _ in (200, ["Ehbp-Response-Nonce": String(repeating: "0", count: 64)], Data([0])) }
-        ScriptedURLProtocol.holdBody = true
-        defer { ScriptedURLProtocol.holdBody = false }
+        // A 200 with a nonce and no body: Done is reached, the stream is dropped unread. Whether the
+        // token is still alive at the check cannot be pinned here: URLSession forwards a scripted
+        // response only once the protocol finishes loading, so the head and the end always arrive together.
+        ScriptedURLProtocol.script = { _ in (200, ["Ehbp-Response-Nonce": String(repeating: "0", count: 64)], Data()) }
         let client = try await client()
         func open() async throws {
             let (_, response) = try await client.requestStream(method: "POST", path: "/secure", body: Data("secret".utf8))
             XCTAssertEqual(response.statusCode, 200)
-            XCTAssertNotNil(client.sessionRecoveryToken(), "the token lives while the decrypted body is unread")
         }
         try await open()
-        ScriptedURLProtocol.release?()
         try await Task.sleep(nanoseconds: 200_000_000)
         XCTAssertNil(client.sessionRecoveryToken())
     }
@@ -116,9 +111,6 @@ final class Captured: @unchecked Sendable {
 
 final class ScriptedURLProtocol: URLProtocol {
     nonisolated(unsafe) static var script: ((URLRequest) throws -> (Int, [String: String], Data))?
-    /// When set, the body is delivered but the response is not finished until `release` is called.
-    nonisolated(unsafe) static var holdBody = false
-    nonisolated(unsafe) static var release: (() -> Void)?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -140,11 +132,7 @@ final class ScriptedURLProtocol: URLProtocol {
             let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: body)
-            if Self.holdBody {
-                Self.release = { [weak self] in self.map { $0.client?.urlProtocolDidFinishLoading($0) } }
-            } else {
-                client?.urlProtocolDidFinishLoading(self)
-            }
+            client?.urlProtocolDidFinishLoading(self)
         } catch {
             client?.urlProtocol(self, didFailWithError: error)
         }
