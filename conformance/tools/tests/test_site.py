@@ -1,8 +1,11 @@
 """docs/site/build.py renders the site from the tree: nothing leaks from the
 templates (a `None`, a stray brace outside code), every local link and anchor
 resolves, every numbered rule of every specification has a panel, and the
-search index is valid JSON whose every URL resolves."""
+search index is valid JSON whose every URL resolves. Built twice: without
+benchmark results (every benchmark section says so) and with one port's
+result (its tiles, table and the home charts against docs/benchmarks.md)."""
 import json
+import os
 import re
 import subprocess
 import sys
@@ -12,13 +15,34 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 SPECS = {"ehbp": "ehbp/SPEC.md", "sigstore": "sigstore/SPEC.md", "verifier": "verifier/SPEC.md"}
+LANGS = ("go", "python", "kotlin", "rust", "js", "swift")
+BENCH = {"lang": "js", "commit": "abc1234", "date": "2026-12-04", "runner": {"os": "Linux-6.8", "cpus": 4, "load": 1.5}, "rows": [
+    {"core": "verifier", "workload": "golden-happy", "metric": "median", "value": 62.0, "unit": "ms", "rounds": 5},
+    {"core": "sigstore", "workload": "accepting bundles", "metric": "median", "value": 18.0, "unit": "ms", "rounds": 3},
+    {"core": "sigstore", "workload": "tinfoil-001-happy-path-snp-tdx-multiplatform", "metric": "median", "value": 16.5, "unit": "ms", "rounds": 3},
+    {"core": "sigstore", "workload": "upstream-happy-path-intoto-in-dsse-v3", "metric": "median", "value": 20.0, "unit": "ms", "rounds": 3},
+    {"core": "ehbp", "workload": "echo-64KiB", "metric": "median", "value": 310.0, "unit": "ms", "rounds": 5},
+    {"core": "ehbp", "workload": "upload-128MiB", "metric": "throughput", "value": 240.0, "unit": "MiB/s", "rounds": 1},
+    {"core": "ehbp", "workload": "upload-128MiB", "metric": "peak_rss", "value": 90.0, "unit": "MiB", "rounds": 1, "note": "whole process"}]}
+
+
+def build(out: Path, bench_dir: Path | None = None) -> dict:
+    env = dict(os.environ, BENCH_DIR=str(bench_dir)) if bench_dir else {k: v for k, v in os.environ.items() if k != "BENCH_DIR"}
+    subprocess.run([sys.executable, str(ROOT / "docs/site/build.py"), "--out", str(out)], check=True, cwd=ROOT, env=env)
+    return {p.stem: p.read_text() for p in out.glob("*.html")} | {"search.json": (out / "search.json").read_text()}
 
 
 @pytest.fixture(scope="module")
 def site(tmp_path_factory):
-    out = tmp_path_factory.mktemp("site")
-    subprocess.run([sys.executable, str(ROOT / "docs/site/build.py"), "--out", str(out)], check=True, cwd=ROOT)
-    return {p.stem: p.read_text() for p in out.glob("*.html")} | {"search.json": (out / "search.json").read_text()}
+    return build(tmp_path_factory.mktemp("site"), tmp_path_factory.mktemp("no-bench"))
+
+
+@pytest.fixture(scope="module")
+def site_bench(tmp_path_factory):
+    bench = tmp_path_factory.mktemp("bench")
+    (bench / "js.json").write_text(json.dumps(BENCH))
+    (bench / "python.json").write_text(json.dumps({**BENCH, "lang": "python", "rows": [{**BENCH["rows"][0], "value": 355.0}]}))  # widens the verifier spread past 20x
+    return build(tmp_path_factory.mktemp("site-bench"), bench)
 
 
 def ids_of(site):
@@ -86,3 +110,26 @@ def test_self_contained(site):
         assert 'localStorage.getItem("theme")' in text and 'id="theme"' in text, name  # the dark-mode toggle and its pre-paint script
         for tag in re.findall(r"<(?:link|script)\b[^>]*>", text):
             assert not re.search(r"(?:href|src)=\"(?:https?:)?//", tag), f"{name}: {tag}"
+
+
+def test_benchmarks_absent_say_so(site):
+    for page in ["index"] + [f"port-{l}" for l in LANGS]:
+        assert "Not measured in this build" in site[page] and 'id="benchmarks"' in site[page], page
+        assert "chart-bench-" not in site[page], page
+
+
+def test_benchmarks_present_render_tiles_table_and_home_charts(site_bench):
+    port = site_bench["port-js"]
+    assert "Not measured" not in port and port.count('<div class="stat">') >= 5  # lines, bundle and the three headline tiles
+    assert "62 ms" in port and "8.5 ms (tinfoil-js)" in port and "7.3&times; slower" in port  # golden-happy against docs/benchmarks.md
+    assert "no reference" in port and "whole process" in port  # accepting bundles has no hand-written row; the note travels
+    assert "Not measured in this build" in site_bench["port-go"]
+    home = site_bench["index"]
+    for core in ("verifier", "sigstore", "ehbp"):
+        assert re.search(rf'<figure class="fig" id="chart-bench-{core}">.*?<svg class="chart".*?</svg>.*?</figure>', home, re.S), core
+    assert "7.3x: 62 ms vs 8.5 ms" in home and "25.9x: 355 ms vs 13.7 ms" in home  # the ratio form: 355 against 8.5 is a spread over 20x
+    assert "<ul class=legend>" in home.split('id="chart-bench-ehbp"')[1].split("</figure>")[0]  # js alone: the paired form, with its legend
+    for name, text in site_bench.items():
+        if name != "search.json":
+            outside = re.sub(r"<(pre|code|blockquote|q|script)\b.*?</\1>", "", re.sub(r'<div class="ruletext">.*?</div>', "", text, flags=re.S), flags=re.S)
+            assert not re.search(r"\bNone\b", outside), name

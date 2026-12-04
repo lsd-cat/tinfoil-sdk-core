@@ -465,6 +465,10 @@ the operation name.
 
 `conformance/tools/check.py` is the gate over the committed code.
 `conformance/tools/bench.py` times the built adapters.
+`conformance/tools/bench_ports.py` runs one port's benchmarks (verifier,
+Sigstore, EHBP) into `conformance/bench/<lang>.json`; CI runs it per port and
+the site shows the numbers next to the hand-written SDKs of
+[benchmarks.md](benchmarks.md).
 
 | `check.py` gate |
 | --- |

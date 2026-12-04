@@ -33,7 +33,8 @@ into `Run`, the core's own loop. The core decides; the residue performs calls. E
 carries a table of its methods and the core that uses them
 ([docs/ports.md](docs/ports.md) section 1). The entry points of the three
 cores, spelled per language, are one table in [docs/surface.md](docs/surface.md)
-section 4.
+section 4. [docs/benchmarks.md](docs/benchmarks.md) measures each port against
+the hand-written SDK it replaces; CI refreshes the port numbers on every run.
 
 | Port | EHBP crypto: X25519, HMAC-SHA-256, AES-256-GCM, random | Sigstore and verifier crypto: SHA-256/384, ECDSA P-256/P-384, Ed25519, RSA-PSS | HTTP | Native lines |
 | --- | --- | --- | --- | --- |

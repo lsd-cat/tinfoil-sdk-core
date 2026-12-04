@@ -16,6 +16,7 @@ import functools
 import html
 import http.server
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -30,6 +31,7 @@ from pygments.formatters import HtmlFormatter
 from pygments.lexers import get_lexer_by_name
 
 ROOT = Path(__file__).resolve().parents[2]
+BENCH_DIR = Path(os.environ.get("BENCH_DIR", ROOT / "conformance/bench"))  # bench_ports.py results, CI artifacts; absent in a local build
 sys.path.insert(0, str(ROOT / "conformance/tools"))
 import check  # noqa: E402  (NATIVE, ROLES, LANGS, spec_rows: the gate's own tables)
 from gen import prune  # noqa: E402  (the Dafny declaration parser and its reference resolution)
@@ -445,12 +447,77 @@ def hbars(id_: str, caption: str, rows_: list[tuple[str, list[int]]], series: li
     return f'<figure class="fig" id="{id_}"><figcaption>{caption}</figcaption><div class="scroll">{"".join(out)}</div>{legend}</figure>'
 
 
+def gbars(id_: str, caption: str, rows_: list[tuple[str, list[float], list[str]]], series: list[str]) -> str:
+    """Grouped horizontal bars of floats: per row one bar per series on one shared linear axis, the bar's own
+    label at its tip and in its <title>; a legend for two or more series. A row's label list has one entry per bar."""
+    lw, cw, bh, gap, top, right = max(80, 7 * max((len(l) for l, *_ in rows_), default=0) + 16), 400, 14, 2, 6, 7 * max((len(t) for _, _, ts in rows_ for t in ts), default=0) + 16
+    pitch = len(series) * (bh + gap) + 10
+    vmax = max((v for _, vs, _ in rows_ for v in vs), default=1.0)
+    step = nice_step(int(vmax) + 1)
+    ticks = list(range(0, (int(vmax) // step + 1) * step + 1, step))
+    scale = cw / max(ticks[-1], 1)
+    h = top + pitch * len(rows_) + 26
+    out = [f'<svg class="chart" viewBox="0 0 {lw + cw + right} {h}" width="{lw + cw + right}" height="{h}" role="img" aria-label="{esc(caption)}">']
+    for t in ticks:
+        x = lw + t * scale
+        out.append(f'<line class="grid" x1="{x:.1f}" y1="{top}" x2="{x:.1f}" y2="{h - 24}"/><text class="tick" x="{x:.1f}" y="{h - 8}" text-anchor="middle">{t:,}</text>')
+    for i, (label, vals, tips) in enumerate(rows_):
+        y0 = top + pitch * i + 5
+        out.append(f'<text class="lbl" x="{lw - 8}" y="{y0 + (pitch - 10) / 2 + 4:.1f}" text-anchor="end">{esc(label)}</text>')
+        for j, (name, v, tip) in enumerate(zip(series, vals, tips)):
+            y, w = y0 + j * (bh + gap), max(v * scale, 1)
+            out.append(seg(lw, y, w, bh, f"s{j + 1}", True, f"{label}: {name} {tip}") + f'<text class="lbl" x="{lw + w + 6:.1f}" y="{y + bh / 2 + 4}">{esc(tip)}</text>')
+    out.append(f'<line class="axis" x1="{lw}" y1="{top}" x2="{lw}" y2="{h - 24}"/></svg>')
+    legend = ("<ul class=legend>" + "".join(f'<li><i class="sw s{j + 1}"></i>{esc(n)}</li>' for j, n in enumerate(series)) + "</ul>") if len(series) > 1 else ""
+    return f'<figure class="fig" id="{id_}"><figcaption>{caption}</figcaption><div class="scroll">{"".join(out)}</div>{legend}</figure>'
+
+
 def stat(label: str, value: str, note: str) -> str:
     return f'<div class="stat"><span class="label">{label}</span><b class="value">{value}</b><small>{note}</small></div>'
 
 
 def fmt_bytes(n: int) -> str:
     return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{n / 1e3:.0f} kB" if n >= 1e3 else f"{n} B"
+
+
+# --- benchmarks ---------------------------------------------------------------------
+# conformance/bench/<lang>.json (bench_ports.py, conformance/schema/bench.schema.json) against the hand-written
+# reference table of docs/benchmarks.md; a port with no result says so instead of failing the build.
+
+HEADLINE = [("verifier", "golden-happy", ("median", "mean")), ("sigstore", "tinfoil-001-happy-path-snp-tdx-multiplatform", ("median", "mean")), ("ehbp", "upload-128MiB", ("throughput",))]
+UNIT = {"ms": " ms", "MiB/s": " MiB/s", "MiB": " MiB"}
+
+
+@functools.cache
+def bench_of(lang: str) -> dict | None:
+    path = BENCH_DIR / f"{lang}.json"
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+@functools.cache
+def reference() -> dict[tuple[str, str, str], tuple[float, str, str]]:
+    """(lang, core, workload) -> (value, unit, measured with) of the hand-written SDKs; `pending` rows are absent."""
+    out = {}
+    for r in table(read("docs/benchmarks.md"), "| Port | Core | Workload | Metric | Value | Unit | Measured with |"):
+        if len(r) == 7 and re.fullmatch(r"[\d.]+", r[4]):
+            out[(r[0], r[1], r[2])] = (float(r[4]), r[5], r[6])
+    return out
+
+
+def bench_row(lang: str, core: str, workload: str, metrics: tuple[str, ...]) -> dict | None:
+    b = bench_of(lang)
+    return next((r for r in (b["rows"] if b else []) if r["core"] == core and r["workload"] == workload and r["metric"] in metrics), None)
+
+
+def num(v: float) -> str:
+    return f"{v:,.0f}" if v >= 100 else f"{v:,.3g}"
+
+
+def ratio(port: dict, ref: tuple[float, str, str] | None) -> float | None:
+    """How many times slower the Dafny port is than the hand-written SDK (ms: port / ref; MiB/s: ref / port)."""
+    if not ref or not ref[0] or not port["value"]:
+        return None
+    return port["value"] / ref[0] if port["unit"] == "ms" else ref[0] / port["value"]
 
 
 STATUSES = ["proved", "tested", "native", "informative", "not yet proved"]
@@ -715,9 +782,56 @@ class Site:
         body.append("<h3>API surface</h3><p>The entry points of the three cores in this language (docs/surface.md section 4).</p>" + rows([[r[0], r[col]] for r in table(surf, SURFACE)], ["Entry point", head[col]]))
         head, col = header(ports, "| Member |"), column(header(ports, "| Member |"))
         body.append("<h3>EHBP members</h3>" + rows([[r[0], r[col]] for r in table(ports, "| Member |")], ["Member", head[col]]))
+        body.append(self.benchmarks(lang))
         regions = [[r[0], r[2]] for r in table(gen, "| Target | Source |") if lang in r[3] or "all" in r[3]]
         body.append(f'<h2>Generated</h2><p>Bundle: <a href="{GH}/{BUNDLE_OF[lang]}">{BUNDLE_OF[lang]}</a>, {bundle:,} bytes' + (" (reached through the C ABI of ports/rust/ffi)" if lang == "swift" else "") + ".</p>" + rows(regions, ["Target", "Output"]))
         self.add(f"port-{lang}", f"Port: {lang}", "".join(body))
+
+    def benchmarks(self, lang: str) -> str:
+        """Stat tiles for the three headline numbers, then every row of the port's result beside the hand-written reference and the ratio."""
+        b = bench_of(lang)
+        if not b:
+            return f'<h2 id="benchmarks">Benchmarks</h2><p class="muted">Not measured in this build: <code>conformance/bench/{lang}.json</code> is absent. CI writes it with <code>conformance/tools/bench_ports.py --lang {lang}</code>; the reference numbers are in <a href="{GH}/docs/benchmarks.md">docs/benchmarks.md</a>.</p>'
+        tiles = ""
+        for core, workload, metrics in HEADLINE:
+            if r := bench_row(lang, core, workload, metrics):
+                tiles += stat(f"{core}: {workload}", f"{num(r['value'])}{UNIT[r['unit']]}", r["metric"] + (", " + r["note"] if r.get("note") else "") + f", {r['rounds']} round" + ("s" if r["rounds"] != 1 else ""))
+        table_ = []
+        for r in b["rows"]:
+            ref = reference().get((lang, r["core"], r["workload"])) if r["metric"] != "peak_rss" else None
+            q = ratio(r, ref)
+            table_.append([r["core"], f"`{r['workload']}`", r["metric"] + (f" ({r['note']})" if r.get("note") else ""), f"{num(r['value'])}{UNIT[r['unit']]}",
+                           f"{num(ref[0])}{UNIT[ref[1]]} ({ref[2]})" if ref else "no reference" if r["metric"] != "peak_rss" else "",
+                           f"{q:.1f}&times; slower" if q and q >= 1 else f"{1 / q:.1f}&times; faster" if q else ""])
+        run = b["runner"]
+        return (f'<h2 id="benchmarks">Benchmarks</h2><p>Commit {b["commit"]} on {b["date"]}: {esc(run["os"])}, {run["cpus"]} cores, load {run["load"]} at the start; a shared CI runner, so read the ratio, not the milliseconds. '
+                f'How each row is measured and the reference numbers: <a href="{GH}/docs/benchmarks.md">docs/benchmarks.md</a>.</p><div class="stats">{tiles}</div>'
+                + rows(table_, ["Core", "Workload", "Metric", "Dafny port", "Hand-written SDK", "Ratio"], cell=lambda c: inline(c) if c.startswith("`") else c))
+
+    def bench_charts(self) -> str:
+        """One chart per core over the six languages, the Dafny port against the hand-written SDK: paired bars on one
+        linear axis when every value fits (spread under 20x); else the ratio as the bar, the two numbers as its label."""
+        if not any(bench_of(l) for l in check.LANGS):
+            return '<h2 id="benchmarks">Benchmarks</h2><p class="muted">Not measured in this build: no <code>conformance/bench/&lt;lang&gt;.json</code> (CI runs <code>bench_ports.py</code> per port and the site job collects the results).</p>'
+        out = [f'<h2 id="benchmarks">Benchmarks</h2><p>The Dafny port of each core against the hand-written SDK it replaces, one workload per core (<a href="{GH}/docs/benchmarks.md">docs/benchmarks.md</a>: what is measured, the reference numbers and their date). The port numbers are the CI results of this build; a shared runner, so the ratio is the figure to read.</p>']
+        for core, workload, metrics in HEADLINE:
+            pairs = [(l, bench_row(l, core, workload, metrics), reference().get((l, core, workload))) for l in check.LANGS]
+            pairs = [(l, r, ref) for l, r, ref in pairs if r]
+            if not pairs:
+                out.append(f'<p class="muted">{core}: no port measured <code>{workload}</code> in this build.</p>')
+                continue
+            unit = UNIT[pairs[0][1]["unit"]]
+            values = [r["value"] for _, r, _ in pairs] + [ref[0] for _, _, ref in pairs if ref]
+            paired = max(values) / max(min(values), 1e-9) < 20
+            if paired:
+                fig = gbars(f"chart-bench-{core}", f"{core}: {workload}, Dafny port and hand-written SDK ({unit.strip()})",
+                            [(l, [r["value"], ref[0] if ref else 0], [num(r["value"]) + unit, num(ref[0]) + unit if ref else "no reference"]) for l, r, ref in pairs], ["Dafny port", "hand-written SDK"])
+            else:
+                fig = gbars(f"chart-bench-{core}", f"{core}: {workload}, how many times slower the Dafny port is than the hand-written SDK",
+                            [(l, [ratio(r, ref) or 0], [f"{ratio(r, ref):.1f}x: {num(r['value'])}{unit} vs {num(ref[0])}{unit}" if ratio(r, ref) else f"{num(r['value'])}{unit}, no reference"]) for l, r, ref in pairs], ["slower than the hand-written SDK"])
+            out.append(fig + rows([[l, f"{num(r['value'])}{unit}" + (f" ({r['note']})" if r.get("note") else ""), f"{num(ref[0])}{unit} ({ref[2]})" if ref else "pending", f"{ratio(r, ref):.1f}&times;" if ratio(r, ref) else ""] for l, r, ref in pairs],
+                                   ["Language", "Dafny port", "Hand-written SDK", "Slower by"], cell=str))
+        return "".join(out)
 
     # -- home and conformance --
 
@@ -773,7 +887,7 @@ class Site:
                   + hbars("chart-residue", "Hand-written lines per language by role", [(l, residue(l)) for l in check.LANGS], ROLE_SERIES, gray="other")
                   + hbars("chart-lines", "Dafny lines per layer, inside top-level declarations", dafny_lines(), ["executable", "proofs", "tests"]))
         self.add("index", "The Tinfoil SDK core: the bill of trust", prose(section(self.walk, "## 1. What the core is")) + diagram + cards + "<h2>Bill of trust</h2><p>Computed from the tree at every build: what each layer is, who wrote it, whether it is proved and what gate checks it.</p>"
-                 + charts + '<div class="card">' + self.bill() + "</div><h2>The surface per language</h2><p>The entry points of the three cores, spelled per language (docs/surface.md section 4).</p>" + rows(table(surf, SURFACE), header(surf, SURFACE))
+                 + charts + '<div class="card">' + self.bill() + "</div>" + self.bench_charts() + "<h2>The surface per language</h2><p>The entry points of the three cores, spelled per language (docs/surface.md section 4).</p>" + rows(table(surf, SURFACE), header(surf, SURFACE))
                  + "<h2>What is proved</h2><h3>The ten properties of the EHBP core</h3><ol>" + plist + "</ol>" + proves)
 
     def conformance(self) -> None:

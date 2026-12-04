@@ -226,7 +226,7 @@ def generated() -> bool:
     return ok
 
 
-DOCS = ["WALKTHROUGH.md", "core.md", "ports.md", "surface.md", "generated.md", "swift-ffi.md", "conformance.md", "errors.md", "sigstore.md", "verifier.md"]
+DOCS = ["WALKTHROUGH.md", "core.md", "ports.md", "surface.md", "generated.md", "swift-ffi.md", "conformance.md", "errors.md", "sigstore.md", "verifier.md", "benchmarks.md"]
 BASES = ["", "conformance/tools", "conformance", "docs", "build", "shared", "ehbp", "sigstore", "verifier", "ports"]
 EXT = re.compile(r"\.(dfy|py|go|rs|swift|kt|ts|j2|sh|yml|md|json|js|mjs|h|toml)$")
 SKIP = {"ports/swift/EHBPCore.xcframework", "ports/js/dist", "conformance/.venv/bin/python", "application/problem+json"}
