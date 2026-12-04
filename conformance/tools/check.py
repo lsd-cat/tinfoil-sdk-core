@@ -61,7 +61,7 @@ PATTERNS = {
 # port has no need for (Swift's bytes and strings cross the FFI as they are).
 NATIVE = {
     "go": ("ports/go/internal/native/{}.go", {"crypto": 110, "http": 180, "session": 60, "pump": 170}, set()),
-    "python": ("ports/python/src/ehbp/native/{}.py", {"crypto": 80, "http": 140, "session": 55, "pump": 105}, set()),
+    "python": ("ports/python/src/ehbp/native/{}.py", {"crypto": 190, "http": 140, "session": 55, "pump": 105}, set()),  # crypto: as js
     "kotlin": ("ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/{}.kt", {"crypto": 70, "http": 160, "session": 40, "pump": 125}, set()),
     "rust": ("ports/rust/src/native/{}.rs", {"crypto": 80, "http": 190, "session": 60, "pump": 190}, set()),
     "js": ("ports/js/src/native/{}.ts", {"crypto": 195, "http": 170, "session": 40, "pump": 145}, set()),  # crypto: EHBP's five, the Sigstore trait's six and the verifier's RSASSA-PSS
@@ -82,10 +82,11 @@ ROLES = {
            "errors": "ports/go/protocol/errors.go", "protocol": "ports/go/protocol/protocol.go",
            "server": "ports/go/internal/native/server.go"},
     "python": {"client": "ports/python/src/ehbp/client.py", "core": "ports/python/src/ehbp/core.py",
-               "errors": "ports/python/src/ehbp/errors.py", "protocol": "ports/python/src/ehbp/protocol.py"},
+               "errors": "ports/python/src/ehbp/errors.py", "protocol": "ports/python/src/ehbp/protocol.py",
+               "sigstore": "ports/python/src/ehbp/sigstore.py", "verifier": "ports/python/src/ehbp/verifier.py"},
     "js": {"client": "ports/js/src/client.ts", "core": "ports/js/src/core.ts",
            "errors": "ports/js/src/errors.ts", "protocol": "ports/js/src/protocol.ts",
-           "sigstore": "ports/js/src/sigstore.ts", "verifier": "ports/js/src/verifier.ts"},  # the Sigstore and attestation verifier shims (ports.md section 4), JavaScript only
+           "sigstore": "ports/js/src/sigstore.ts", "verifier": "ports/js/src/verifier.ts"},  # the Sigstore and attestation verifier shims (ports.md section 4), JavaScript and Python
     "rust": {"client": "ports/rust/src/client.rs", "core": "ports/rust/src/core.rs",
              "errors": "ports/rust/src/error.rs", "protocol": "ports/rust/src/protocol.rs"},
     "kotlin": {"client": "ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/client/Client.kt",
