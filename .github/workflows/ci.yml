@@ -119,6 +119,10 @@ jobs:
           go test -race ./...
       - name: Run the harness
         run: python3 conformance/harness/run.py --adapter go
+      - name: Run the sigstore family
+        run: python3 conformance/harness/run.py --family sigstore --adapter go
+      - name: Run the verifier family
+        run: python3 conformance/harness/run.py --family verifier --adapter go
       - name: Pack the module
         run: tar czf go-module.tgz ports/go
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

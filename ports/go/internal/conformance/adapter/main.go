@@ -10,8 +10,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +24,8 @@ import (
 
 	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/client"
 	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/protocol"
+	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/sigstore"
+	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/verifier"
 )
 
 type fixture struct {
@@ -74,11 +78,18 @@ func main() {
 	_ = json.NewEncoder(os.Stdout).Encode(r)
 }
 
-// mapErr reads the canonical code the library attached (protocol.CodeOf); it
-// never matches message text. Uncoded errors are adapter/transport input errors.
+// mapErr reads the canonical code the library attached (protocol.CodeOf, or a
+// sigstore or verifier Error's); it never matches message text. Uncoded errors
+// are adapter/transport input errors.
 func mapErr(err error) string {
+	var se *sigstore.Error
+	var ve *verifier.Error
 	if c := protocol.CodeOf(err); c != "" {
 		return string(c)
+	} else if errors.As(err, &se) {
+		return se.Code
+	} else if errors.As(err, &ve) {
+		return ve.Code
 	}
 	return "INVALID_INPUT"
 }
@@ -161,6 +172,51 @@ func run(fx *fixture, r *result) error {
 		return exchange(fx, r, "bytes", true, false, false, false)
 	case "token_after_exchange":
 		return exchange(fx, r, "bytes", false, false, true, false)
+	case "sigstore_verify":
+		// The sigstore family (conformance/schema/sigstore-fixture.schema.json; the harness inlines the root).
+		var policy sigstore.Policy
+		if err := json.Unmarshal(jsonIn(fx, "policy"), &policy); err != nil {
+			fatal(err)
+		}
+		artifact := sigstore.Artifact{Digest: hexIn(fx, "digest_hex")}
+		if fx.Inputs["artifact_hex"] != nil {
+			artifact = sigstore.Artifact{Data: hexIn(fx, "artifact_hex")}
+		}
+		_, err := sigstore.VerifyBundle(b64In(fx, "bundle_json"), b64In(fx, "trusted_root_json"), policy, artifact)
+		return err
+	case "verifier_stage":
+		// The verifier family (conformance/schema/verifier-fixture.schema.json; the harness inlines the anchors): the facts as UTF-8 hex.
+		var in struct {
+			AmdChainPems []string `json:"amd_chain_pems"`
+			PinKind      string   `json:"pin_kind"`
+			RegistryIds  []string `json:"registry_ids"`
+			TinfoilKeys  *struct {
+				ConfigKeys    []string `json:"config_keys"`
+				FreshnessKeys []string `json:"freshness_keys"`
+				RegistryRoots []string `json:"registry_roots"`
+			} `json:"tinfoil_keys"`
+		}
+		raw, _ := json.Marshal(fx.Inputs)
+		if err := json.Unmarshal(raw, &in); err != nil {
+			fatal(err)
+		}
+		trust := verifier.Trust{SigstoreRoot: b64In(fx, "sigstore_root_json"), IntelRootPem: []byte(strIn(fx, "intel_root_pem"))}
+		for _, c := range in.AmdChainPems {
+			trust.AmdChains = append(trust.AmdChains, []byte(c))
+		}
+		if k := in.TinfoilKeys; k != nil {
+			trust.TinfoilKeys = &verifier.TinfoilKeys{ConfigKeys: b64s(k.ConfigKeys), FreshnessKeys: b64s(k.FreshnessKeys), RegistryRoots: b64s(k.RegistryRoots)}
+		}
+		var nonce []byte
+		if strIn(fx, "nonce_hex") != "" {
+			nonce = hexIn(fx, "nonce_hex")
+		}
+		facts, err := verifier.Stage(strIn(fx, "stage"), b64In(fx, "document_json"), nonce, strIn(fx, "repo"), trust, intIn(fx, "verification_time_unix"), in.PinKind == "project", in.RegistryIds)
+		if err != nil {
+			return err
+		}
+		setBody(r, []byte(facts))
+		return nil
 	default:
 		return fmt.Errorf("unknown operation %q", fx.Operation)
 	}
@@ -421,6 +477,29 @@ func setBody(r *result, b []byte) {
 // broken fixture, so fail the adapter loudly (ADAPTER_CRASH in the harness)
 // rather than feed an empty value to a crypto API and report its reaction.
 func hexIn(fx *fixture, key string) []byte { return mustHex(strIn(fx, key), key) }
+func b64In(fx *fixture, key string) []byte {
+	b, err := base64.StdEncoding.DecodeString(strIn(fx, key))
+	if err != nil {
+		fatal(fmt.Errorf("fixture %s: input %q not base64", fx.ID, key))
+	}
+	return b
+}
+func b64s(ss []string) [][]byte {
+	out := make([][]byte, len(ss))
+	for i, s := range ss {
+		if out[i], _ = base64.StdEncoding.DecodeString(s); out[i] == nil {
+			out[i] = []byte{}
+		}
+	}
+	return out
+}
+func jsonIn(fx *fixture, key string) []byte {
+	b, err := json.Marshal(fx.Inputs[key])
+	if err != nil || fx.Inputs[key] == nil {
+		fatal(fmt.Errorf("fixture %s: input %q missing", fx.ID, key))
+	}
+	return b
+}
 func strIn(fx *fixture, key string) string {
 	s, ok := fx.Inputs[key].(string)
 	if !ok {

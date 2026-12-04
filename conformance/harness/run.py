@@ -45,10 +45,10 @@ FIXTURE_DIR = ROOT / "conformance/vectors" / "conformance"
 # the one operation sigstore_verify; the verifier family
 # (conformance/schema/verifier-fixture.schema.json) through load_verifier():
 # one operation verifier_stage. Both run on the adapters whose port carries
-# the two cores (CORE_RUNNERS: JavaScript and Python), so every other adapter
-# sees them as not applicable.
+# the two cores (CORE_RUNNERS: JavaScript, Python and Go), so every other
+# adapter sees them as not applicable.
 FAMILIES = {"conformance": "conformance", "sigstore": "sigstore", "verifier": "verifier"}
-CORE_RUNNERS = ["js", "js-chromium", "js-firefox", "python"]
+CORE_RUNNERS = ["js", "js-chromium", "js-firefox", "python", "go"]
 SIGSTORE_SCHEMA = ROOT / "conformance/schema/sigstore-fixture.schema.json"
 VERIFIER_SPEC = ROOT / "verifier/SPEC.md"
 NEEDS_CLOCK_NOW = 1768435200  # verifier/NOTES.md section 6: inside every synthetic window of the needs-clock cases
