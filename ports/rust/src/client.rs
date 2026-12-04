@@ -1,6 +1,6 @@
 //! The API shim over the event-driven EHBP core (ehbp/events.dfy).
 //! Every protocol decision is made by the core; this file parses URLs,
-//! collects headers, wraps bodies as streams, runs the pump in `native/pump.rs`
+//! collects headers, wraps bodies as streams, runs the core's `Run` through `native/pump.rs`
 //! and turns the core's terminal actions back into reqwest-shaped responses
 //! (docs/ports.md section 3).
 
@@ -28,7 +28,7 @@ use crate::{
     core::SessionRecoveryToken,
     native::{
         http::{BodyStream, Http},
-        pump::{self, header_seq, seq, str, Guard},
+        pump::{self, feed, header_seq, seq, str, Guard},
         session::Session,
     },
     Code, Error, Result,
@@ -145,12 +145,13 @@ impl Client {
             body.map(|b| b.0),
         );
         let guard = Guard(x.clone());
-        x.feed(start).await;
+        feed(&x, start).await;
+        let x = x.as_ref();
         // The native response leaves the exchange only on a passthrough.
         let response = x
             .response
             .lock()
-            .await
+            .unwrap()
             .take_if(|_| x.out.lock().unwrap().passthrough);
         let mut out = x.out.lock().unwrap();
         if let Some(err) = out.failure.take() {
@@ -185,8 +186,8 @@ async fn discover_from(
         http_client.clone(),
         None,
     );
-    x.feed(ev::Event::DiscoverStart {}).await;
-    let mut out = x.out.lock().unwrap();
+    feed(&x, ev::Event::DiscoverStart {}).await;
+    let mut out = x.as_ref().out.lock().unwrap();
     if let Some(err) = out.failure.take() {
         return Err(err);
     }

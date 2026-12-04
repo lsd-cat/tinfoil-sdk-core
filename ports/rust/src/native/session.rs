@@ -1,15 +1,15 @@
 use std::sync::{Arc, Mutex};
 
-use dafny_runtime::{DynAny, Object, UpcastObject, UpcastObjectFn};
 use ehbp_core::{
     EHBPEvents as ev,
     Std::Wrappers as wrappers,
-    EHBP::{self as core, Sequence},
+    EHBP::{self as core},
 };
 
-use super::pump::{bytes, core_token};
+use super::pump::core_token;
 
 // session: a mutex around one SessionStore value; every rule is SessionApply.
+// The core's Session trait is implemented by Http over this store (http.rs).
 
 #[rustfmt::skip]
 pub(crate) struct Session {
@@ -51,22 +51,4 @@ impl Session {
             wrappers::Option::None {} => None,
         }
     }
-
-    /// The handle `PerformSession` takes.
-    pub fn object(this: &Object<Session>) -> Object<dyn ev::Session> { UpcastObject::<dyn ev::Session>::upcast(this.as_ref()) }
-}
-
-/// The core's Session trait: each method converts at the runtime boundary and calls one binding.
-#[rustfmt::skip]
-impl ev::Session for Session {
-    fn BeginSession(&self) -> u64 { self.begin_session() }
-    fn PublishToken(&self, generation: u64, exported_secret: &Sequence<u8>, request_enc: &Sequence<u8>) { self.publish_token(generation, &bytes(exported_secret), &bytes(request_enc)) }
-    fn ClearToken(&self, generation: u64) { self.clear_token(generation) }
-}
-
-impl UpcastObject<DynAny> for Session {
-    UpcastObjectFn!(DynAny);
-}
-impl UpcastObject<dyn ev::Session> for Session {
-    UpcastObjectFn!(dyn ev::Session);
 }
