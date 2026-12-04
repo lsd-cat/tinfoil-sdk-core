@@ -2543,7 +2543,15 @@ pub unsafe extern "C" fn ehbp_free_buf(buf: *mut u8, len: usize) {
 
 // ---------------------------------------------------------------------------
 // The Sigstore and verifier cores: their methods over the crypto trait behind `callback`
-// (`ctx` may be null: the crypto methods carry no state).
+// (`ctx` may be null: the crypto methods carry no state). Each runs on a thread with an
+// 8 MiB stack: the verifier's TDX path recurses past the 512 KiB of a Swift pool thread.
+
+fn big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|s| {
+        let t = std::thread::Builder::new().stack_size(8 << 20).spawn_scoped(s, f).expect("spawn");
+        t.join().unwrap_or_else(|p| std::panic::resume_unwind(p))
+    })
+}
 
 /// One trait-taking core method by op number (METHODS in gen/ffi.py), encoded arguments in, encoded result out.
 /// 0 ok; 1 malformed input; 2 unknown op; -1 the core panicked or the callback failed.
@@ -2552,14 +2560,12 @@ pub unsafe extern "C" fn ehbp_free_buf(buf: *mut u8, len: usize) {
 #[no_mangle]
 pub unsafe extern "C" fn ehbp_method(op: u32, input: *const u8, len: usize, callback: Callback, ctx: *mut c_void, out: *mut *mut u8, out_len: *mut usize) -> i32 {
     let bytes = std::slice::from_raw_parts(input, len);
-    guarded(out, out_len, || {
-        let (cs, cv) = crypto(callback, ctx);
-        match method(op, bytes, &cs, &cv) {
-            Ok(Some(v)) => Ok(v),
-            Ok(None) => Err(2),
-            Err(Bad) => Err(1),
-        }
-    })
+    let (cs, cv) = crypto(callback, ctx);
+    guarded(out, out_len, || big_stack(move || match method(op, bytes, &cs, &cv) {
+        Ok(Some(v)) => Ok(v),
+        Ok(None) => Err(2),
+        Err(Bad) => Err(1),
+    }))
 }
 
 /// A trusted root the Sigstore core has loaded once (`LoadRoot`), for many `ehbp_sigstore_verify_with_root` calls.
@@ -2573,10 +2579,10 @@ pub struct EhbpRoot(Arc<sigstore::Root>);
 pub unsafe extern "C" fn ehbp_sigstore_load_root(input: *const u8, len: usize, callback: Callback, ctx: *mut c_void, root: *mut *mut EhbpRoot, out: *mut *mut u8, out_len: *mut usize) -> i32 {
     let bytes = std::slice::from_raw_parts(input, len);
     *root = std::ptr::null_mut();
+    let (cs, _) = crypto(callback, ctx);
     guarded(out, out_len, || {
-        let (cs, _) = crypto(callback, ctx);
         let mut w = Writer(Vec::new());
-        match sigstore::_default::LoadRoot(&cs, &Sequence::from_array_owned(bytes.to_vec())).as_ref() {
+        match big_stack(move || sigstore::_default::LoadRoot(&cs, &Sequence::from_array_owned(bytes.to_vec()))).as_ref() {
             sigstore::Chk::Ok { value } => {
                 *root = Box::into_raw(Box::new(EhbpRoot(value.clone())));
                 w.u8(0);
@@ -2607,10 +2613,10 @@ pub unsafe extern "C" fn ehbp_sigstore_root_free(root: *mut EhbpRoot) {
 pub unsafe extern "C" fn ehbp_sigstore_verify_with_root(root: *const EhbpRoot, input: *const u8, len: usize, callback: Callback, ctx: *mut c_void, out: *mut *mut u8, out_len: *mut usize) -> i32 {
     let bytes = std::slice::from_raw_parts(input, len);
     let root = &*root;
-    guarded(out, out_len, || {
+    let (cs, _) = crypto(callback, ctx);
+    guarded(out, out_len, || big_stack(move || {
         let mut r = Reader(bytes);
         let (bundle, policy, artifact) = (|| Ok::<_, Bad>((r.seq()?, Arc::new(r.sigstore_policy()?), Arc::new(r.sigstore_artifact_input()?))))().and_then(|a| r.done().map(|_| a)).map_err(|Bad| 1)?;
-        let (cs, _) = crypto(callback, ctx);
         let mut w = Writer(Vec::new());
         match sigstore::_default::VerifyWithRoot(&cs, &bundle, &root.0, &policy, &artifact).as_ref() {
             sigstore::Chk::Ok { value } => {
@@ -2623,7 +2629,7 @@ pub unsafe extern "C" fn ehbp_sigstore_verify_with_root(root: *const EhbpRoot, i
             }
         }
         Ok(w.0)
-    })
+    }))
 }
 
 /// One conformance stage over the verifier core (RunStage of verifier/fixtures.dfy, as the Rust port's
@@ -2634,7 +2640,8 @@ pub unsafe extern "C" fn ehbp_sigstore_verify_with_root(root: *const EhbpRoot, i
 #[no_mangle]
 pub unsafe extern "C" fn ehbp_verifier_stage(input: *const u8, len: usize, callback: Callback, ctx: *mut c_void, out: *mut *mut u8, out_len: *mut usize) -> i32 {
     let bytes = std::slice::from_raw_parts(input, len);
-    guarded(out, out_len, || {
+    let (_, cv) = crypto(callback, ctx);
+    guarded(out, out_len, || big_stack(move || {
         let mut r = Reader(bytes);
         let args = (|| {
             let (stage, document, nonce, repo, project) = (r.str()?, r.seq()?, Arc::new(r.option_bytes()?), r.str()?, r.bool()?);
@@ -2643,13 +2650,12 @@ pub unsafe extern "C" fn ehbp_verifier_stage(input: *const u8, len: usize, callb
             Ok::<_, Bad>((stage, document, nonce, repo, project, ids, Arc::new(r.verifier_trust()?), r.int()?))
         })().and_then(|a| r.done().map(|_| a)).map_err(|Bad| 1)?;
         let (stage, document, nonce, repo, project, ids, trust, now) = args;
-        let (_, cv) = crypto(callback, ctx);
         let text = |s: &Sequence<DafnyChar>| s.iter().map(|c| c.0).collect::<String>();
         let facts = stage::run_stage(&cv, &text(&stage), &document, &nonce, &text(&repo), project, &ids, &trust, &now);
         let mut w = Writer(Vec::new());
         w.result_string_verifier_ver_fault(&facts);
         Ok(w.0)
-    })
+    }))
 }
 
 #[cfg(test)]
