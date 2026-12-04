@@ -13,8 +13,8 @@ fn anchor(a: &Value) -> Value {
 }
 
 /// The fixture's inputs as the shim takes them (the AMD chain as one PEM: ASK then ARK, as verifier_run.py).
-pub fn inputs(id: &str) -> (Value, Vec<u8>, Vec<u8>, VerifierTrust, String, i64) {
-    let all: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(format!("{DIR}/golden.json")).unwrap()).unwrap();
+pub fn inputs(file: &str, id: &str) -> (Value, Vec<u8>, Option<Vec<u8>>, VerifierTrust, String, i64) {
+    let all: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(format!("{DIR}/{file}.json")).unwrap()).unwrap();
     let fx = all.iter().find(|f| f["id"] == id).unwrap().clone();
     let i = &fx["inputs"];
     let t = &i["trust"];
@@ -26,12 +26,14 @@ pub fn inputs(id: &str) -> (Value, Vec<u8>, Vec<u8>, VerifierTrust, String, i64)
         tinfoil_keys: None,
     };
     let document = b64(i["document_json"].as_str().unwrap());
-    (fx.clone(), document, hex::decode(i["nonce_hex"].as_str().unwrap()).unwrap(), trust, i["repo"].as_str().unwrap().to_string(), i["verification_time_unix"].as_i64().unwrap())
+    let nonce = Some(hex::decode(i["nonce_hex"].as_str().unwrap()).unwrap()).filter(|n| !n.is_empty());
+    (fx.clone(), document, nonce, trust, i["repo"].as_str().unwrap().to_string(), i["verification_time_unix"].as_i64().unwrap_or(1768435200)) // the needs-clock instant of verifier_run.py
 }
 
 #[test]
 fn verify_attestation_accepts_the_golden_document_with_its_pinned_facts() {
-    let (fx, document, nonce, trust, repo, now) = inputs("golden-happy");
+    let (fx, document, nonce, trust, repo, now) = inputs("golden", "golden-happy");
+    let nonce = nonce.unwrap();
     let v = verify_attestation(&document, &nonce, &trust, &VerifierPolicy::new(VerifierPin::repo(&repo)), now).unwrap();
     let want = &fx["expect"]["outputs"];
     let regs = |k: &str| want[k]["registers"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect::<Vec<_>>();
@@ -48,9 +50,19 @@ fn verify_attestation_accepts_the_golden_document_with_its_pinned_facts() {
 
 #[test]
 fn verify_attestation_rejects_with_the_spec_code() {
-    let (_, document, nonce, trust, repo, now) = inputs("i5-not-endorsed");
-    let err = verify_attestation(&document, &nonce, &trust, &VerifierPolicy::new(VerifierPin::repo(&repo)), now).unwrap_err();
+    let (_, document, nonce, trust, repo, now) = inputs("golden", "i5-not-endorsed");
+    let err = verify_attestation(&document, nonce.as_deref().unwrap(), &trust, &VerifierPolicy::new(VerifierPin::repo(&repo)), now).unwrap_err();
     assert_eq!(err.code, "POLICY_NOT_ENDORSED");
     assert!(err.to_string().starts_with("POLICY_NOT_ENDORSED: "));
     assert_eq!(verifier_stage("nope", &document, None, &repo, &trust, now, false, &[]).unwrap_err().code, "INVALID_INPUT");
+}
+
+/// The TDX quote path recurses deeper than the SEV one: it fits the 2 MiB stack of a tokio worker thread.
+#[test]
+fn tdx_quote_stage_runs_on_a_worker_sized_stack() {
+    let (fx, document, nonce, trust, repo, now) = inputs("quote-tdx", "tdx-happy");
+    let stage = fx["operation"].as_str().unwrap().to_string();
+    let facts = std::thread::Builder::new().stack_size(2 << 20).spawn(move || verifier_stage(&stage, &document, nonce.as_deref(), &repo, &trust, now, false, &[]).unwrap()).unwrap().join().unwrap();
+    let regs: Vec<&str> = facts.strip_prefix("enclave_measurement=").unwrap().split(',').collect(); // MRTD and RTMR0 to RTMR3
+    assert!(regs.len() == 5 && regs.iter().all(|r| r.len() == 96), "{facts}");
 }
