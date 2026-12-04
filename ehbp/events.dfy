@@ -214,6 +214,7 @@ module EHBPEvents {
   /** Performs a crypto action on c and returns its result event. */
   method PerformCrypto(c: Crypto, a: Action) returns (r: Performed)
     requires KindOf(a) == KCrypto
+    ensures r.Got?
   {
     match a
     case X25519(scalar, point) =>
@@ -1159,6 +1160,21 @@ module EHBPEvents {
       (if !results[6].AeadOpenResult? || results[6].ok then ["AeadOpen: accepted a frame shorter than the tag"] else []) +
       (if !results[7].RandomResult? || !results[8].RandomResult? || |results[7].data| != 32 || |results[8].data| != 32 then ["RandomBytes: length"] else []) +
       (if results[7] == results[8] then ["RandomBytes: repeated output"] else [])
+  }
+
+  /** The port self-check in one call: SelfCheckActions performed on c in order, judged by SelfCheckJudge; the
+      failed checks, empty on pass. */
+  method SelfCheck(c: Crypto) returns (failures: seq<string>)
+  {
+    var results: seq<Event> := [];
+    for i := 0 to |SelfCheckActions|
+      invariant |results| == i
+    {
+      assert KindOf(SelfCheckActions[i]) == KCrypto;
+      var p := PerformCrypto(c, SelfCheckActions[i]);
+      results := results + [p.e];
+    }
+    failures := SelfCheckJudge(results);
   }
 
   // ---------------------------------------------------------------------------
