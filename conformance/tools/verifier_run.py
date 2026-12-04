@@ -17,10 +17,14 @@ import base64
 import collections
 import json
 import subprocess
+import importlib.util
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+_spec = importlib.util.spec_from_file_location("patch_runtime", ROOT / "build/patch-runtime.py")
+patch_runtime = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(patch_runtime)
 OUT = ROOT / "verifier/fixtures-py"
 VECTORS = ROOT / "conformance/vectors" / "verifier"
 NEEDS_CLOCK_NOW = 1768435200  # NOTES section 6: inside every synthetic window of the needs-clock cases
@@ -55,6 +59,8 @@ def translate() -> None:
 
 def load():
     translate()
+    # The port's crypto imports ehbp, whose core needs the patched runtime (SeqOfStr); patch this copy the same way.
+    patch_runtime.patch(OUT / "_dafny/__init__.py", patch_runtime.PY)
     sys.path.insert(0, str(OUT))
     sys.setrecursionlimit(100000)
     import _dafny  # noqa: E402
