@@ -1,5 +1,5 @@
 use aes_gcm::{
-    aead::{Aead, KeyInit},
+    aead::{consts::U12, Aead, KeyInit},
     Aes256Gcm, Nonce,
 };
 use dafny_runtime::{DynAny, Object, UpcastObject, UpcastObjectFn};
@@ -16,8 +16,8 @@ use crate::core::{bytes, seq};
 // x25519-dalek (its raw output; the core refuses an all-zero one), hmac with sha2, aes-gcm, rand's OsRng.
 
 #[rustfmt::skip]
-fn gcm(key: &[u8], nonce: &[u8]) -> Option<Aes256Gcm> {
-    (nonce.len() == 12).then(|| Aes256Gcm::new_from_slice(key).ok()).flatten()
+fn gcm<'a>(key: &[u8], nonce: &'a [u8]) -> Option<(Aes256Gcm, &'a Nonce<U12>)> {
+    Some((Aes256Gcm::new_from_slice(key).ok()?, <&Nonce<U12>>::try_from(nonce).ok()?))
 }
 
 #[rustfmt::skip]
@@ -33,12 +33,12 @@ pub(crate) fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
 
 #[rustfmt::skip]
 pub(crate) fn aead_seal(key: &[u8], nonce: &[u8], plaintext: &[u8]) -> Vec<u8> {
-    gcm(key, nonce).and_then(|g| g.encrypt(Nonce::from_slice(nonce), plaintext).ok()).unwrap_or_default()
+    gcm(key, nonce).and_then(|(g, n)| g.encrypt(n, plaintext).ok()).unwrap_or_default()
 }
 
 #[rustfmt::skip]
 pub(crate) fn aead_open(key: &[u8], nonce: &[u8], ciphertext: &[u8]) -> (bool, Vec<u8>) {
-    match gcm(key, nonce).and_then(|g| g.decrypt(Nonce::from_slice(nonce), ciphertext).ok()) { Some(v) => (true, v), None => (false, Vec::new()) }
+    match gcm(key, nonce).and_then(|(g, n)| g.decrypt(n, ciphertext).ok()) { Some(v) => (true, v), None => (false, Vec::new()) }
 }
 
 #[rustfmt::skip]
