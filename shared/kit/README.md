@@ -66,7 +66,7 @@ Strict hex encoding and decoding (SPEC 4.1).
 | `IsHex` | `(s: string)` | Holds for strict hex (SPEC 4.1): even length, no prefix, no whitespace, digits of either case. |
 | `DecodeHex` | `(s: string): Option<bytes>` | Decodes strict hex to bytes, two digits per byte; None unless IsHex(s). |
 | `HexDigits` | `: string := "0123456789abcdef"` | The lowercase digits EncodeHex writes. |
-| `EncodeHex` | `(b: bytes): string` | Encodes bytes as lowercase hex, two digits per byte. |
+| `EncodeHex` | `(b: bytes): string` | Encodes bytes as lowercase hex, two digits per byte; compiled as one loop over a preallocated array, proved equal to the comprehension (an input of 2 GiB or more takes it). |
 
 **Proofs**
 
@@ -109,7 +109,7 @@ A bounded RFC 8259 parser and the string escaper.
 | `Hex4` | `(s: string, i: nat): Option<int>` | The value of the four hex digits at i, as in a \uXXXX escape; None if absent or not hex. |
 | `MaxJsonStringChars` | `: nat := 1024` | Decoded characters kept per string (1,024): longer strings are cut by Keep, so a hostile document cannot make the parser copy quadratically. |
 | `Keep` | `(acc: string, add: string): string` | Appends add to acc, cut to MaxJsonStringChars characters in all. |
-| `LiteralEnd` | `(s: string, i: nat): (j: nat)` | The end of the run of unescaped characters from i: the index of the next quote, backslash, control character, or the end of input. |
+| `LiteralEnd` | `(s: string, i: nat): (j: nat)` | The end of the run of unescaped characters from i: the index of the next quote, backslash, control character, or the end of input; compiled as a loop. |
 | `ParseString` | `(s: string, i: nat, acc: string): (r: Option<(string, nat)>)` | Parses a string body from i (just after the opening quote): the decoded text and the index after the closing quote; an invalid surrogate escape decodes to U+FFFD. |
 | `Frac` | `(s: string, i: nat): (r: Option<nat>)` | The index after the optional fraction at i; None for a '.' without digits. |
 | `Exponent` | `(s: string, i: nat): (r: Option<nat>)` | The index after the optional exponent at i; None for an 'e' without digits. |
@@ -173,6 +173,7 @@ Strict base64 (RFC 4648 section 4) and unpadded base64url (section 5), four digi
 | `IsBase64Char` | `(c: char)` | Holds for a character of the standard alphabet. |
 | `Sextet` | `(c: char): nat` | The six-bit value of a standard-alphabet digit. |
 | `Digit` | `(v: nat): char` | The digit of a six-bit value; Sextet inverts it. |
+| `Val` | `(c: char): (v: uint8)` | The six-bit value of a standard-alphabet digit as a byte, 64 for any other character; what the decoder's loop reads, one comparison chain per character. |
 | `IsBlock` | `(t: string)` | Holds for four standard-alphabet digits. |
 | `EncodeBlock` | `(a: uint8, b: uint8, c: uint8): string` | The four digits of three bytes. |
 | `DecodeBlock` | `(t: string): bytes` | The three bytes of four digits. |
@@ -184,7 +185,7 @@ Strict base64 (RFC 4648 section 4) and unpadded base64url (section 5), four digi
 | `DecodeTail` | `(t: string): bytes` | The one or two bytes under a canonical final block. |
 | `IsStrict` | `(s: string)` | Holds for canonical padded standard base64. |
 | `Padding` | `(n: nat): nat` | How many '=' Encode appends for n bytes: 0, 2 or 1 by n mod 3. |
-| `Encode` | `(b: bytes): string` | Encodes bytes as padded standard base64 (RFC 4648 section 4). |
+| `Encode` | `(b: bytes): string` | Encodes bytes as padded standard base64 (RFC 4648 section 4); compiled as one loop over a preallocated array that reads three bytes and writes four digits per block, proved equal to the block-by-block spec (an input of 2^30 bytes or more takes the spec). |
 | `DecodeStrict` | `(s: string): Option<bytes>` | Decodes canonical padded standard base64; None for anything else (whitespace, the URL alphabet, missing padding, non-zero bits under the padding). |
 | `IsUrlChar` | `(c: char)` | Holds for a character of the base64url alphabet. |
 | `ToUrl` | `(c: char): char` | Maps a standard-alphabet character to its base64url one ('+' to '-', '/' to '_'). |
@@ -221,10 +222,10 @@ Strict UTF-8 (Unicode 15 table 3-7: no overlong form, no surrogate, nothing past
 | `ValidFrom` | `(b: bytes, i: nat)` | Holds when b from i on is a run of well-formed sequences; an if-chain so every backend compiles the recursion as a loop (under `&&` the JavaScript backend does not, and overflowed on a 10 KiB input). |
 | `IsValidUtf8` | `(b: bytes)` | Holds when b is well-formed UTF-8: no overlong form, no surrogate, nothing past U+10FFFF, no truncation. |
 | `DecodeFrom` | `(b: bytes, i: nat): string` | The recursive spec of DecodeStrict from offset i. |
-| `DecodeStrict` | `(b: bytes): Option<string>` | Decodes well-formed UTF-8, else None; compiled as a loop over a preallocated array, proved equal to DecodeFrom. |
+| `DecodeStrict` | `(b: bytes): Option<string>` | Decodes well-formed UTF-8, else None; compiled as one pass over a preallocated array that classifies and decodes each sequence in place, proved equal to DecodeFrom (an input of 4 GiB or more takes the recursive spec). |
 | `EncodeChar` | `(c: char): (e: bytes)` | The one to four UTF-8 bytes of c. |
 | `EncodeFrom` | `(s: string, i: nat): bytes` | The recursive spec of Encode from index i. |
-| `Encode` | `(s: string): bytes` | The UTF-8 of s; compiled as a loop over a preallocated array of four bytes per character, proved equal to EncodeFrom. |
+| `Encode` | `(s: string): bytes` | The UTF-8 of s; compiled as one pass over a preallocated array of four bytes per character, writing each character's bytes in place, proved equal to EncodeFrom (an input of 2^30 characters or more takes the recursive spec). |
 
 **Proofs**
 
@@ -251,10 +252,11 @@ The JSON Canonicalization Scheme (RFC 8785) over Kit.Json.Value.
 | `Less` | `(a: string, b: string)` | Holds when a sorts before b as a JCS member name: code unit by code unit, a proper prefix first. |
 | `Insert` | `<T>(m: (string, T), s: seq<(string, T)>): seq<(string, T)>` | Inserts m into the sorted s from the right, after any equal name (stable). |
 | `Sort` | `<T>(ms: seq<(string, T)>): seq<(string, T)>` | Sorts members by name under Less, stably; compiled as an insertion-sort loop over an array, proved equal to the recursive form. |
-| `Concat` | `(ps: seq<string>): string` | Concatenates strings; compiled as one array fill, proved equal to the recursive form. |
+| `Concat` | `(ps: seq<string>): string` | Concatenates strings; compiled as a balanced tree of concatenations (ConcatRange), proved equal to the recursive form: a backend that concatenates lazily copies the output once, one that copies O(log n) times, and no character is touched one by one. |
+| `ConcatRange` | `(ps: seq<string>, lo: nat, hi: nat) returns (r: string)` | The concatenation of ps[lo..hi], halving the range at each level. |
 | `Join` | `(ps: seq<string>, sep: string): string` | Concatenates ps with sep between consecutive parts. |
 | `EscChar` | `(c: char): string` | The JCS escape of one character (RFC 8785 section 3.2.2.2): the short forms, \u00xx for the other control characters, itself otherwise. |
-| `Quote` | `(s: string): (q: string)` | The quoted, escaped form of s. |
+| `Quote` | `(s: string): (q: string)` | The quoted, escaped form of s; compiled as one pass over a preallocated array of six characters per character of s, writing each character or its escape in place, proved equal to the Concat form (an input of 2^29 characters or more takes it). |
 | `IntValue` | `(raw: string, i: nat, acc: nat): nat` | The value of the digit string raw from index i on, accumulating into acc. |
 | `MaxSafeInteger` | `: nat := 0x20_0000_0000_0000 // 2^53` | 2^53, the first integer Serialize refuses. |
 | `IsCanonicalInt` | `(raw: string)` | Holds for the number texts Serialize accepts: a non-negative integer below 2^53, digits without a leading zero. |
@@ -264,6 +266,7 @@ The JSON Canonicalization Scheme (RFC 8785) over Kit.Json.Value.
 
 | Lemma | States |
 | --- | --- |
+| `ConcatSplit` | Concat distributes over a split of its input. |
 | `LessAsymmetric` | Less is asymmetric: a before b rules out b before a. |
 | `Sorted` | Holds when no member sorts before its predecessor. |
 | `InsertSorted` | Inserting into a sorted sequence keeps it sorted and adds exactly that member. |
@@ -446,7 +449,7 @@ The anchored identity pattern language.
 | `Reach` | `(p: string, st: seq<bool>, i: nat): bool` | Holds when position i is reachable from a position in st by skipping stars (which match the empty run). |
 | `Closure` | `(p: string, st: seq<bool>): seq<bool>` | The positions reachable from st through stars. |
 | `Advance` | `(p: string, st: seq<bool>, c: char): seq<bool>` | The positions reachable after consuming c from the closed set st. |
-| `Run` | `(p: string, st: seq<bool>, s: string, j: nat): bool` | Holds when s[j..] drives the automaton from st to the end of p. |
+| `Run` | `(p: string, st: seq<bool>, s: string, j: nat): bool` | Holds when s[j..] drives the automaton from st to the end of p; compiled as a loop over two position arrays (the pattern copied to an array once), each step writing Advance then Reach in place, proved equal to the recursive form. |
 | `Initial` | `(p: string): seq<bool>` | The state before any input: position 0 only. |
 | `Matches` | `(p: string, s: string): bool` | Holds when p matches all of s: a character matches itself, one star any run without '/', two or more stars any run. |
 

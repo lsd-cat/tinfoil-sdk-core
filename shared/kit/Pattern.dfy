@@ -48,12 +48,53 @@ module Kit.Pattern {
       || (i < |p| && p[i] == '*' && st[i] && (Double(p, i) || c != '/')))
   }
 
-  /** Holds when s[j..] drives the automaton from st to the end of p. */
+  /** Holds when s[j..] drives the automaton from st to the end of p; compiled as a loop over two position
+      arrays (the pattern copied to an array once), each step writing Advance then Reach in place, proved equal
+      to the recursive form. */
   function Run(p: string, st: seq<bool>, s: string, j: nat): bool
     requires |st| == |p| + 1 && j <= |s|
     decreases |s| - j
   {
     if j == |s| then st[|p|] else Run(p, Closure(p, Advance(p, st, s[j])), s, j + 1)
+  }
+  by method {
+    var n := |p|;
+    var pa := new char[n](i requires 0 <= i < n => p[i]);
+    var cur := new bool[n + 1](i requires 0 <= i <= n => st[i]);
+    var nxt := new bool[n + 1](_ => false);
+    ghost var g := st;
+    var k := j;
+    while k < |s|
+      invariant fresh(cur) && fresh(nxt) && cur != nxt && cur.Length == n + 1 && nxt.Length == n + 1
+      invariant j <= k <= |s| && |g| == n + 1 && cur[..] == g && pa[..] == p
+      invariant Run(p, st, s, j) == Run(p, g, s, k)
+    {
+      var c := s[k];
+      ghost var adv := Advance(p, g, c);
+      var i := 0;
+      while i <= n
+        invariant i <= n + 1 && cur[..] == g && pa[..] == p
+        invariant forall t :: 0 <= t < i ==> nxt[t] == adv[t]
+      {
+        nxt[i] := (i > 0 && pa[i - 1] != '*' && pa[i - 1] == c && cur[i - 1])
+          || (i < n && pa[i] == '*' && cur[i] && ((i > 0 && pa[i - 1] == '*') || (i + 1 < n && pa[i + 1] == '*') || c != '/'));
+        i := i + 1;
+      }
+      i := 0;
+      while i <= n
+        invariant i <= n + 1 && cur[..] == g && pa[..] == p
+        invariant forall t :: 0 <= t < i ==> nxt[t] == Reach(p, adv, t)
+        invariant forall t :: i <= t <= n ==> nxt[t] == adv[t]
+      {
+        nxt[i] := nxt[i] || (i > 0 && pa[i - 1] == '*' && nxt[i - 1]);
+        i := i + 1;
+      }
+      g := nxt[..];
+      assert g == Closure(p, adv);
+      cur, nxt := nxt, cur;
+      k := k + 1;
+    }
+    return cur[n];
   }
 
   /** The state before any input: position 0 only. */
