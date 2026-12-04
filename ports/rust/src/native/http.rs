@@ -105,8 +105,8 @@ impl Http {
                 *x.state.lock().unwrap() = next;
                 let wrappers::Option::Some { value: a } = outcome.as_ref() else { return Ok(Outcome::None) };
                 Ok(match a.as_ref() {
-                    A::Passthrough { .. } => Outcome::Passthrough { status: u16::from(*a.status()), headers: header_pairs(a.headers()), prefix: bytes(a.prefix()) },
-                    A::Done { .. } => Outcome::Done { status: u16::from(*a.status()), headers: header_pairs(a.headers()) },
+                    A::Passthrough { .. } => Outcome::Passthrough { status: u16::from(a.status().clone()), headers: header_pairs(a.headers()), prefix: bytes(a.prefix()) },
+                    A::Done { .. } => Outcome::Done { status: u16::from(a.status().clone()), headers: header_pairs(a.headers()) },
                     A::Discovered { .. } => Outcome::Discovered(bytes(a.publicKey())),
                     A::Fail { .. } => return Err(error(a.code(), &string(a.message()), x.out.lock().unwrap().cause.take())),
                     _ => Outcome::Finished,

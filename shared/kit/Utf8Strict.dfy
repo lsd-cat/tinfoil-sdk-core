@@ -104,8 +104,8 @@ module Kit.Utf8Strict {
       }
       assert SeqLen(b, i as nat) == w as nat && CodePoint(b, i as nat) == cp as int;
       ghost var pre := a[..n];
-      a[n] := cp as char;
-      assert a[..n + 1] == pre + [cp as char];
+      a[n] := (cp as int) as char;  // shortcut: the Rust backend emits `cp as char` for a uint32 (invalid Rust); the int form compiles, same value
+      assert a[..n + 1] == pre + [(cp as int) as char];
       i, n := i + w, n + 1;
     }
     assert a[..n] + DecodeFrom(b, i as nat) == a[..n];

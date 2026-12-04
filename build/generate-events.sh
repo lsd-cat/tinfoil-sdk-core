@@ -9,8 +9,8 @@
 # build/program.dfy (the client core ehbp/events.dfy, no server, no tests,
 # the Sigstore core sigstore/core.dfy and the verifier core verifier/core.dfy
 # in one bundle) for JavaScript (ports/js/generated), Python
-# (ports/python/generated) and Java (ports/kotlin/generated); and the client
-# core alone for Rust (ports/rust/generated, crate ehbp-events-core).
+# (ports/python/generated), Rust (ports/rust/generated, crate
+# ehbp-events-core) and Java (ports/kotlin/generated).
 # Tests live in ehbp/tests.dfy and are never translated. Pass
 # --no-verify to skip verification.
 set -eu
@@ -59,7 +59,7 @@ rm -rf "$OUT/python/generated" && mkdir -p "$OUT/python/generated"
 cp -R "$TMP/program-py/." "$OUT/python/generated/"
 rm -f "$OUT/python/generated/__main__.py"
 
-dafny translate rs --no-verify --enforce-determinism --rust-sync --include-runtime --output "$TMP/ehbp_events" ehbp/events.dfy
+dafny translate rs --no-verify --enforce-determinism --rust-sync --include-runtime --output "$TMP/ehbp_events" build/program.dfy
 rm -rf "$OUT/rust/generated" && mkdir -p "$OUT/rust/generated"
 cp -R "$TMP/ehbp_events-rust/src" "$OUT/rust/generated/"
 cat > "$OUT/rust/generated/Cargo.toml" <<'TOML'
@@ -73,7 +73,7 @@ publish = false
 path = "src/ehbp_events.rs"
 
 [dependencies]
-dafny_runtime = { package = "dafny-runtime", version = "=0.3.1", features = ["small-int", "sync"] }
+dafny_runtime = { package = "dafny-runtime", version = "=0.3.1", features = ["sync"] }
 TOML
 
 dafny translate java --no-verify --output "$TMP/program" build/program.dfy

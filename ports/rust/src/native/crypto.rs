@@ -1,3 +1,21 @@
+//! crypto: the native primitives of the Rust glue (docs/ports.md section 1),
+//! bytes in and bytes out, and the trait objects over them: `Crypto` for EHBP,
+//! `CoreCrypto` for the Sigstore and verifier cores.
+//!
+//! | method                | used by  | library                                                                 |
+//! | x25519                | EHBP     | x25519-dalek                                                            |
+//! | hmac_sha256           | EHBP     | hmac with sha2                                                          |
+//! | aead_seal             | EHBP     | aes-gcm                                                                 |
+//! | aead_open             | EHBP     | aes-gcm                                                                 |
+//! | random_bytes          | EHBP     | rand OsRng                                                              |
+//! | sha256                | Sigstore | sha2                                                                    |
+//! | sha384                | Sigstore | sha2                                                                    |
+//! | verify_ecdsa          | Sigstore | p256/p384 `verify_prehash` over the digest, DER signature (the artifact signature only) |
+//! | verify_ecdsa_sha256   | Sigstore | sha2 then verify_ecdsa                                                  |
+//! | verify_ecdsa_sha384   | Sigstore | sha2 then verify_ecdsa                                                  |
+//! | verify_ed25519        | Sigstore | ed25519-dalek `verify_strict`                                           |
+//! | verify_rsa_pss_sha384 | Verifier | rsa RSASSA-PSS SHA-384, MGF1-SHA-384, salt 48, over the message         |
+
 use aes_gcm::{
     aead::{consts::U12, Aead, KeyInit},
     Aes256Gcm, Nonce,
@@ -5,9 +23,11 @@ use aes_gcm::{
 use dafny_runtime::{DynAny, Object, UpcastObject, UpcastObjectFn};
 use ehbp_core::EHBPEvents as ev;
 use ehbp_core::EHBP::Sequence;
+use ehbp_core::{Sigstore as sigstore, Verifier as verifier};
 use hmac::{Hmac, Mac};
+use p256::{ecdsa::signature::hazmat::PrehashVerifier, pkcs8::DecodePublicKey};
 use rand::{rngs::OsRng, TryRngCore};
-use sha2::Sha256;
+use sha2::{Digest, Sha256, Sha384};
 
 use crate::core::{bytes, seq};
 
@@ -62,7 +82,7 @@ impl ev::Crypto for Crypto {
     fn HmacSha256(&self, key: &Sequence<u8>, data: &Sequence<u8>) -> Sequence<u8> { seq(&hmac_sha256(&bytes(key), &bytes(data))) }
     fn AeadSeal(&self, key: &Sequence<u8>, nonce: &Sequence<u8>, plaintext: &Sequence<u8>) -> Sequence<u8> { seq(&aead_seal(&bytes(key), &bytes(nonce), &bytes(plaintext))) }
     fn AeadOpen(&self, key: &Sequence<u8>, nonce: &Sequence<u8>, ciphertext: &Sequence<u8>) -> (bool, Sequence<u8>) { let (ok, plaintext) = aead_open(&bytes(key), &bytes(nonce), &bytes(ciphertext)); (ok, seq(&plaintext)) }
-    fn RandomBytes(&self, length: &ehbp_core::EHBP::nat) -> Sequence<u8> { seq(&random_bytes((*length).into())) }
+    fn RandomBytes(&self, length: &ehbp_core::EHBP::nat) -> Sequence<u8> { seq(&random_bytes(length.clone().into())) }
 }
 
 impl UpcastObject<DynAny> for Crypto {
@@ -70,4 +90,74 @@ impl UpcastObject<DynAny> for Crypto {
 }
 impl UpcastObject<dyn ev::Crypto> for Crypto {
     UpcastObjectFn!(dyn ev::Crypto);
+}
+
+// Sigstore (sigstore/core.dfy, trait Crypto): the key is SPKI DER, parsed by
+// the curve crate; any malformation is false. Verifier adds RSASSA-PSS.
+
+#[rustfmt::skip]
+pub(crate) fn sha256(data: &[u8]) -> Vec<u8> { Sha256::digest(data).to_vec() }
+#[rustfmt::skip]
+pub(crate) fn sha384(data: &[u8]) -> Vec<u8> { Sha384::digest(data).to_vec() }
+
+/// ECDSA over a precomputed digest (SHA-256 or SHA-384 by its length), P-256 or P-384 by the key, DER Ecdsa-Sig-Value.
+#[rustfmt::skip]
+pub(crate) fn verify_ecdsa(spki: &[u8], digest: &[u8], sig: &[u8]) -> bool {
+    if !matches!(digest.len(), 32 | 48) { return false; }
+    if let Ok(key) = p256::ecdsa::VerifyingKey::from_public_key_der(spki) {
+        return p256::ecdsa::Signature::from_der(sig).is_ok_and(|s| key.verify_prehash(digest, &s).is_ok());
+    }
+    p384::ecdsa::VerifyingKey::from_public_key_der(spki).is_ok_and(|key| p384::ecdsa::Signature::from_der(sig).is_ok_and(|s| key.verify_prehash(digest, &s).is_ok()))
+}
+
+#[rustfmt::skip]
+pub(crate) fn verify_ecdsa_sha256(spki: &[u8], msg: &[u8], sig: &[u8]) -> bool { verify_ecdsa(spki, &sha256(msg), sig) }
+#[rustfmt::skip]
+pub(crate) fn verify_ecdsa_sha384(spki: &[u8], msg: &[u8], sig: &[u8]) -> bool { verify_ecdsa(spki, &sha384(msg), sig) }
+
+/// Ed25519 over the message, 64-byte signature; strict RFC 8032. The SPKI of an Ed25519 key has one encoding (RFC 8410): the 12-byte prefix then the point.
+#[rustfmt::skip]
+pub(crate) fn verify_ed25519(spki: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    let (Some(point), Ok(sig)) = (spki.strip_prefix(b"\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00"), ed25519_dalek::Signature::from_slice(sig)) else { return false };
+    <[u8; 32]>::try_from(point).ok().and_then(|p| ed25519_dalek::VerifyingKey::from_bytes(&p).ok()).is_some_and(|key| key.verify_strict(msg, &sig).is_ok())
+}
+
+/// RSASSA-PSS with SHA-384, MGF1-SHA-384 and a 48-byte salt over the message.
+#[rustfmt::skip]
+pub(crate) fn verify_rsa_pss_sha384(spki: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+    rsa::RsaPublicKey::from_public_key_der(spki).is_ok_and(|key| key.verify(rsa::pss::Pss::new_with_salt::<Sha384>(48), &sha384(msg), sig).is_ok())
+}
+
+/// The Sigstore and verifier cores' Crypto traits over the bindings above; `CoreCrypto::object()` is the handle the shims pass.
+pub(crate) struct CoreCrypto;
+
+#[rustfmt::skip]
+impl CoreCrypto {
+    pub fn object() -> Object<dyn verifier::Crypto> { UpcastObject::<dyn verifier::Crypto>::upcast(Object::new(CoreCrypto).as_ref()) }
+    pub fn sigstore() -> Object<dyn sigstore::Crypto> { UpcastObject::<dyn sigstore::Crypto>::upcast(Object::new(CoreCrypto).as_ref()) }
+}
+
+#[rustfmt::skip]
+impl sigstore::Crypto for CoreCrypto {
+    fn Sha256(&self, b: &Sequence<u8>) -> Sequence<u8> { seq(&sha256(&bytes(b))) }
+    fn Sha384(&self, b: &Sequence<u8>) -> Sequence<u8> { seq(&sha384(&bytes(b))) }
+    fn VerifyEcdsa(&self, spki: &Sequence<u8>, digest: &Sequence<u8>, sig: &Sequence<u8>) -> bool { verify_ecdsa(&bytes(spki), &bytes(digest), &bytes(sig)) }
+    fn VerifyEd25519(&self, spki: &Sequence<u8>, msg: &Sequence<u8>, sig: &Sequence<u8>) -> bool { verify_ed25519(&bytes(spki), &bytes(msg), &bytes(sig)) }
+    fn VerifyEcdsaSha256(&self, spki: &Sequence<u8>, msg: &Sequence<u8>, sig: &Sequence<u8>) -> bool { verify_ecdsa_sha256(&bytes(spki), &bytes(msg), &bytes(sig)) }
+    fn VerifyEcdsaSha384(&self, spki: &Sequence<u8>, msg: &Sequence<u8>, sig: &Sequence<u8>) -> bool { verify_ecdsa_sha384(&bytes(spki), &bytes(msg), &bytes(sig)) }
+}
+
+#[rustfmt::skip]
+impl verifier::Crypto for CoreCrypto {
+    fn VerifyRsaPssSha384(&self, spki: &Sequence<u8>, msg: &Sequence<u8>, sig: &Sequence<u8>) -> bool { verify_rsa_pss_sha384(&bytes(spki), &bytes(msg), &bytes(sig)) }
+}
+
+impl UpcastObject<DynAny> for CoreCrypto {
+    UpcastObjectFn!(DynAny);
+}
+impl UpcastObject<dyn sigstore::Crypto> for CoreCrypto {
+    UpcastObjectFn!(dyn sigstore::Crypto);
+}
+impl UpcastObject<dyn verifier::Crypto> for CoreCrypto {
+    UpcastObjectFn!(dyn verifier::Crypto);
 }

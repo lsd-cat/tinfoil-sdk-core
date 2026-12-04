@@ -62,9 +62,9 @@ NATIVE = {
     "go": ("ports/go/internal/native/{}.go", {"crypto": 190, "http": 260, "session": 60}),  # crypto: as js
     "python": ("ports/python/src/ehbp/native/{}.py", {"crypto": 190, "http": 180, "session": 55}),  # crypto: as js
     "kotlin": ("ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/{}.kt", {"crypto": 140, "http": 230, "session": 40}),  # crypto: EHBP's five, the Sigstore trait's six and the verifier's RSASSA-PSS
-    "rust": ("ports/rust/src/native/{}.rs", {"crypto": 80, "http": 290, "session": 60}),
+    "rust": ("ports/rust/src/native/{}.rs", {"crypto": 170, "http": 290, "session": 60}),  # crypto: as js
     "js": ("ports/js/src/native/{}.ts", {"crypto": 195, "http": 230, "session": 40}),  # crypto: EHBP's five, the Sigstore trait's six and the verifier's RSASSA-PSS
-    "swift": ("ports/swift/Sources/EHBP/Native/{}.swift", {"crypto": 45, "http": 300, "session": 35}),  # http: the C callback that is the three traits
+    "swift": ("ports/swift/Sources/EHBP/Native/{}.swift", {"crypto": 150, "http": 300, "session": 35}),  # http: the C callback that is the three traits; crypto: as js, plus the callback of the two cores
 }
 CAPITALIZED = {"kotlin", "swift"}  # Crypto.kt, Crypto.swift
 
@@ -86,14 +86,16 @@ ROLES = {
                "sigstore": "ports/python/src/ehbp/sigstore.py", "verifier": "ports/python/src/ehbp/verifier.py"},
     "js": {"client": "ports/js/src/client.ts", "core": "ports/js/src/core.ts",
            "errors": "ports/js/src/errors.ts", "protocol": "ports/js/src/protocol.ts",
-           "sigstore": "ports/js/src/sigstore.ts", "verifier": "ports/js/src/verifier.ts"},  # the Sigstore and attestation verifier shims (ports.md section 4), JavaScript and Python
+           "sigstore": "ports/js/src/sigstore.ts", "verifier": "ports/js/src/verifier.ts"},  # the Sigstore and attestation verifier shims (ports.md section 4): JavaScript, Python, Rust and Swift
     "rust": {"client": "ports/rust/src/client.rs", "core": "ports/rust/src/core.rs",
-             "errors": "ports/rust/src/error.rs", "protocol": "ports/rust/src/protocol.rs"},
+             "errors": "ports/rust/src/error.rs", "protocol": "ports/rust/src/protocol.rs",
+             "sigstore": "ports/rust/src/sigstore.rs", "verifier": "ports/rust/src/verifier.rs"},
     "kotlin": {"client": "ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/client/Client.kt",
                "core": "ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Core.kt", "errors": "ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/protocol/Errors.kt",
                "protocol": "ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/protocol/Protocol.kt"},
     "swift": {"client": "ports/swift/Sources/EHBP/Client.swift", "core": "ports/swift/Sources/EHBP/Core.swift",
-              "errors": "ports/swift/Sources/EHBP/Errors.swift", "protocol": "ports/swift/Sources/EHBP/Protocol.swift"},
+              "errors": "ports/swift/Sources/EHBP/Errors.swift", "protocol": "ports/swift/Sources/EHBP/Protocol.swift",
+              "sigstore": "ports/swift/Sources/EHBP/Sigstore.swift", "verifier": "ports/swift/Sources/EHBP/Verifier.swift"},
 }
 # the files of the ports.md section 3 table's column per port, in column order
 SHIMS = {lang: [r["client"], r["core"]] + (["ports/rust/src/lib.rs"] if lang == "rust" else []) for lang, r in ROLES.items()}

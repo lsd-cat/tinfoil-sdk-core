@@ -5,12 +5,14 @@
 
 use std::io::Read;
 
+use base64::Engine;
 use futures_util::StreamExt;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use tinfoil_ehbp::{
     core::{derive_response_keys, marshal_config, nonce_for, parse_config, parse_token, SessionRecoveryToken},
-    Body, Client, Code, Error, KeySource,
+    verifier_stage, verify_bundle, Body, Client, Code, Error, KeySource, SigstoreArtifact, SigstoreError, SigstoreIdentity, SigstoreKey, SigstorePolicy,
+    SigstorePolicyKind, SigstoreSan, SigstoreSanType, SigstoreSelector, SigstoreWindow, TinfoilKeys, VerifierError, VerifierTrust,
 };
 
 const HEADER_SUBSET: [&str; 4] = ["ehbp-response-nonce", "content-length", "transfer-encoding", "content-type"];
@@ -61,14 +63,27 @@ async fn main() {
     println!("{}", serde_json::to_string(&out).unwrap());
 }
 
-/// The canonical code the library attached (Error::code()); anything uncoded is a caller/adapter input error.
-fn map_error(err: &Error) -> String {
-    err.code()
-        .map(|c| c.as_str().to_string())
-        .unwrap_or_else(|| "INVALID_INPUT".to_string())
+/// The canonical code the library attached (Error::code(), or a SigstoreError's or VerifierError's); anything uncoded is a caller/adapter input error.
+fn map_error(err: &Failure) -> String {
+    match err {
+        Failure::Ehbp(e) => e.code().map(|c| c.as_str().to_string()).unwrap_or_else(|| "INVALID_INPUT".to_string()),
+        Failure::Sigstore(e) => e.code.clone(),
+        Failure::Verifier(e) => e.code.clone(),
+    }
 }
 
-async fn run(fx: &Value, out: &mut Out) -> Result<(), Error> {
+/// What an operation fails with: one of the three libraries' errors.
+#[derive(Debug, thiserror::Error)]
+enum Failure {
+    #[error(transparent)]
+    Ehbp(#[from] Error),
+    #[error(transparent)]
+    Sigstore(#[from] SigstoreError),
+    #[error(transparent)]
+    Verifier(#[from] VerifierError),
+}
+
+async fn run(fx: &Value, out: &mut Out) -> Result<(), Failure> {
     match fx["operation"].as_str().unwrap_or("") {
         "derive_keys" => {
             let km = derive_response_keys(&hex_in(fx, "exportedSecret")?, &hex_in(fx, "requestEnc")?, &hex_in(fx, "responseNonce")?)?;
@@ -131,9 +146,52 @@ async fn run(fx: &Value, out: &mut Out) -> Result<(), Error> {
         "token_after_exchange" => {
             exchange(fx, out, "bytes", false, false, true, false).await?;
         }
-        other => return Err(Error::Coded(Code::InvalidInput, format!("unknown operation {other}"))),
+        "sigstore_verify" => {
+            // The sigstore family (conformance/schema/sigstore-fixture.schema.json; the harness inlines the root).
+            let ins = &fx["inputs"];
+            let artifact = match ins["artifact_hex"].as_str() { Some(_) => SigstoreArtifact::Data(hex_in(fx, "artifact_hex")?), None => SigstoreArtifact::Digest(hex_in(fx, "digest_hex")?) };
+            verify_bundle(&b64_in(fx, "bundle_json"), &b64_in(fx, "trusted_root_json"), &sigstore_policy(&ins["policy"]), &artifact, ins["policy"]["now"].as_i64())?;
+        }
+        "verifier_stage" => {
+            // The verifier family (conformance/schema/verifier-fixture.schema.json; the harness inlines the anchors): the facts as UTF-8 hex.
+            let ins = &fx["inputs"];
+            let b64s = |v: &Value| v.as_array().into_iter().flatten().map(|k| base64::engine::general_purpose::STANDARD.decode(k.as_str().unwrap_or("")).unwrap_or_default()).collect();
+            let trust = VerifierTrust {
+                sigstore_root: b64_in(fx, "sigstore_root_json"),
+                amd_chains: ins["amd_chain_pems"].as_array().into_iter().flatten().map(|c| c.as_str().unwrap_or("").as_bytes().to_vec()).collect(),
+                intel_root_pem: str_in(fx, "intel_root_pem").as_bytes().to_vec(),
+                tinfoil_keys: ins.get("tinfoil_keys").map(|k| TinfoilKeys { config_keys: b64s(&k["config_keys"]), freshness_keys: b64s(&k["freshness_keys"]), registry_roots: b64s(&k["registry_roots"]) }),
+            };
+            let nonce = if str_in(fx, "nonce_hex").is_empty() { None } else { Some(hex_in(fx, "nonce_hex")?) };
+            let ids: Vec<String> = ins["registry_ids"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+            let facts = verifier_stage(str_in(fx, "stage"), &b64_in(fx, "document_json"), nonce.as_deref(), str_in(fx, "repo"), &trust, int_in(fx, "verification_time_unix") as i64, ins["pin_kind"] == "project", &ids)?;
+            out.body_hex = Some(hex::encode(facts));
+        }
+        other => return Err(Error::Coded(Code::InvalidInput, format!("unknown operation {other}")).into()),
     }
     Ok(())
+}
+
+/// The fixture policy (sigstore/SPEC.md 3.5 in the fixture shape) as the library's typed policy.
+fn sigstore_policy(p: &Value) -> SigstorePolicy {
+    let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let kind = match p.get("identity").filter(|v| v.is_object()) {
+        Some(id) => SigstorePolicyKind::Identity(SigstoreIdentity {
+            san: id["san"].as_str().map_or_else(|| SigstoreSan::Pattern(s(&id["san_pattern"])), |v| SigstoreSan::Exact(v.into())),
+            san_type: match id["san_type"].as_str() { Some("URI") => SigstoreSanType::Uri, Some("EMAIL") => SigstoreSanType::Email, _ => SigstoreSanType::OtherName },
+            issuer: s(&id["issuer"]),
+            extensions: id["extensions"].as_array().into_iter().flatten().map(|e| (s(&e["oid"]), s(&e["value"]))).collect(),
+        }),
+        None => SigstorePolicyKind::Keys(p["keys"].as_array().into_iter().flatten().map(|k| {
+            let (hint, valid_for) = (k["hint"].as_str().map(String::from), k.get("valid_for").filter(|v| v.is_object()).map(|w| SigstoreWindow { start: s(&w["start"]), end: w["end"].as_str().map(String::from) }));
+            match k["certificate_der_hex"].as_str() {
+                Some(der) => SigstoreKey::Certificate { der: hex::decode(der).unwrap_or_default(), hint, valid_for },
+                None => SigstoreKey::Key { spki: hex::decode(k["spki_hex"].as_str().unwrap_or("")).unwrap_or_default(), algorithm: s(&k["algorithm"]), hint, valid_for },
+            }
+        }).collect()),
+    };
+    let selector = match p["subject_selector"].as_str() { None | Some("any") => SigstoreSelector::Any, Some("first") => SigstoreSelector::First, Some(n) => SigstoreSelector::Named(n.into()) };
+    SigstorePolicy { kind, tlog_threshold: p["tlog_threshold"].as_u64().unwrap_or(1), sct_threshold: p["sct_threshold"].as_u64().unwrap_or(1), selector, require_observer_time: p["require_observer_time"].as_bool().unwrap_or(true) }
 }
 
 /// A client over the oracle, discovering its key through the library.
@@ -322,6 +380,13 @@ fn subset_headers<'a>(get: impl Fn(&str) -> Option<&'a str>) -> Map<String, Valu
 // Fixture inputs are repository-controlled; a missing field is a broken fixture, so fail loudly (ADAPTER_CRASH).
 fn hex_in(fx: &Value, key: &str) -> Result<Vec<u8>, Error> {
     hex::decode(str_in(fx, key)).map_err(|e| Error::Coded(Code::InvalidInput, format!("fixture field {key}: {e}")))
+}
+
+fn b64_in(fx: &Value, key: &str) -> Vec<u8> {
+    base64::engine::general_purpose::STANDARD.decode(str_in(fx, key)).unwrap_or_else(|e| {
+        eprintln!("fixture: input {key}: {e}");
+        std::process::exit(2)
+    })
 }
 
 fn str_in<'a>(fx: &'a Value, key: &str) -> &'a str {
