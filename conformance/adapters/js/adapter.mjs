@@ -116,8 +116,11 @@ async function run(fx, res) {
       // The verifier family (conformance/schema/verifier-fixture.schema.json; the harness inlines the anchors): the facts as UTF-8 hex.
       const ins = fx.inputs;
       const utf8 = (s) => new TextEncoder().encode(s);
-      const trust = { sigstoreRoot: b64In(fx, 'sigstore_root_json'), amdChains: ins.amd_chain_pems.map(utf8), intelRootPem: utf8(strIn(fx, 'intel_root_pem')) };
-      const facts = await verifierStage(strIn(fx, 'stage'), b64In(fx, 'document_json'), ins.nonce_hex ? hexIn(fx, 'nonce_hex') : undefined, strIn(fx, 'repo'), trust, intIn(fx, 'verification_time_unix'));
+      const b64 = (s) => new Uint8Array(Buffer.from(s, 'base64'));
+      const keys = ins.tinfoil_keys && { configKeys: ins.tinfoil_keys.config_keys.map(b64), freshnessKeys: ins.tinfoil_keys.freshness_keys.map(b64), registryRoots: ins.tinfoil_keys.registry_roots.map(b64) };
+      const trust = { sigstoreRoot: b64In(fx, 'sigstore_root_json'), amdChains: ins.amd_chain_pems.map(utf8), intelRootPem: utf8(strIn(fx, 'intel_root_pem')), tinfoilKeys: keys };
+      const facts = await verifierStage(strIn(fx, 'stage'), b64In(fx, 'document_json'), ins.nonce_hex ? hexIn(fx, 'nonce_hex') : undefined, strIn(fx, 'repo'), trust, intIn(fx, 'verification_time_unix'),
+        { project: ins.pin_kind === 'project', registryIds: ins.registry_ids });
       res.body_hex = bytesToHex(utf8(facts));
       return;
     }

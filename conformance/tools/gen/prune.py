@@ -55,7 +55,7 @@ ENTRY = {
     "Sigstore": ["Verify", "LoadRoot", "VerifyWithRoot", "CodeString", "Codes", "Policy", "ArtifactInput", "Verified", "SigFault", "Crypto"],
     # The verifier core (docs/verifier.md): the entry point, the block entry points of the conformance stages, the codes and what a caller builds or reads.
     "Verifier": ["Verify", "CheckEnvelope", "AuthenticateCode", "AuthenticatePlatform", "AuthenticateProvenance", "AuthenticateSev", "AuthenticateTdx",
-                 "CodeString", "Codes", "Layer", "FaultString", "ParsePin", "Policy", "Pin", "Trust", "Outcome", "VerFault", "Crypto"],
+                 "CodeString", "Codes", "Layer", "FaultString", "ParsePin", "ParsePinOf", "DefaultKeys", "Policy", "Pin", "Trust", "Outcome", "VerFault", "Crypto"],
 }
 COMPILED = {"function", "predicate", "method", "const", "datatype", "newtype", "trait", "class"}
 HEADER = re.compile(r"^\s*((?:(?:ghost|opaque|static|twostate|least|greatest|abstract)\s+)*)"

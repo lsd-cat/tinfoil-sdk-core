@@ -238,12 +238,14 @@ above, which `check.py operations` holds every adapter to.
 ## The verifier family
 
 `conformance/vectors/verifier/*.json` carry the 192 Tinfoil v3 attestation
-cases of tinfoil-conformance (`verifier/NOTES.md` section 6). Their shape is
+cases of tinfoil-conformance and the 78 synthetic config-profile cases of
+`verifier/config_fixtures.py` (`config.json`; `verifier/NOTES.md` section 6). Their shape is
 `conformance/schema/verifier-fixture.schema.json`; `conformance/tools/verifier_run.py`
 runs them through the Dafny core translated to Python. Under the harness each
 case is one `verifier_stage` operation: the stage, the exact document, the
-nonce, the pinned repository, the clock (`NEEDS_CLOCK_NOW` when the case pins
-none) and the trust anchors inlined (each AMD chain as one PEM, ASK then ARK).
+nonce, the pin and its kind, the registry ids, the clock (`NEEDS_CLOCK_NOW`
+when the case pins none) and the trust anchors inlined (each AMD chain as
+one PEM, ASK then ARK; the Tinfoil key sets as base64 SPKI DER).
 The expectation is the pinned code and nested Sigstore cause, else the layer
 of the tinfoil code, and on acceptance the pinned facts, which the adapter
 reports as the UTF-8 hex of `verifierStage`'s `name=value;...` text.

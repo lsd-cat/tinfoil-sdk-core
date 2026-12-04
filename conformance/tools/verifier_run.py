@@ -32,7 +32,22 @@ VECTORS = ROOT / "conformance/vectors" / "verifier"
 NEEDS_CLOCK_NOW = 1768435200  # NOTES section 6: inside every synthetic window of the needs-clock cases
 LAYER = {"ENVELOPE_REJECTED": "envelope", "PROVENANCE_REJECTED": "provenance", "QUOTE_REJECTED": "quote", "POLICY_REJECTED": "policy"}
 FACT_KEYS = {"code_digest": "code_digest", "tls_public_key_fp": "tls_public_key_fp", "hpke_public_key": "hpke_public_key",
-             "code_measurement": "code_measurement", "enclave_measurement": "enclave_measurement"}
+             "code_measurement": "code_measurement", "enclave_measurement": "enclave_measurement",
+             "config_digest": "config_digest", "config_name": "config_name", "registry_id": "registry_id", "runtime_tag": "runtime_tag", "container_digests": "container_digests"}
+LIST_FACTS = ("code_measurement", "enclave_measurement", "container_digests")
+
+
+def pem_der(pem: str) -> bytes:
+    """The DER of a PEM public key: its base64 body."""
+    return base64.b64decode("".join(l for l in pem.strip().splitlines() if not l.startswith("-----")))
+
+
+def tinfoil_keys(anchor: dict | None, _dafny, Verifier):
+    """The three key sets of SPEC 3.6.6 as the core takes them; the signing key of 4.4.1 when the fixture names none."""
+    if anchor is None:
+        d = Verifier.default__.DefaultKeys
+        return d, d, d
+    return tuple(_dafny.Seq([_dafny.Seq(pem_der(p)) for p in anchor[k]]) for k in ("config_keys_pem", "freshness_keys_pem", "registry_roots_pem"))
 
 
 def translate() -> None:
@@ -128,15 +143,18 @@ def run_one(fx: dict, crypto, _dafny, VerifierMain, Std_Wrappers) -> tuple[str, 
     intel = _dafny.Seq(anchor(trust["intel"])["root_pem"].encode()) if "intel" in trust else _dafny.Seq(b"")
     sigstore = _dafny.Seq(base64.b64decode(anchor(trust["sigstore"])["trusted_root_json"])) if "sigstore" in trust else _dafny.Seq(b"")
     import Verifier  # noqa: E402
-    t = Verifier.Trust_Trust(sigstore, amd, intel)
+    config_keys, freshness_keys, registry_roots = tinfoil_keys(anchor(trust["tinfoil"]) if "tinfoil" in trust else None, _dafny, Verifier)
+    t = Verifier.Trust_Trust(sigstore, amd, intel, config_keys, freshness_keys, registry_roots)
     now = inp.get("verification_time_unix", NEEDS_CLOCK_NOW)
-    outcome, facts = VerifierMain.default__.RunStage(crypto, _dafny.Seq(fx["operation"]), _dafny.Seq(document), nonce, _dafny.Seq(inp["repo"]), t, now)
+    registry_ids = _dafny.Seq([_dafny.Seq(r) for r in inp.get("registry_ids", [])])
+    outcome, facts = VerifierMain.default__.RunStage(crypto, _dafny.Seq(fx["operation"]), _dafny.Seq(document), nonce, _dafny.Seq(inp["repo"]),
+                                                      inp.get("pin_kind", "repo") == "project", registry_ids, t, now)
     text = "".join(str(ch) for ch in outcome)
     got = {}
     for kv in "".join(str(ch) for ch in facts).split(";"):
         if "=" in kv:
             k, v = kv.split("=", 1)
-            got[k] = v.split(",") if k.endswith("_measurement") else v
+            got[k] = ([x for x in v.split(",") if x] if k == "container_digests" else v.split(",")) if k in LIST_FACTS else v
     return text, got
 
 

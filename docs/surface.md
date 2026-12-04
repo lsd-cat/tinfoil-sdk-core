@@ -67,11 +67,14 @@ A third core, [verifier.md](verifier.md), verifies a Tinfoil v3 attestation
 document. Its entry point is `verify(document, nonce, trust, policy, now)`
 (JavaScript: `verifyAttestation` in `ports/js/src/verifier.ts`):
 the document bytes, the caller's 32-byte nonce, the trust material (the
-Sigstore trusted root, the AMD KDS chains, the Intel root; a production port
-embeds them), the policy (the repository pin, the freshness maximum age, the
-pinned launch register) and the verification time. It returns the verified
-facts of `verifier/SPEC.md` 5.8 or one code of its section 6; a Sigstore
-failure is `PROVENANCE_BUNDLE` with the Sigstore code nested. Its native
+Sigstore trusted root, the AMD KDS chains, the Intel root, the Tinfoil key
+sets of 3.6.6, by default the embedded signing key `DefaultKeys`; a
+production port embeds them), the policy (the repository or project pin, the
+freshness maximum age, the pinned launch register, the registry ids) and the
+verification time. It returns the verified facts of `verifier/SPEC.md` 5.8
+(for the config profile the config identity and the verified container
+digests too) or one code of its section 6; a Sigstore failure is
+`PROVENANCE_BUNDLE` with the Sigstore code nested. Its native
 trait extends `Sigstore.Crypto` with `VerifyRsaPssSha384`, so the same crypto
 class serves all three cores.
 

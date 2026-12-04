@@ -18,17 +18,21 @@ module VerifierMain {
   function Regs(rs: seq<bytes>): string { if |rs| == 0 then "" else if |rs| == 1 then EncodeHex(rs[0]) else EncodeHex(rs[0]) + "," + Regs(rs[1..]) }
 
   /** One stage of a fixture: the outcome text and the facts as `name=value;...`. */
-  method RunStage(c: Crypto, stage: string, document: bytes, nonce: Option<bytes>, repo: string, trust: Trust, now: int) returns (outcome: string, facts: string)
+  method RunStage(c: Crypto, stage: string, document: bytes, nonce: Option<bytes>, repo: string, project: bool, registryIds: seq<string>, trust: Trust, now: int) returns (outcome: string, facts: string)
   {
     facts := "";
-    var policy := Policy(Pin(repo, None, None), 0, None);
+    var pinR := ParsePinOf(repo, project);
+    if pinR.Err? { return Outcome(pinR), ""; }
+    var policy := Policy(pinR.value, 0, None, registryIds);
     if stage == "verify-attestation-v3" {
       if nonce.None? || |nonce.value| != 32 { return "INVALID_INPUT: nonce: not 32 bytes", ""; }
       var r := Verify(c, document, nonce.value, trust, policy, now);
       match r {
         case Success(o) =>
+          var config := if o.config.Some? then ";config_digest=" + EncodeHex(o.config.value.digest) + ";config_name=" + o.config.value.name + ";registry_id=" + o.config.value.registryId
+                                                + ";runtime_tag=" + o.code.tag + ";container_digests=" + Regs(o.containers) else "";
           return "ok", "code_digest=" + EncodeHex(o.code.digest) + ";code_measurement=" + Regs(o.codeMeasurement) + ";enclave_measurement=" + Regs(o.enclaveMeasurement)
-                       + ";tls_public_key_fp=" + EncodeHex(o.tlsKey) + ";hpke_public_key=" + EncodeHex(o.hpkeKey);
+                       + ";tls_public_key_fp=" + EncodeHex(o.tlsKey) + ";hpke_public_key=" + EncodeHex(o.hpkeKey) + config;
         case Failure(f) => return FaultString(f), "";
       }
     }
@@ -38,8 +42,6 @@ module VerifierMain {
     var doc := envR.value.doc;
     if stage == "v3-check-envelope" { return "ok", "cpu_evidence_format=" + doc.cpuFormat; }
     if stage == "v3-authenticate-provenance" {
-      var pinR := ParsePin(repo);
-      if pinR.Err? { return Outcome(pinR), ""; }
       var r := AuthenticateCode(c, doc, pinR.value, trust.sigstoreRoot);
       if r.Err? { return Outcome(r), ""; }
       var v := r.value.values;

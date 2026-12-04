@@ -21,7 +21,7 @@ export { PROTOCOL, HPKE_CONFIG } from './protocol.js';
 export { verifyBundle, loadTrustedRoot, TrustedRoot, SigstoreError } from './sigstore.js';
 export type { SigstorePolicy, SigstoreArtifact, SigstoreResult } from './sigstore.js';
 export { verifyAttestation, verifierStage, VerifierError } from './verifier.js';
-export type { VerifierTrust, VerifierPolicy, VerifierResult } from './verifier.js';
+export type { VerifierTrust, VerifierPolicy, VerifierResult, VerifierConfig, TinfoilKeys } from './verifier.js';
 export {
   Code,
   codeOf,

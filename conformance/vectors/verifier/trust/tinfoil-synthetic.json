@@ -1,0 +1,11 @@
+{
+  "config_keys_pem": [
+    "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEh7UFN4jqtmW6lKwTF+zzd5YyiXiO\nalSwqU5zX4onjdKK3MGc2eZvFSjawnDrMHv0mvaCLRxYk93oAdLCznzIpA==\n-----END PUBLIC KEY-----\n"
+  ],
+  "freshness_keys_pem": [
+    "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEh7UFN4jqtmW6lKwTF+zzd5YyiXiO\nalSwqU5zX4onjdKK3MGc2eZvFSjawnDrMHv0mvaCLRxYk93oAdLCznzIpA==\n-----END PUBLIC KEY-----\n"
+  ],
+  "registry_roots_pem": [
+    "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE5aBNlL7unq64jsYGL7vQr1w0EzOU\njEBYju08zTUIK1rnbotIP2eIMjF01V4qgthn3ekiQIiG2FFszrt6+0/dtA==\n-----END PUBLIC KEY-----\n"
+  ]
+}

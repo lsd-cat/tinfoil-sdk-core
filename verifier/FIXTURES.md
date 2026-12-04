@@ -26,6 +26,14 @@ acceptance the verified facts the source pins under `outputs` (`code_digest`,
 `code_measurement`, `enclave_measurement`, `tls_public_key_fp`,
 `hpke_public_key`; 15 end-to-end accepts pin the channel keys, 13 of them the
 measurements, 4 provenance accepts the code digest and measurement).
+`config.json` is the config profile (SPEC 5.2.20 to 5.2.35), minted by
+`verifier/config_fixtures.py` from synthetic material (NOTES section 6): its
+cases add `pin_kind` (`project`), `registry_ids` and the `tinfoil` anchor (the
+three key sets of 3.6.6 as PEM; `trust/tinfoil-synthetic.json`, and
+`trust/tinfoil-signing-key.json` for the production key tinfoil-go embeds),
+and on acceptance the facts `config_digest`, `config_name`, `registry_id`,
+`runtime_tag` and `container_digests`.
+
 `spec_ref` names the rule ids of tinfoil-conformance
 `docs/SPEC_COVERAGE_V3.md` the case exercises (read from the fixture id, or
 from the generator comment for the dozen ids that name none) with the Tinfoil

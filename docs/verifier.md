@@ -17,19 +17,26 @@ through it ([conformance.md](conformance.md), the verifier family).
 Stage 1 covers the release profile end to end for SEV-SNP; stage 2 adds the
 TDX quote layer (SPEC 5.4, 5.5.25 to 5.5.32: `AuthenticateTdx`, `AssembleTdx`,
 `ValidateTdx`) over the same X.509 subset, following tinfoil-go where the text
-leaves a choice (NOTES section 2). The config profile annex (5.2.20 to 5.2.35)
-is stage 3: a config-profile document fails 3.6.2 under a repository pin.
+leaves a choice (NOTES section 2). Stage 3 adds the config profile (5.2.20 to
+5.2.35 with 5.7.3: `AuthenticateConfig`): the config approval and the two
+artifact freshness approvals through `Sigstore.Verify` under a key-set policy
+(the Tinfoil signing key, or the registry signing certificate pinned), their
+inner RFC 3161 timestamps through the Sigstore core's `VerifyTimestamp` over
+the timestamp input, the registry certificates over the X.509 subset, the
+runtime manifest and the container builds; the fixtures are synthetic
+(`verifier/config_fixtures.py`).
 
 | File | Role |
 |---|---|
-| `verifier/core.dfy` | Module `Verifier`: the 44 codes (`VerCode`, `CodeString`, `Codes`, `Layer`), `VerFault` with its nested Sigstore cause, the inputs (3.5 to 3.7: `Pin`, `Policy`, `Trust`), the document (3.2 to 3.4: `Doc`, `Entry`, `Item`), the envelope (5.1: `CheckEnvelope`, `EnvelopeBound`), the provenance layer over `Sigstore.Verify` (5.2: `VerifyBundle`, `AuthenticateCode`, `AuthenticatePlatform`, `VerifyWitness`, `AuthenticateProvenance`), the X.509 subset, CRLs and PEM (3.8.4 to 3.8.6: `XCert`, `Crl`, `VerifyChain`), the SEV-SNP quote layer (5.3: `CheckReport`, `ParseVcek`, `ReadVcekExts`, `AuthenticateSev`), the TDX quote layer (5.4: `ParseTdxQuote`, `PckChain`, `ReadPckExts`, `Collateral`, `Statements`, `CheckTdBody`, `CheckQeReport`, `AuthenticateTdx`), policy assembly and validation (5.5: `AssembleSev`, `ValidateSev`, `AssembleTdx`, `ValidateTdx`), the channel keys (5.6: `BindChannel`) and `Verify` with its ghost postcondition `Proves`. |
+| `verifier/core.dfy` | Module `Verifier`: the 44 codes (`VerCode`, `CodeString`, `Codes`, `Layer`), `VerFault` with its nested Sigstore cause, the inputs (3.5 to 3.7: `Pin`, `Policy`, `Trust`), the document (3.2 to 3.4: `Doc`, `Entry`, `Item`), the envelope (5.1: `CheckEnvelope`, `EnvelopeBound`), the provenance layer over `Sigstore.Verify` (5.2: `VerifyBundle`, `AuthenticateCode`, `AuthenticatePlatform`, `VerifyWitness`, `AuthenticateProvenance`), the X.509 subset, CRLs and PEM (3.8.4 to 3.8.6: `XCert`, `Crl`, `VerifyChain`), the SEV-SNP quote layer (5.3: `CheckReport`, `ParseVcek`, `ReadVcekExts`, `AuthenticateSev`), the TDX quote layer (5.4: `ParseTdxQuote`, `PckChain`, `ReadPckExts`, `Collateral`, `Statements`, `CheckTdBody`, `CheckQeReport`, `AuthenticateTdx`), the config profile (5.2.20 to 5.2.35: `ApprovalLayout`, `TimestampInput`, `ParseConfigStatement`, `VerifyRegistryCerts`, `VerifyApprovalTime`, `VerifyConfigApproval`, `VerifyRuntime`, `VerifyContainers`, `VerifyConfigPlatform`, `VerifyFreshness`, `AuthenticateConfig`), policy assembly and validation (5.5: `AssembleSev`, `AssembleSevConfig`, `ValidateSev`, `AssembleTdx`, `AssembleTdxConfig`, `ValidateTdx`), the channel keys (5.6: `BindChannel`) and `Verify` with its ghost postcondition `Proves`. |
 | `verifier/rules.dfy` | One lemma per SPEC rule the core decides, named `Ver_<section>_<slug>`, quoting the rule. |
-| `verifier/tests.dfy` | Eighteen `{:test}` drivers on real fixture material: the real-frozen production document piece by piece under the production Genoa chain, the synthetic `sev-happy` and `tdx-happy` quote stages (the TDX quote layout, PCK extensions, collateral and TCB evaluation pinned with Python), `golden-happy` and `tdx-golden-happy` end to end with their policy mutations; reference RSASSA-PSS written in Dafny for the tests only, over `sigstore/refcrypto.dfy`. |
+| `verifier/tests.dfy` | Nineteen `{:test}` drivers on real fixture material: the real-frozen production document piece by piece under the production Genoa chain, the synthetic `sev-happy` and `tdx-happy` quote stages (the TDX quote layout, PCK extensions, collateral and TCB evaluation pinned with Python), `golden-happy` and `tdx-golden-happy` end to end with their policy mutations, `config-happy-key-signed` end to end; reference RSASSA-PSS written in Dafny for the tests only, over `sigstore/refcrypto.dfy`. |
 | `verifier/fixtures.dfy` | `RunStage`: one fixture's stage in, `ok` or `<CODE>: <detail>` and the verified facts out; translated to Python by the runner only. |
+| `verifier/config_fixtures.py` | The config-profile fixture generator: synthetic Tinfoil key, registry certificates, TSA, approvals, runtime manifest and container build over the golden SEV-SNP material of tinfoil-conformance, written to `conformance/vectors/verifier/config.json`. |
 
 The gate: `dafny verify --verification-time-limit 120 verifier/*.dfy`,
 `dafny test verifier/tests.dfy`, `python3 conformance/tools/verifier_run.py`
-(all 192 fixtures match their pinned code and outputs), `python3
+(all 270 fixtures match their pinned code and outputs), `python3
 verifier/spec_check.py` and
 `conformance/tools/check.py` (`rules` for the table below, `dead` for the
 compiled declarations), and `python3 conformance/harness/run.py --family
@@ -112,11 +119,33 @@ VerFault>` and is total. On `Success`, the ghost predicate `Proves`
   REPORT_DATA, the five registers equal the expected ones (RTMR1 and RTMR2 the
   release's, RTMR3 zero), and every field, floor and fixed mask of 5.5.27 to
   5.5.32 held;
+- or, for a config-profile document (`ConfigPassed`, under a project pin,
+  3.6.2): the config approval passed the Sigstore core under a key-set policy
+  at `now + 300 s` with the statement's digest (the config keys, or the
+  registry signing certificate pinned after `RegistryCertsOk`: issuer a
+  registry root and self-signed, leaf of the 5.2.25 shape, `[L, I]` verified
+  at the signature time), its inner timestamp verified by the Sigstore core's
+  `TimestampOk` over the timestamp input with the Tinfoil policy OID
+  (`ApprovalTimeOk`), the pins held, the endorsement reference names the
+  payload's PAE hash, the config bytes hash to the digest and pin the expected
+  runtime; the runtime entry's manifest hashes to that digest and parsed to the
+  runtime measurements, its bundle passed under the exact runtime SAN with the
+  manifest subject named (`RuntimePassed`); every container the config
+  requires passed under its exact SAN with the four Fulcio source extensions
+  (`ContainersPassed`); the `platform` entry passed under the `/v2` format and
+  names the platform artifact `PlatformName` (`ConfigPlatformPassed`); both artifact
+  freshness approvals passed under the freshness keys with the artifacts'
+  digests and their approval times lie in the window (`FreshnessPassed`); the
+  policy then resolves with the runtime's launch (or the five TDX registers)
+  as the code measurement and the config digest as HOST_DATA (or MRCONFIGID
+  with zeros) (`AssembleSevConfig`, `AssembleTdxConfig`);
 - the result carries the quote's registers as the enclave and expected
   measurement, the code measurement (its unfixed registers empty), the code
-  artifact of the release, the items as sent, the TLS key fingerprint and HPKE
-  key the document's `crypto_material` endorsed (`TlsKey`, `HpkeKey`), and the
-  expiry `min(freshness deadline, collateral deadline)`.
+  artifact of the release (or the runtime artifact, with the config identity
+  and the verified container digests, 5.8.3), the items as sent, the TLS key
+  fingerprint and HPKE key the document's `crypto_material` endorsed
+  (`TlsKey`, `HpkeKey`), and the expiry `min(freshness deadline, collateral
+  deadline)`.
 
 Not proven: the native primitives and the Dafny backends (as for EHBP and
 Sigstore). The Sigstore core's own `Proves` is what `Passed` names; what it
@@ -128,15 +157,14 @@ Every numbered rule of `verifier/SPEC.md`. A lemma is in `verifier/rules.dfy`;
 `test:` names a `{:test}` of `verifier/tests.dfy`; `native:` names fixtures of
 `conformance/vectors/verifier` that the Python run decides through the real
 primitives (the first three of NOTES section 6); `informative:` rows define
-terms or state scope; `not yet proved: stage 3` rows are the config profile
-annex, which no stage implements yet. `conformance/tools/check.py`
+terms or state scope. `conformance/tools/check.py`
 (`rules`) checks every name exists and every `Ver_*` lemma is listed.
 
 | SPEC | Rule | Proof |
 | --- | --- | --- |
 | 1.1.1 | This document specifies how a verifier decides whether a Tinfoil v3 | informative: scope |
 | 1.1.2 | Verification only. Fetching the document, generating the nonce | informative: verification only |
-| 1.1.3 | In scope are both collateral profiles of the v3 document: the *release | informative: the config profile is stage 3 |
+| 1.1.3 | In scope are both collateral profiles of the v3 document: the *release | informative: both profiles; the config profile is `AuthenticateConfig` |
 | 1.1.4 | Out of scope, by choice: device evidence appraisal (NVIDIA GPU | informative: out of scope |
 | 1.1.5 | Sigstore bundles inside the document are verified by sigstore/SPEC.md | informative: the delegation is `VerifyBundle` |
 | 1.1.6 | The key words MUST, MUST NOT, SHOULD and MAY are to be interpreted as in | informative: BCP 14 |
@@ -153,7 +181,7 @@ annex, which no stage implements yet. `conformance/tools/check.py`
 | 2.1.9 | *Code measurement*: the registers the workload release fixes: for | informative: `CodeValues` |
 | 2.1.10 | *Register*: a 48-byte measurement value; its text form is lowercase | informative: `Register` |
 | 2.1.11 | *Expected measurement*: a register set with every register fixed, the | informative: `Expected` |
-| 2.1.12 | *Observer time* and *statement*: as sigstore/SPEC.md 2.1.7 and | informative: stage 3 |
+| 2.1.12 | *Observer time* and *statement*: as sigstore/SPEC.md 2.1.7 and | informative: `ConfigStmt`, `ApprovalTimeOk` |
 | 2.1.13 | *Witness*: the freshness-witness bundle of the release profile, a | informative: `VerifyWitness` |
 | 2.1.14 | *Verification time* now: the instant every window of 4.6 is judged | informative: `now` |
 | 2.1.15 | *Instant*, *strict DER*, *canonical base64*, *hex*: as | informative: `IsLowerHex` |
@@ -202,8 +230,8 @@ annex, which no stage implements yet. `conformance/tools/check.py`
 | 3.6.2 | The pin kind MUST agree with the profile: a repo pin with the config | `Ver_3_6_2_PinKindMatchesProfile` |
 | 3.6.3 | *Pinned registers* (optional): an expected measurement for one | `Ver_3_6_3_PinnedRegisters` |
 | 3.6.4 | *Freshness maximum age* maxAge: a non-negative duration; 0 or absent | `Ver_3_6_4_MaxAgeAndSkew` |
-| 3.6.5 | *Registry ids* (config profile, optional): a non-empty list of distinct | not yet proved: stage 3 (config profile annex) |
-| 3.6.6 | *Trusted keys*. The *config keys*, *freshness keys* and *registry | not yet proved: stage 3 (config profile annex) |
+| 3.6.5 | *Registry ids* (config profile, optional): a non-empty list of distinct | `Ver_3_6_5_RegistryIds` |
+| 3.6.6 | *Trusted keys*. The *config keys*, *freshness keys* and *registry | `Ver_3_6_6_TrustedKeys` |
 | 3.6.7 | Every policy input is validated before the document is read (5.0.1) | informative: `VerifyChk` checks the inputs first |
 | 3.7.1 | The caller supplies the verification time now, an instant. The | informative: `Verify` takes `now` |
 | 3.7.2 | now is the instant every certificate validity period, CRL window | `Ver_3_7_2_WindowsJudgedAtNow` |
@@ -215,20 +243,20 @@ annex, which no stage implements yet. `conformance/tools/check.py`
 | 3.8.6 | PEM: a CERTIFICATE block is -----BEGIN CERTIFICATE-----, base64 | `Ver_3_8_6_PemBlocks` |
 | 4.1.1 | The verifier embeds the Sigstore public-good trusted_root.json | informative: `Trust.sigstoreRoot`, parsed by the Sigstore core on every call |
 | 4.1.2 | Conformance builds MAY replace the root with a supplied one | informative: `Trust` is an input; a port embeds the production roots |
-| 4.1.3 | The root MUST list at least one tlog instance (the approval bundles | not yet proved: stage 3 (config profile annex) |
+| 4.1.3 | The root MUST list at least one tlog instance (the approval bundles | `Ver_4_1_3_RootListsATlog` |
 | 4.2.1 | The verifier embeds, per product line, the AMD KDS cert_chain | `Ver_4_2_1_AmdChainShape` |
 | 4.2.2 | The embedded chains are those of Genoa (ASK serial 020002, ARK | `Ver_4_2_2_ArkIsTheAnchor` |
 | 4.2.3 | Conformance builds MAY replace a product line's chain with a supplied | informative: `Trust.amdChains` |
 | 4.3.1 | The verifier embeds the Intel SGX Provisioning Certification Root CA | `Ver_4_3_1_IntelRootIsTheAnchor` (the root is the trust material of the port, compared byte for byte); test: `TdxHappyQuote` |
 | 4.3.2 | Conformance builds MAY replace it (intel_sgx_root_pem); a production | informative: `Trust.intelRootPem` |
-| 4.4.1 | The *signing key* is the ECDSA P-256 public key whose PEM is | not yet proved: stage 3 (config profile annex) |
-| 4.4.2 | By default the key is the only config key, the only freshness key and | not yet proved: stage 3 (config profile annex) |
+| 4.4.1 | The *signing key* is the ECDSA P-256 public key whose PEM is | `Ver_4_4_1_SigningKey` |
+| 4.4.2 | By default the key is the only config key, the only freshness key and | `Ver_4_4_2_DefaultKeys` |
 | 4.5.1 | Every certificate-signed bundle of 5.2 is verified under the Sigstore | `Ver_4_5_1_EndorsementIdentity` |
 | 4.5.2 | Code release (release profile), for the pinned repository R | `Ver_4_5_2_CodeSan` |
 | 4.5.3 | Platform endorsements (both profiles): the exact repository | `Ver_4_5_3_PlatformSan` |
 | 4.5.4 | Freshness witness (release profile): the exact value | `Ver_4_5_4_WitnessSan` |
-| 4.5.5 | Runtime release (config profile), for the canonical runtime tag T | not yet proved: stage 3 (config profile annex) |
-| 4.5.6 | Container build (config profile), for the config's requirement | not yet proved: stage 3 (config profile annex) |
+| 4.5.5 | Runtime release (config profile), for the canonical runtime tag T | `Ver_4_5_5_RuntimeSan` |
+| 4.5.6 | Container build (config profile), for the config's requirement | `Ver_4_5_6_ContainerSan` |
 | 4.5.7 | Repository ids: a bundle from tinfoilsh/cvmimage MUST carry Fulcio | `Ver_4_5_7_RepositoryIds` |
 | 4.6.1 | Judged at now: the VCEK, pinned ASK and ARK validity periods and the | `Ver_4_6_1_WindowsAtNow`, `Ver_4_6_1_TdxWindowsAtNow` |
 | 4.6.2 | Judged by the Sigstore core at the bundle's observer times, not at | informative: the Sigstore core's |
@@ -243,8 +271,8 @@ annex, which no stage implements yet. `conformance/tools/check.py`
 | 5.1.5 | The *expected REPORT_DATA* is the 64 bytes | `Ver_5_1_5_ExpectedReportData` |
 | 5.1.6 | challenge.report_data MUST equal the expected REPORT_DATA | `Ver_5_1_6_ChallengeReportData`; native: `e17` |
 | 5.2.1 | A *certificate-signed bundle* is verified by calling the Sigstore core | `Ver_5_2_1_CertificateBundlePolicy`; native: `embedded-sigstore-rejects-synthetic`, `p-no-subject`, `p10` |
-| 5.2.2 | A *key-signed approval* is verified by calling the Sigstore core with | not yet proved: stage 3 (config profile annex) |
-| 5.2.3 | A *certificate-signed approval* (the certified config approval | not yet proved: stage 3 (config profile annex) |
+| 5.2.2 | A *key-signed approval* is verified by calling the Sigstore core with | `Ver_5_2_2_KeySignedApprovalPolicy` |
+| 5.2.3 | A *certificate-signed approval* (the certified config approval | `Ver_5_2_3_CertifiedApprovalPolicy` |
 | 5.2.4 | Every digest D handed to the core comes from the document (a | `Ver_5_2_4_DigestsLowercase` |
 | 5.2.5 | On success of 5.2.1 the *authenticated artifact* of a bundle is read | informative: sub-rules |
 | 5.2.5.1 | A Fulcio extension a rule of this document reads MUST be present in | `Ver_5_2_5_1_FulcioExtensions`; native: `p-code-bad-commit`, `p-code-ref-not-tag`, `p13-missing-shape` |
@@ -270,43 +298,43 @@ annex, which no stage implements yet. `conformance/tools/check.py`
 | 5.2.18.1 | It MUST have predicateType | `Ver_5_2_18_1_WitnessStatementShape`; native: `fr2-witness-wrong-predicate` |
 | 5.2.18.2 | format MUST equal the predicate type; subject[0].name MUST | `Ver_5_2_18_2_WitnessEndorses`; native: `fr2-mismatched-endorsement`, `fr2-witness-subject-mismatch` |
 | 5.2.19 | The witness's *log time* is the earliest Rekor v1 integrated time | `Ver_5_2_19_WitnessLogTime`, `Ver_5_2_19_LogTimesAreCounted` |
-| 5.2.20 | An approval statement's *canonical core* is the statement with the | not yet proved: stage 3 (config profile annex) |
-| 5.2.21 | Approval bundle layout, checked before 5.2.2 or 5.2.3 | not yet proved: stage 3 (config profile annex) |
-| 5.2.22 | Inner timestamp verification. The inner timestamp MUST be a granted | not yet proved: stage 3 (config profile annex) |
-| 5.2.23 | The approval time MUST satisfy 5.7.3 | not yet proved: stage 3 (config profile annex) |
-| 5.2.24 | The config entry. The rules of this subsection run in the order | not yet proved: stage 3 (config profile annex) |
-| 5.2.24.1 | Under the config profile the document MUST carry the | not yet proved: stage 3 (config profile annex) |
-| 5.2.24.2 | C MUST be at most 1 MiB (PROVENANCE_APPROVAL). A config/v1 | not yet proved: stage 3 (config profile annex) |
-| 5.2.25 | Certified path. Decode the issuer_certificate_der (I) and the | not yet proved: stage 3 (config profile annex) |
-| 5.2.26 | The config statement (5.2.6, parsed from the bundle payload before | not yet proved: stage 3 (config profile annex) |
-| 5.2.26.1 | It MUST have predicateType | not yet proved: stage 3 (config profile annex) |
-| 5.2.26.2 | identity MUST equal pins.identity when set, revision | not yet proved: stage 3 (config profile annex) |
-| 5.2.26.3 | When C is absent the predicate MUST be /v2; when present H(C) | not yet proved: stage 3 (config profile annex) |
-| 5.2.27 | Config runtime pin. When C is present it MUST parse under 3.1 as a | not yet proved: stage 3 (config profile annex) |
-| 5.2.28 | A runtime reference is valid when repo equals tinfoilsh/cvmimage | not yet proved: stage 3 (config profile annex) |
-| 5.2.29 | Registry id and signing key, after 5.2.2 or 5.2.3 | not yet proved: stage 3 (config profile annex) |
-| 5.2.29.1 | The approval's *registry id* is: the certificate's registry id | not yet proved: stage 3 (config profile annex) |
-| 5.2.29.2 | Then 5.2.22 and 5.2.23 apply to the inner timestamp; on the | not yet proved: stage 3 (config profile annex) |
-| 5.2.29.3 | The entry's endorsement_ref MUST equal | not yet proved: stage 3 (config profile annex) |
-| 5.2.30 | Runtime | not yet proved: stage 3 (config profile annex) |
-| 5.2.30.1 | The document MUST carry the runtime entry | not yet proved: stage 3 (config profile annex) |
-| 5.2.30.2 | Its repo, tag, digest MUST equal the expected runtime | not yet proved: stage 3 (config profile annex) |
-| 5.2.31 | The runtime bundle | not yet proved: stage 3 (config profile annex) |
-| 5.2.31.1 | Verify it under 5.2.1 with the exact SAN of 4.5.5 for | not yet proved: stage 3 (config profile annex) |
-| 5.2.31.2 | Then 5.2.5 with tag = T and 4.5.7 (PROVENANCE_IDENTITY); the | not yet proved: stage 3 (config profile annex) |
-| 5.2.32 | Container builds, when C is present | not yet proved: stage 3 (config profile annex) |
-| 5.2.32.1 | C's containers member, when present, MUST be an array of | not yet proved: stage 3 (config profile annex) |
-| 5.2.32.2 | For each such requirement the document MUST carry a | not yet proved: stage 3 (config profile annex) |
-| 5.2.32.3 | Verify it under 5.2.1 with the exact SAN of 4.5.6 and D = | not yet proved: stage 3 (config profile annex) |
-| 5.2.32.4 | Fulcio extensions .1.12 (source repository URI) MUST equal | not yet proved: stage 3 (config profile annex) |
-| 5.2.33 | Platform endorsements (config profile) | not yet proved: stage 3 (config profile annex) |
-| 5.2.33.1 | The entry with id platform MUST exist | not yet proved: stage 3 (config profile annex) |
-| 5.2.33.2 | The authenticated artifact's subjectName MUST equal | not yet proved: stage 3 (config profile annex) |
-| 5.2.34 | Artifact freshness approvals (config profile), for kind runtime | not yet proved: stage 3 (config profile annex) |
-| 5.2.34.1 | The entry MUST exist (PROVENANCE_COLLATERAL_MISSING) | not yet proved: stage 3 (config profile annex) |
-| 5.2.34.2 | The statement (5.2.6) MUST have predicateType | not yet proved: stage 3 (config profile annex) |
-| 5.2.34.3 | kind, repo, tag, subject[0].name, subject[0].digest.sha256 | not yet proved: stage 3 (config profile annex) |
-| 5.2.35 | Freshness expiry. Let W be the set of witnessed times (release | `Ver_5_2_35_FreshnessDeadline` |
+| 5.2.20 | An approval statement's *canonical core* is the statement with the | `Ver_5_2_20_TimestampInput` |
+| 5.2.21 | Approval bundle layout, checked before 5.2.2 or 5.2.3 | `Ver_5_2_21_ApprovalLayout` |
+| 5.2.22 | Inner timestamp verification. The inner timestamp MUST be a granted | `Ver_5_2_22_InnerTimestamp` |
+| 5.2.23 | The approval time MUST satisfy 5.7.3 | `Ver_5_2_23_ApprovalTimeFresh` |
+| 5.2.24 | The config entry. The rules of this subsection run in the order | informative: `VerifyConfigApproval`, `AuthenticateConfig` run the sub-rules in this order |
+| 5.2.24.1 | Under the config profile the document MUST carry the | `Ver_5_2_24_1_ConfigEntry` |
+| 5.2.24.2 | C MUST be at most 1 MiB (PROVENANCE_APPROVAL). A config/v1 | `Ver_5_2_24_2_ConfigEntryRules` |
+| 5.2.25 | Certified path. Decode the issuer_certificate_der (I) and the | `Ver_5_2_25_RegistryCertificates` |
+| 5.2.26 | The config statement (5.2.6, parsed from the bundle payload before | informative: sub-rules |
+| 5.2.26.1 | It MUST have predicateType | `Ver_5_2_26_1_ConfigStatement` |
+| 5.2.26.2 | identity MUST equal pins.identity when set, revision | `Ver_5_2_26_2_ConfigPins` |
+| 5.2.26.3 | When C is absent the predicate MUST be /v2; when present H(C) | `Ver_5_2_26_3_ConfigDigest` |
+| 5.2.27 | Config runtime pin. When C is present it MUST parse under 3.1 as a | `Ver_5_2_27_ConfigRuntime` |
+| 5.2.28 | A runtime reference is valid when repo equals tinfoilsh/cvmimage | `Ver_5_2_28_RuntimeReference` |
+| 5.2.29 | Registry id and signing key, after 5.2.2 or 5.2.3 | informative: sub-rules |
+| 5.2.29.1 | The approval's *registry id* is: the certificate's registry id | `Ver_5_2_29_1_RegistryId` |
+| 5.2.29.2 | Then 5.2.22 and 5.2.23 apply to the inner timestamp; on the | `Ver_5_2_29_2_CertifiedApprovalTime` |
+| 5.2.29.3 | The entry's endorsement_ref MUST equal | `Ver_5_2_29_3_EndorsementRef` |
+| 5.2.30 | Runtime | informative: sub-rules |
+| 5.2.30.1 | The document MUST carry the runtime entry | `Ver_5_2_30_1_RuntimeEntry` |
+| 5.2.30.2 | Its repo, tag, digest MUST equal the expected runtime | `Ver_5_2_30_2_RuntimeManifest` |
+| 5.2.31 | The runtime bundle | informative: sub-rules |
+| 5.2.31.1 | Verify it under 5.2.1 with the exact SAN of 4.5.5 for | `Ver_5_2_31_1_RuntimeBundle` |
+| 5.2.31.2 | Then 5.2.5 with tag = T and 4.5.7 (PROVENANCE_IDENTITY); the | `Ver_5_2_31_2_RuntimeIdentity` |
+| 5.2.32 | Container builds, when C is present | informative: sub-rules |
+| 5.2.32.1 | C's containers member, when present, MUST be an array of | `Ver_5_2_32_1_ContainerRequirements` |
+| 5.2.32.2 | For each such requirement the document MUST carry a | `Ver_5_2_32_2_ContainerEntry` |
+| 5.2.32.3 | Verify it under 5.2.1 with the exact SAN of 4.5.6 and D = | `Ver_5_2_32_3_ContainerBundle` |
+| 5.2.32.4 | Fulcio extensions .1.12 (source repository URI) MUST equal | `Ver_5_2_32_4_ContainerIdentity` |
+| 5.2.33 | Platform endorsements (config profile) | informative: sub-rules |
+| 5.2.33.1 | The entry with id platform MUST exist | `Ver_5_2_33_1_PlatformEntry` |
+| 5.2.33.2 | The authenticated artifact's subjectName MUST equal | `Ver_5_2_33_2_PlatformArtifactName` |
+| 5.2.34 | Artifact freshness approvals (config profile), for kind runtime | informative: sub-rules |
+| 5.2.34.1 | The entry MUST exist (PROVENANCE_COLLATERAL_MISSING) | `Ver_5_2_34_1_FreshnessEntry` |
+| 5.2.34.2 | The statement (5.2.6) MUST have predicateType | `Ver_5_2_34_2_FreshnessStatement` |
+| 5.2.34.3 | kind, repo, tag, subject[0].name, subject[0].digest.sha256 | `Ver_5_2_34_3_FreshnessApproval` |
+| 5.2.35 | Freshness expiry. Let W be the set of witnessed times (release | `Ver_5_2_35_FreshnessDeadline`, `Ver_5_2_35_ConfigWitnessedTimes` |
 | 5.2.36 | On passing 5.2 the *reference values* are: the platform endorsements | informative: `Prov` |
 | 5.3.1 | This step applies when cpu_evidence.format is the SEV-SNP format | informative: sub-rules |
 | 5.3.1.1 | The document MUST carry an amd-vcek/v1 entry and an amd-crl/v1 | `Ver_5_3_1_1_SevCollateralPresent`; native: `struct-no-crl`, `struct-no-vcek` |
@@ -377,10 +405,10 @@ annex, which no stage implements yet. `conformance/tools/check.py`
 | 5.5.2.1 | The platform identity (5.3.16 or 5.4.9) MUST be a key of the | `Ver_5_5_2_1_MachineLookup`, `Ver_5_5_2_1_TdxMachineLookup`; native: `i5-not-endorsed` |
 | 5.5.2.2 | The named policy's platform MUST equal the quote's platform | `Ver_5_5_2_2_PlatformMatches`, `Ver_5_5_2_2_TdxPlatformMatches` |
 | 5.5.3 | SEV-SNP product rules. For a Genoa quote the policy MUST have no | `Ver_5_5_3_ProductRules`; native: `pl-iommu-required` |
-| 5.5.5 | Code measurement. Release profile: 5.2.11 (SEV-SNP: launch; TDX | `Ver_5_5_5_CodeMeasurement`, `Ver_5_5_5_TdxCodeMeasurement` |
+| 5.5.5 | Code measurement. Release profile: 5.2.11 (SEV-SNP: launch; TDX | `Ver_5_5_5_CodeMeasurement`, `Ver_5_5_5_TdxCodeMeasurement`, `Ver_5_5_5_ConfigCodeMeasurement` |
 | 5.5.6 | Pins. When pinned registers (3.6.3) are given their platform MUST equal | `Ver_5_5_6_Pins`, `Ver_5_5_6_TdxPins` (TDX pinned registers are not an input yet: a launch pin under a TDX quote conflicts); test: `TdxGoldenVerify` |
 | 5.5.7 | Release-profile TDX platform registers. Let shape be the code | `Ver_5_5_7_PlatformRegisters`; test: `TdxGoldenPolicyCases`; native: `st1-shape-filter`, `t14-mrtd`, `t17-rtmr0` |
-| 5.5.8 | HOST_DATA and MRCONFIGID. Release profile: the SEV-SNP expected | `Ver_5_5_8_HostData`, `Ver_5_5_8_TdxMrConfigId` |
+| 5.5.8 | HOST_DATA and MRCONFIGID. Release profile: the SEV-SNP expected | `Ver_5_5_8_HostData`, `Ver_5_5_8_TdxMrConfigId`, `Ver_5_5_8_ConfigHostDataAndMrConfigId` |
 | 5.5.9 | Completeness. Every register of the platform (SEV-SNP: launch; TDX | `Ver_5_5_9_Completeness`, `Ver_5_5_9_TdxCompleteness` |
 | 5.5.10 | The *expected REPORT_DATA* is 5.1.5. Assembly uses the quote | `Ver_5_5_10_ExpectedReportData`, `Ver_5_5_10_TdxExpectedReportData` |
 | 5.5.11 | The rules 5.5.12 to 5.5.24 apply to an SEV-SNP quote, in this order | informative: `ValidateSev` |
@@ -414,9 +442,9 @@ annex, which no stage implements yet. `conformance/tools/check.py`
 | 5.7.2 | A witness log time t (5.2.19) | informative: sub-rules |
 | 5.7.2.1 | t MUST satisfy t <= now + skew (FRESHNESS_FUTURE) | `Ver_5_7_2_1_WitnessNotFuture`; native: `fr2-future-skew` |
 | 5.7.2.2 | t MUST satisfy now - t <= maxAge (FRESHNESS_STALE). A time | `Ver_5_7_2_2_WitnessNotStale`; native: `fr2-stale` |
-| 5.7.3 | An approval time t (5.2.22) | not yet proved: stage 3 (config profile annex) |
-| 5.7.3.1 | t MUST satisfy t <= now + skew (FRESHNESS_FUTURE) | not yet proved: stage 3 (config profile annex) |
-| 5.7.3.2 | t MUST satisfy t >= now - maxAge (FRESHNESS_STALE) | not yet proved: stage 3 (config profile annex) |
+| 5.7.3 | An approval time t (5.2.22) | informative: sub-rules |
+| 5.7.3.1 | t MUST satisfy t <= now + skew (FRESHNESS_FUTURE) | `Ver_5_7_3_1_ApprovalNotFuture` |
+| 5.7.3.2 | t MUST satisfy t >= now - maxAge (FRESHNESS_STALE) | `Ver_5_7_3_2_ApprovalNotStale` |
 | 5.7.4 | The freshness deadline is 5.2.35; it is derived from authenticated | `Ver_5_7_4_DeadlineFromWitnessedTimes` |
 | 5.7.5 | The *expiry* reported in 5.8.2 is min(freshness deadline, collateral deadline) | `Ver_5_7_5_Expiry` |
 | 5.7.6 | The document's nonce binding (5.1.3, 5.5.14, 5.5.29) is what proves | informative: `EnvelopeBound`, `Ver_5_5_14_ReportData` |

@@ -324,10 +324,15 @@ def load_verifier(fixture):
     anchor = lambda a: json.loads((FIXTURE_DIR / "trust" / f"{a['ref']}.json").read_text()) if "ref" in a else a  # noqa: E731
     trust = inp["trust"]
     inputs = {"stage": fixture["operation"], "document_json": inp["document_json"], "nonce_hex": inp["nonce_hex"], "repo": inp["repo"],
+              "pin_kind": inp.get("pin_kind", "repo"), "registry_ids": inp.get("registry_ids", []),
               "verification_time_unix": inp.get("verification_time_unix", NEEDS_CLOCK_NOW),
               "amd_chain_pems": [anchor(a)["ask_pem"].strip() + "\n" + anchor(a)["ark_pem"].strip() + "\n" for a in trust.get("amd", [])],
               "intel_root_pem": anchor(trust["intel"])["root_pem"] if "intel" in trust else "",
               "sigstore_root_json": anchor(trust["sigstore"])["trusted_root_json"] if "sigstore" in trust else ""}
+    if "tinfoil" in trust:  # the key sets of SPEC 3.6.6 as base64 SPKI DER (the PEM bodies); absent: the signing key of 4.4.1
+        keys = anchor(trust["tinfoil"])
+        pem_der = lambda pem: "".join(l for l in pem.strip().splitlines() if not l.startswith("-----"))  # noqa: E731
+        inputs["tinfoil_keys"] = {k: [pem_der(p) for p in keys[k + "_pem"]] for k in ("config_keys", "freshness_keys", "registry_roots")}
     exp = fixture["expect"]
     expect = {"outcome": exp["outcome"]}
     if exp["outcome"] == "ok":
@@ -500,7 +505,7 @@ def check_expect(result, expect):
     if "facts" in expect:
         facts = dict(kv.split("=", 1) for kv in bytes.fromhex(result.get("body_hex") or "").decode().split(";") if "=" in kv)
         for key, want in expect["facts"].items():
-            have = facts.get(key, "").split(",") if isinstance(want, list) else facts.get(key)
+            have = ([x for x in facts.get(key, "").split(",") if x] if key == "container_digests" else facts.get(key, "").split(",")) if isinstance(want, list) else facts.get(key)
             if have != want:
                 fails.append(f"{key} {have!r} != {want!r}")
     # SPEC 5.5: every library puts the canonical code, followed by a colon, in

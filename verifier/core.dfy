@@ -5,10 +5,12 @@
 // quote layer (5.3) with its own X.509 subset (3.8.4 to 3.8.6) over Kit.Der,
 // policy assembly and validation (5.5), the channel keys (5.6) and the outputs
 // (5.8). Stage 2 adds the TDX quote layer (5.4, 5.5.25 to 5.5.32) over the same
-// X.509 subset, following tinfoil-go where the text leaves a choice. The config
-// profile annex (5.2.20 to 5.2.35) is stage 3: a config-profile document fails
-// 3.6.2 under a repository pin. The native surface is Crypto, the Sigstore trait
-// plus RSASSA-PSS.
+// X.509 subset, following tinfoil-go where the text leaves a choice. Stage 3 adds
+// the config profile annex (5.2.20 to 5.2.35 with 5.7.3): the approvals under a
+// key-set policy of the Sigstore core, their inner RFC 3161 timestamps through
+// its TSA verification, the registry certificates, the runtime manifest and the
+// container builds. The native surface is Crypto, the Sigstore trait plus
+// RSASSA-PSS.
 // Verify is the entry point; its postcondition Proves states what a Success
 // proves. verifier/rules.dfy pins the rules, verifier/tests.dfy drives the
 // fixtures; neither is translated.
@@ -171,7 +173,7 @@ module Verifier {
   }
 
   /** Proof helper: decoding lowercase hex and re-encoding gives the text back. */
-  lemma HexRoundTrip(s: string)
+  lemma {:isolate_assertions} HexRoundTrip(s: string)
     requires IsLowerHex(s)
     ensures DecodeHex(s).Some? && |DecodeHex(s).value| == |s| / 2 && EncodeHex(DecodeHex(s).value) == s
   {
@@ -373,14 +375,23 @@ module Verifier {
   // ---------------------------------------------------------------------------
   // SPEC 3.5 to 3.7: the caller's inputs.
 
-  /** The pin (2.1.6, 3.6.1): a repository reference `owner/name[@tag][@sha256:digest]`; project pins are stage 2. */
-  datatype Pin = Pin(repo: string, tag: Option<string>, digest: Option<bytes>)
+  /** The pin (2.1.6, 3.6.1): `owner/name[@tag][@sha256:digest]`; `project` marks a project reference (`org/project[@revision][@sha256:digest]`). */
+  datatype Pin = Pin(repo: string, tag: Option<string>, digest: Option<bytes>, project: bool)
 
-  /** The policy inputs (3.6): the pin, the freshness maximum age in seconds (0 selects 7 days) and the pinned SEV-SNP launch register. */
-  datatype Policy = Policy(pin: Pin, maxAge: nat, pinnedLaunch: Option<bytes>)
+  /** The policy inputs (3.6): the pin, the freshness maximum age in seconds (0 selects 7 days), the pinned SEV-SNP launch register and the registry ids (3.6.5; empty selects the public registry). */
+  datatype Policy = Policy(pin: Pin, maxAge: nat, pinnedLaunch: Option<bytes>, registryIds: seq<string>)
 
-  /** The trust material (section 4): the Sigstore trusted root bytes, the AMD KDS cert_chain PEM per product (ASK then ARK) and the Intel root PEM. */
-  datatype Trust = Trust(sigstoreRoot: bytes, amdChains: seq<bytes>, intelRootPem: bytes)
+  /** The trust material (section 4): the Sigstore trusted root bytes, the AMD KDS cert_chain PEM per product (ASK then ARK), the Intel root PEM and the Tinfoil key sets of 3.6.6 as SPKI DER (registry roots empty when the config keys are replaced). */
+  datatype Trust = Trust(sigstoreRoot: bytes, amdChains: seq<bytes>, intelRootPem: bytes, configKeys: seq<bytes>, freshnessKeys: seq<bytes>, registryRoots: seq<bytes>)
+
+  /** 4.4.1: the Tinfoil signing key, the SPKI DER of the PEM the rule prints. */
+  const TinfoilSigningKey: bytes := [
+    0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01, 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00, 0x04,
+    0x71, 0xA7, 0x51, 0x3C, 0x17, 0x66, 0x35, 0xFD, 0x4B, 0x3D, 0x66, 0x1C, 0x63, 0xD0, 0x19, 0xD8, 0x2A, 0xEB, 0xAB, 0x1B, 0x32, 0x9E, 0xAC, 0xCB, 0x13, 0xB9, 0x37, 0x91, 0xA8, 0x63, 0x3F, 0x12,
+    0x0C, 0xE3, 0x66, 0xE0, 0x65, 0xBC, 0xDE, 0xD0, 0x69, 0xD3, 0xFC, 0x49, 0x86, 0xA9, 0xED, 0x70, 0xE9, 0x2A, 0x39, 0x02, 0x19, 0x97, 0x72, 0x2F, 0x01, 0xCB, 0xC0, 0x33, 0xB7, 0xC8, 0x00, 0x87]
+
+  /** 4.4.2: by default each key set of 3.6.6 is the signing key alone. */
+  const DefaultKeys: seq<bytes> := [TinfoilSigningKey]
 
   /** 3.6.4: the default maximum age, 7 days. */
   const DefaultMaxAge: nat := 604800
@@ -406,6 +417,40 @@ module Verifier {
   /** Holds for `owner/name` with both parts repository components (3.6.1). */
   predicate IsRepoRef(repo: string) { match IndexOf(repo, '/') case Some(j) => RepoPart(repo[..j]) && RepoPart(repo[j + 1..]) case None => false }
 
+  /** Holds for a lowercase alphanumeric character. */
+  predicate SlugChar(c: char) { ('a' <= c <= 'z') || ('0' <= c <= '9') }
+
+  /** 3.6.1: a slug `^[a-z0-9]+(?:-[a-z0-9]+)*$` of at most 63 characters. */
+  predicate IsSlug(s: string)
+  {
+    && 0 < |s| <= 63 && SlugChar(s[0]) && SlugChar(s[|s| - 1])
+    && (forall i :: 0 <= i < |s| ==> SlugChar(s[i]) || s[i] == '-')
+    && (forall i :: 1 <= i < |s| ==> s[i] != '-' || s[i - 1] != '-')
+  }
+
+  /** 3.6.1: `org/project`, both slugs. */
+  predicate IsProjectRef(repo: string) { match IndexOf(repo, '/') case Some(j) => IsSlug(repo[..j]) && IsSlug(repo[j + 1..]) case None => false }
+
+  /** 3.6.1: a revision `^[A-Za-z0-9][A-Za-z0-9._-]*$` of at most 128 characters. */
+  predicate IsRevision(s: string)
+  {
+    0 < |s| <= 128 && (('A' <= s[0] <= 'Z') || ('a' <= s[0] <= 'z') || ('0' <= s[0] <= '9')) && forall i :: 0 <= i < |s| ==> RepoChar(s[i])
+  }
+
+  /** 5.2.24.1, 5.2.26.1: a config identity `/org/project`. */
+  predicate IsIdentity(s: string) { |s| > 0 && s[0] == '/' && IsProjectRef(s[1..]) }
+
+  /** 3.6.5: the registry id prefix. */
+  const RegistryIdPrefix := "https://registry.tinfoil.sh/scopes/"
+  /** 3.6.5: the public registry id. */
+  const PublicRegistryId := RegistryIdPrefix + "public"
+
+  /** 3.6.5: a registry id, the public one or the prefix and 32 lowercase hex characters. */
+  predicate IsRegistryId(s: string) { s == PublicRegistryId || (StartsWith(s, RegistryIdPrefix) && |s| == |RegistryIdPrefix| + 32 && IsLowerHex(s[|RegistryIdPrefix|..])) }
+
+  /** 3.6.5: the registry ids in force, the public registry when none were given. */
+  function RegistryIdsOf(p: Policy): seq<string> { if |p.registryIds| == 0 then [PublicRegistryId] else p.registryIds }
+
   /** The digest of a `sha256:<hex64>` suffix. */
   function DigestSuffix(s: string): Option<bytes>
   {
@@ -415,32 +460,76 @@ module Verifier {
   /** 3.6.1: the repository reference a pin text denotes, when it matches. */
   function ParsePin(s: string): (r: Chk<Pin>)
     ensures r.Err? ==> r.fault.code == InvalidInput
-    ensures r.Ok? ==> IsRepoRef(r.value.repo) && (r.value.tag.Some? ==> TagText(r.value.tag.value)) && (r.value.digest.Some? ==> |r.value.digest.value| == 32)
+    ensures r.Ok? ==> !r.value.project && IsRepoRef(r.value.repo) && (r.value.tag.Some? ==> TagText(r.value.tag.value)) && (r.value.digest.Some? ==> |r.value.digest.value| == 32)
   {
     var (repo, rest) := match IndexOf(s, '@') { case Some(i) => (s[..i], s[i + 1..]) case None => (s, "") };
     if !IsRepoRef(repo) then Fail(InvalidInput, "pin: not owner/name")
-    else if IndexOf(s, '@').None? then Ok(Pin(repo, None, None))
+    else if IndexOf(s, '@').None? then Ok(Pin(repo, None, None, false))
     else match DigestSuffix(rest) {
-      case Some(d) => Ok(Pin(repo, None, Some(d)))
+      case Some(d) => Ok(Pin(repo, None, Some(d), false))
       case None =>
         var (tag, tail) := match IndexOf(rest, '@') { case Some(i) => (rest[..i], rest[i + 1..]) case None => (rest, "") };
         if !TagText(tag) then Fail(InvalidInput, "pin: malformed tag")
-        else if IndexOf(rest, '@').None? then Ok(Pin(repo, Some(tag), None))
-        else match DigestSuffix(tail) { case Some(d) => Ok(Pin(repo, Some(tag), Some(d))) case None => Fail(InvalidInput, "pin: malformed digest") }
+        else if IndexOf(rest, '@').None? then Ok(Pin(repo, Some(tag), None, false))
+        else match DigestSuffix(tail) { case Some(d) => Ok(Pin(repo, Some(tag), Some(d), false)) case None => Fail(InvalidInput, "pin: malformed digest") }
     }
   }
 
-  /** 3.5.1, 3.6: the caller's inputs are well formed. */
-  function CheckInputs(nonce: Option<bytes>, policy: Policy): (r: Chk<()>)
+  /** 3.6.1: the pin text of a kind: a project reference is a repository reference whose parts are slugs and whose tag is a revision. */
+  function ParsePinOf(s: string, project: bool): (r: Chk<Pin>)
     ensures r.Err? ==> r.fault.code == InvalidInput
-    ensures r.Ok? ==> (nonce.Some? ==> |nonce.value| == 32) && (policy.pinnedLaunch.Some? ==> |policy.pinnedLaunch.value| == 48) && ParsePin(policy.pin.repo).Ok?
+    ensures r.Ok? ==> r.value.project == project && ParsePin(s) == Ok(r.value.(project := false))
+  {
+    var p :- ParsePin(s);
+    if project && !IsProjectRef(p.repo) then Fail(InvalidInput, "pin: not org/project")
+    else if project && p.tag.Some? && !IsRevision(p.tag.value) then Fail(InvalidInput, "pin: malformed revision")
+    else Ok(p.(project := project))
+  }
+
+  /** Holds for a P-256 SPKI (3.6.6). */
+  predicate IsP256Spki(k: bytes) { Sigstore.ParseSpki(k).Ok? && Sigstore.ParseSpki(k).value.kind == Sigstore.P256 }
+
+  /** 3.6.6: a key set of P-256 SPKIs, non-empty unless allowed. */
+  function CheckKeys(keys: seq<bytes>, what: string, mayBeEmpty: bool): (r: Chk<()>)
+    ensures r.Err? ==> r.fault.code == InvalidInput
+    ensures r.Ok? <==> (mayBeEmpty || |keys| > 0) && forall i :: 0 <= i < |keys| ==> IsP256Spki(keys[i])
+  {
+    if |keys| == 0 && !mayBeEmpty then Fail(InvalidInput, what + ": empty key set")
+    else if !(forall i :: 0 <= i < |keys| ==> IsP256Spki(keys[i])) then Fail(InvalidInput, what + ": a key is not a P-256 SPKI")
+    else Ok(())
+  }
+
+  /** 3.6.1: the pin's parts match its kind. */
+  function CheckPin(pin: Pin): (r: Chk<()>)
+    ensures r.Err? ==> r.fault.code == InvalidInput
+    ensures r.Ok? ==> ParsePin(pin.repo).Ok? && (pin.project ==> IsProjectRef(pin.repo)) && (pin.tag.Some? ==> TagText(pin.tag.value) && (pin.project ==> IsRevision(pin.tag.value)))
+                      && (pin.digest.Some? ==> |pin.digest.value| == 32)
+  {
+    if ParsePin(pin.repo).Err? then Fail(InvalidInput, "pin: malformed repository")
+    else if pin.project && !IsProjectRef(pin.repo) then Fail(InvalidInput, "pin: not org/project")
+    else if pin.tag.Some? && !TagText(pin.tag.value) then Fail(InvalidInput, "pin: malformed tag")
+    else if pin.project && pin.tag.Some? && !IsRevision(pin.tag.value) then Fail(InvalidInput, "pin: malformed revision")
+    else if pin.digest.Some? && |pin.digest.value| != 32 then Fail(InvalidInput, "pin: digest not 32 bytes")
+    else Ok(())
+  }
+
+  /** 3.5.1, 3.6: the caller's inputs are well formed. */
+  function CheckInputs(nonce: Option<bytes>, policy: Policy, trust: Trust): (r: Chk<()>)
+    ensures r.Err? ==> r.fault.code == InvalidInput
+    ensures r.Ok? ==> (nonce.Some? ==> |nonce.value| == 32) && (policy.pinnedLaunch.Some? ==> |policy.pinnedLaunch.value| == 48) && CheckPin(policy.pin).Ok?
+                      && Distinct(policy.registryIds) && (forall i :: 0 <= i < |policy.registryIds| ==> IsRegistryId(policy.registryIds[i]))
+                      && CheckKeys(trust.configKeys, "config keys", false).Ok? && CheckKeys(trust.freshnessKeys, "freshness keys", false).Ok? && CheckKeys(trust.registryRoots, "registry roots", true).Ok?
   {
     if nonce.Some? && |nonce.value| != 32 then Fail(InvalidInput, "nonce: not 32 bytes")
     else if policy.pinnedLaunch.Some? && |policy.pinnedLaunch.value| != 48 then Fail(InvalidInput, "pinned launch: not 48 bytes")
-    else if ParsePin(policy.pin.repo).Err? then Fail(InvalidInput, "pin: malformed repository")
-    else if policy.pin.tag.Some? && !TagText(policy.pin.tag.value) then Fail(InvalidInput, "pin: malformed tag")
-    else if policy.pin.digest.Some? && |policy.pin.digest.value| != 32 then Fail(InvalidInput, "pin: digest not 32 bytes")
-    else Ok(())
+    else
+      var _ :- CheckPin(policy.pin);
+      if !Distinct(policy.registryIds) then Fail(InvalidInput, "registry ids: repeated")
+      else if !(forall i :: 0 <= i < |policy.registryIds| ==> IsRegistryId(policy.registryIds[i])) then Fail(InvalidInput, "registry ids: not a registry id")
+      else
+        var _ :- CheckKeys(trust.configKeys, "config keys", false);
+        var _ :- CheckKeys(trust.freshnessKeys, "freshness keys", false);
+        CheckKeys(trust.registryRoots, "registry roots", true)
   }
 
   // ---------------------------------------------------------------------------
@@ -794,11 +883,19 @@ module Verifier {
   // ---------------------------------------------------------------------------
   // SPEC 5.2: provenance, delegated to the Sigstore core bundle by bundle.
 
-  /** The bundle kinds of 6.1.3 that stage 1 verifies. */
-  datatype Kind = CodeKind | PlatformKind | WitnessKind
+  /** The bundle kinds of 6.1.3. */
+  datatype Kind = CodeKind | PlatformKind | WitnessKind | ConfigKind | RuntimeKind | ContainerKind | FreshnessKind
 
   /** The kind's name in a PROVENANCE_BUNDLE message (6.1.3). */
-  function KindName(k: Kind): string { match k case CodeKind => "code" case PlatformKind => "platform" case WitnessKind => "witness" }
+  function KindName(k: Kind): string
+  {
+    match k
+    case CodeKind => "code" case PlatformKind => "platform" case WitnessKind => "witness"
+    case ConfigKind => "config" case RuntimeKind => "runtime" case ContainerKind => "container" case FreshnessKind => "freshness"
+  }
+
+  /** The kinds verified under a certificate identity with a pattern (5.2.8, 5.2.12.3, 5.2.17). */
+  predicate IsPatternKind(k: Kind) { k.CodeKind? || k.PlatformKind? || k.WitnessKind? }
 
   /** 4.5.1: the OIDC issuer of every certificate-signed bundle. */
   const GithubIssuer := "https://token.actions.githubusercontent.com"
@@ -814,6 +911,8 @@ module Verifier {
   const MultiplatformType := "https://tinfoil.sh/predicate/snp-tdx-multiplatform/v1"
   /** 5.2.13.1: the release-profile platform endorsements format. */
   const EndorsementsV1 := "https://tinfoil.sh/predicate/platform-endorsements/v1"
+  /** 5.2.13.1: the config-profile platform endorsements format. */
+  const EndorsementsV2 := "https://tinfoil.sh/predicate/platform-endorsements/v2"
   /** 5.2.18.1: the witness statement's predicate type. */
   const FreshnessType := "https://tinfoil.sh/predicate/freshness-witness/v1"
   /** The Fulcio extension OID prefix. */
@@ -834,10 +933,11 @@ module Verifier {
     Sigstore.Policy(Sigstore.CertIdentity(Sigstore.Identity(san, Sigstore.URI, GithubIssuer, [RunnerExt])), 1, 1, Sigstore.First, true, None)
   }
 
-  /** The policy of each kind (5.2.8, 5.2.12.3, 5.2.17). */
+  /** The policy of each pattern kind (5.2.8, 5.2.12.3, 5.2.17); the config profile's kinds build theirs by name (RuntimePolicy, ContainerPolicy, KeySetPolicy). */
   function PolicyOf(k: Kind, repo: string): Sigstore.Policy
+    requires IsPatternKind(k)
   {
-    match k case CodeKind => CertPolicy(CodeSan(repo)) case PlatformKind => CertPolicy(PlatformSan) case WitnessKind => CertPolicy(WitnessSan)
+    if k.CodeKind? then CertPolicy(CodeSan(repo)) else if k.PlatformKind? then CertPolicy(PlatformSan) else CertPolicy(WitnessSan)
   }
 
   /** 3.4.4, 5.2.1: the serialized bytes of an entry's sigstore_bundle (JCS of the parsed member); empty when absent or unserializable, which the Sigstore core rejects. */
@@ -869,6 +969,19 @@ module Verifier {
     match out {
       case Success(v) => return Ok(v);
       case Failure(f) => return Err(VerFault(ProvenanceBundle, KindName(kind) + ": " + f.message, Some(f.code)));
+    }
+  }
+
+  /** 5.2.1 over a root LoadRoot returned (the config profile verifies several bundles against one root). */
+  method VerifyBundleWith(c: Crypto, kind: Kind, bundle: bytes, rt: Sigstore.Root, ghost root: bytes, policy: Sigstore.Policy, digest: bytes) returns (r: Chk<Sigstore.Verified>)
+    requires Sigstore.Loaded(c, root, rt)
+    ensures r.Ok? ==> Passed(c, bundle, root, policy, digest, r.value)
+    ensures r.Err? ==> r.fault.code == ProvenanceBundle
+  {
+    var out := Sigstore.VerifyWithRoot(c, bundle, rt, root, policy, DigestInput(digest));
+    match out {
+      case Ok(v) => return Ok(v);
+      case Err(f) => return Err(VerFault(ProvenanceBundle, KindName(kind) + ": " + f.message, Some(f.code)));
     }
   }
 
@@ -1190,12 +1303,23 @@ module Verifier {
                                           "permit_provisional_firmware", "vmpl", "host_data", "image_id", "family_id", "require_author_key", "require_id_block",
                                           "minimum_launch_mitigation_vector", "minimum_current_mitigation_vector"]
 
-  /** 5.2.15: an sev_snp block. */
-  function {:isolate_assertions} ParseSevPolicy(ms: Members): (r: Chk<SevPolicy>)
+  /** 5.2.15: host_data, required under /v1, absent or empty under /v2 (then empty). */
+  function HostDataOf(ms: Members, v2: bool): (r: Chk<bytes>)
     ensures r.Err? ==> r.fault.code == PolicyArtifactInvalid
-    ensures r.Ok? ==> |r.value.hostData| == 32 && |r.value.imageId| == 16 && |r.value.familyId| == 16
+    ensures r.Ok? ==> |r.value| == (if v2 then 0 else 32)
+    ensures r.Ok? && !v2 ==> HexN(ms, "host_data", 32, PolicyArtifactInvalid) == Ok(r.value)
+    ensures r.Ok? && v2 ==> OptStr(ms, "host_data", PolicyArtifactInvalid).Ok? && OptStr(ms, "host_data", PolicyArtifactInvalid).value in [None, Some("")]
+  {
+    if !v2 then HexN(ms, "host_data", 32, PolicyArtifactInvalid)
+    else var h :- OptStr(ms, "host_data", PolicyArtifactInvalid); if h.Some? && |h.value| > 0 then Fail(PolicyArtifactInvalid, "host_data: present under v2") else Ok([])
+  }
+
+  /** 5.2.15: an sev_snp block; v2 selects the /v2 artifact format's host_data rule. */
+  function {:isolate_assertions} ParseSevPolicy(ms: Members, v2: bool): (r: Chk<SevPolicy>)
+    ensures r.Err? ==> r.fault.code == PolicyArtifactInvalid
+    ensures r.Ok? ==> |r.value.hostData| == (if v2 then 0 else 32) && |r.value.imageId| == 16 && |r.value.familyId| == 16
     ensures r.Ok? ==> OnlyMembers(ms, SevPolicyMembers) && r.value.vmpl <= 3 && r.value.minBuild <= 255 && r.value.minGuestSvn <= 0xFFFF_FFFF
-    ensures r.Ok? ==> HexN(ms, "host_data", 32, PolicyArtifactInvalid) == Ok(r.value.hostData)
+    ensures r.Ok? ==> HostDataOf(ms, v2) == Ok(r.value.hostData)
                       && OptBool(ms, "require_author_key", PolicyArtifactInvalid) == Ok(false) && OptBool(ms, "require_id_block", PolicyArtifactInvalid) == Ok(false)
   {
     var code := PolicyArtifactInvalid;
@@ -1214,7 +1338,7 @@ module Verifier {
     var pi :- ParsePlatformInfo(piMs);
     var permit :- Bool(ms, "permit_provisional_firmware", code);
     var vmpl :- IntIn(ms, "vmpl", 0, 3, code);
-    var hostData :- HexN(ms, "host_data", 32, code);
+    var hostData :- HostDataOf(ms, v2);
     var imageId :- HexN(ms, "image_id", 16, code);
     var familyId :- HexN(ms, "family_id", 16, code);
     var authorKey :- OptBool(ms, "require_author_key", code);
@@ -1229,10 +1353,10 @@ module Verifier {
   /** 5.2.16: the members of a tdx block. */
   const TdxPolicyMembers: seq<string> := ["qe_vendor_id", "minimum_tee_tcb_svn", "mr_seam", "td_attributes", "xfam", "minimum_tcb_evaluation_data_number", "platform_measurements"]
 
-  /** 5.2.16: a tdx block; every platform measurement name must be a key of measurements (checked by the caller). */
-  function {:isolate_assertions} ParseTdxPolicy(ms: Members): (r: Chk<TdxPolicy>)
+  /** 5.2.16: a tdx block; every platform measurement name must be a key of measurements (checked by the caller); under /v2 there are none. */
+  function {:isolate_assertions} ParseTdxPolicy(ms: Members, v2: bool): (r: Chk<TdxPolicy>)
     ensures r.Err? ==> r.fault.code == PolicyArtifactInvalid
-    ensures r.Ok? ==> OnlyMembers(ms, TdxPolicyMembers) && |r.value.platformMeasurements| > 0 && |r.value.qeVendorId| == 16 && |r.value.mrSeam| == 48
+    ensures r.Ok? ==> OnlyMembers(ms, TdxPolicyMembers) && (|r.value.platformMeasurements| > 0 <==> !v2) && |r.value.qeVendorId| == 16 && |r.value.mrSeam| == 48
   {
     var code := PolicyArtifactInvalid;
     var _ :- Closed(ms, TdxPolicyMembers, "tdx", code);
@@ -1244,12 +1368,13 @@ module Verifier {
     var minEval :- IntIn(ms, "minimum_tcb_evaluation_data_number", 0, Sigstore.Int64Max, code);
     var pm :- Arr(ms, "platform_measurements", code);
     if !(forall i :: 0 <= i < |pm| ==> pm[i].JString?) then Fail(code, "platform_measurements: not strings")
-    else if |pm| == 0 then Fail(code, "platform_measurements: required and non-empty under v1")
+    else if |pm| == 0 && !v2 then Fail(code, "platform_measurements: required and non-empty under v1")
+    else if |pm| > 0 && v2 then Fail(code, "platform_measurements: present under v2")
     else Ok(TdxPolicy(qe, svn, mrSeam, tda, xfam, minEval as nat, seq(|pm|, i requires 0 <= i < |pm| => pm[i].s)))
   }
 
   /** 5.2.14: one named policy. */
-  function ParsePolicyBlock(name: string, v: Value): (r: Chk<(string, PolicyBlock)>)
+  function ParsePolicyBlock(name: string, v: Value, v2: bool): (r: Chk<(string, PolicyBlock)>)
     ensures r.Err? ==> r.fault.code == PolicyArtifactInvalid
     ensures r.Ok? ==> r.value.0 == name
   {
@@ -1260,10 +1385,10 @@ module Verifier {
         var platform :- Str(ms, "platform", code);
         if platform == "sev-snp" then
           (if Has(ms, "tdx") then Fail(code, "policy " + name + ": tdx block under sev-snp")
-           else var block :- Obj(ms, "sev_snp", code); var sev :- ParseSevPolicy(block); Ok((name, SevBlock(sev))))
+           else var block :- Obj(ms, "sev_snp", code); var sev :- ParseSevPolicy(block, v2); Ok((name, SevBlock(sev))))
         else if platform == "tdx" then
           (if Has(ms, "sev_snp") then Fail(code, "policy " + name + ": sev_snp block under tdx")
-           else var block :- Obj(ms, "tdx", code); var tdx :- ParseTdxPolicy(block); Ok((name, TdxBlock(tdx))))
+           else var block :- Obj(ms, "tdx", code); var tdx :- ParseTdxPolicy(block, v2); Ok((name, TdxBlock(tdx))))
         else Fail(code, "policy " + name + ": platform " + platform)
       case _ => Fail(code, "policy " + name + ": not an object")
     }
@@ -1326,9 +1451,13 @@ module Verifier {
     match m.1 { case JString(s) => Ok((m.0, s)) case _ => Fail(PolicyArtifactInvalid, "machine " + m.0 + ": not a string") }
   }
 
-  /** 5.2.13.2 to 5.2.16: the platform endorsements artifact of the release profile. */
-  function ParseEndorsements(pv: Value): (r: Chk<Endorsements>)
+  /** 5.2.13.1: the artifact format of a profile. */
+  function FormatOf(v2: bool): string { if v2 then EndorsementsV2 else EndorsementsV1 }
+
+  /** 5.2.13.2 to 5.2.16: the platform endorsements artifact; v2 selects the config profile's format and its rules (no measurements, no host_data, no platform_measurements). */
+  function ParseEndorsements(pv: Value, v2: bool): (r: Chk<Endorsements>)
     ensures r.Err? ==> r.fault.code == PolicyArtifactInvalid
+    ensures r.Ok? && v2 ==> r.value.measurements == []
   {
     var code := PolicyArtifactInvalid;
     if !pv.JObject? then Fail(code, "artifact: not an object")
@@ -1339,11 +1468,13 @@ module Verifier {
       var mOpt :- OptObj(ms, "measurements", code);
       var machinesMs :- Obj(ms, "machines", code);
       var policiesMs :- Obj(ms, "policies", code);
-      if format != EndorsementsV1 then Fail(code, "artifact format: " + format)
+      if format != FormatOf(v2) then Fail(code, "artifact format: " + format)
       else
         var mMs := if mOpt.Some? then mOpt.value else [];
+        if v2 && |mMs| > 0 then Fail(code, "measurements: present under v2")
+        else
         var measurements :- Collect(seq(|mMs|, i requires 0 <= i < |mMs| => ParseMeasurement(mMs[i].0, mMs[i].1)));
-        var policies :- Collect(seq(|policiesMs|, i requires 0 <= i < |policiesMs| => ParsePolicyBlock(policiesMs[i].0, policiesMs[i].1)));
+        var policies :- Collect(seq(|policiesMs|, i requires 0 <= i < |policiesMs| => ParsePolicyBlock(policiesMs[i].0, policiesMs[i].1, v2)));
         var machines :- Collect(seq(|machinesMs|, i requires 0 <= i < |machinesMs| => MachineOf(machinesMs[i])));
         var _ :- Collect(seq(|machines|, i requires 0 <= i < |machines| => CheckMachine(machines[i].0, machines[i].1, policies)));
         var _ :- Collect(seq(|policies|, i requires 0 <= i < |policies| => CheckPlatformMeasurements(policies[i].1, measurements)));
@@ -1351,26 +1482,33 @@ module Verifier {
   }
 
   /** 5.2.13: the platform statement's predicate type, then its predicate as the artifact. */
-  function CheckPlatformStatement(st: Statement): (r: Chk<Endorsements>)
+  function CheckPlatformStatement(st: Statement, v2: bool): (r: Chk<Endorsements>)
     ensures r.Err? ==> r.fault.code == ProvenanceStatement || r.fault.code == PolicyArtifactInvalid
-    ensures r.Ok? ==> st.predicateType == EndorsementsV1 && ParseEndorsements(st.pred) == r
+    ensures r.Ok? ==> st.predicateType == FormatOf(v2) && ParseEndorsements(st.pred, v2) == r
   {
-    if st.predicateType != EndorsementsV1 then Fail(ProvenanceStatement, "platform predicateType: " + st.predicateType) else ParseEndorsements(st.pred)
+    if st.predicateType != FormatOf(v2) then Fail(ProvenanceStatement, "platform predicateType: " + st.predicateType) else ParseEndorsements(st.pred, v2)
   }
 
   /** What the platform bundle established (5.2.12 to 5.2.16). */
   datatype PlatformOut = PlatformOut(artifact: Artifact, endorsements: Endorsements)
 
-  /** 5.2.12.1, 5.2.12.2, 5.2.4: the platform entry and its digest. */
+  /** 5.2.12.2, 5.2.4: a platform entry's repository hint and digest. */
+  function PlatformEntryInputs(e: Entry): (r: Chk<bytes>)
+    ensures r.Err? ==> r.fault.code == ProvenanceArtifactMismatch || r.fault.code == ProvenanceStatement
+    ensures r.Ok? ==> |r.value| == 32 && Hint(e, "repo") == CvmimageRepo
+  {
+    if Hint(e, "repo") != CvmimageRepo then Fail(ProvenanceArtifactMismatch, "platform entry repo: " + Hint(e, "repo"))
+    else DigestOf(Hint(e, "digest"))
+  }
+
+  /** 5.2.12.1, 5.2.12.2, 5.2.4: the release profile's platform entry and its digest. */
   function PlatformInputs(doc: Doc): (r: Chk<(Entry, bytes)>)
     ensures r.Err? ==> r.fault.code == ProvenanceCollateralMissing || r.fault.code == ProvenanceArtifactMismatch || r.fault.code == ProvenanceStatement
     ensures r.Ok? ==> FindEntry(doc.entries, "reference-values", "sigstore-platform/v1", false) == Some(r.value.0) && |r.value.1| == 32
   {
     match FindEntry(doc.entries, "reference-values", "sigstore-platform/v1", false) {
       case None => Fail(ProvenanceCollateralMissing, "no sigstore-platform/v1 entry")
-      case Some(e) =>
-        if Hint(e, "repo") != CvmimageRepo then Fail(ProvenanceArtifactMismatch, "platform entry repo: " + Hint(e, "repo"))
-        else var digest :- DigestOf(Hint(e, "digest")); Ok((e, digest))
+      case Some(e) => var digest :- PlatformEntryInputs(e); Ok((e, digest))
     }
   }
 
@@ -1388,24 +1526,25 @@ module Verifier {
       else Ok(())
   }
 
-  /** What the platform bundle proves: the Sigstore core passed it under the platform policy and the entry's digest. */
-  ghost predicate PlatformPassed(c: Crypto, doc: Doc, root: bytes, out: PlatformOut)
+  /** What a platform entry proves: the Sigstore core passed its bundle under the platform policy and the entry's digest, and the artifact is of the profile's format. */
+  ghost predicate PlatformEntryPassed(c: Crypto, e: Entry, root: bytes, v2: bool, out: PlatformOut)
     reads c
   {
-    && PlatformInputs(doc).Ok?
-    && var (e, digest) := PlatformInputs(doc).value;
+    && PlatformEntryInputs(e).Ok?
+    && var digest := PlatformEntryInputs(e).value;
     && out.artifact.repo == CvmimageRepo && out.artifact.digest == digest
+    && (v2 ==> out.endorsements.measurements == [])
     && exists v :: Passed(c, BundleBytes(e), root, PolicyOf(PlatformKind, ""), digest, v)
   }
 
-  /** 5.2.12 to 5.2.16: the platform bundle and its artifact. */
-  method AuthenticatePlatform(c: Crypto, doc: Doc, root: bytes) returns (r: Chk<PlatformOut>)
-    ensures r.Ok? ==> PlatformPassed(c, doc, root, r.value)
+  /** 5.2.12.2 to 5.2.16: one platform entry's bundle and artifact under the profile's format. */
+  method AuthenticatePlatformEntry(c: Crypto, e: Entry, root: bytes, v2: bool) returns (r: Chk<PlatformOut>)
+    ensures r.Ok? ==> PlatformEntryPassed(c, e, root, v2, r.value)
     ensures r.Err? ==> Layer(r.fault.code) == "provenance"
   {
-    var inputs := PlatformInputs(doc);
+    var inputs := PlatformEntryInputs(e);
     if inputs.Err? { return Err(inputs.fault); }
-    var (e, digest) := inputs.value;
+    var digest := inputs.value;
     var vR := VerifyBundle(c, PlatformKind, BundleBytes(e), root, PolicyOf(PlatformKind, ""), digest);
     if vR.Err? { return Err(vR.fault); }
     var v := vR.value;
@@ -1415,9 +1554,26 @@ module Verifier {
     if aR.Err? { return Err(aR.fault); }
     var idR := CheckPlatformIdentity(SanOf(v), aR.value, Hint(e, "tag"), FulcioOf(v));
     if idR.Err? { return Err(idR.fault); }
-    var endR := CheckPlatformStatement(stR.value);
+    var endR := CheckPlatformStatement(stR.value, v2);
     if endR.Err? { return Err(endR.fault); }
     return Ok(PlatformOut(aR.value, endR.value));
+  }
+
+  /** What the release profile's platform bundle proves: the first sigstore-platform/v1 entry passed under the /v1 format. */
+  ghost predicate PlatformPassed(c: Crypto, doc: Doc, root: bytes, out: PlatformOut)
+    reads c
+  {
+    PlatformInputs(doc).Ok? && PlatformEntryPassed(c, PlatformInputs(doc).value.0, root, false, out)
+  }
+
+  /** 5.2.12 to 5.2.16: the release profile's platform bundle and its artifact. */
+  method AuthenticatePlatform(c: Crypto, doc: Doc, root: bytes) returns (r: Chk<PlatformOut>)
+    ensures r.Ok? ==> PlatformPassed(c, doc, root, r.value)
+    ensures r.Err? ==> Layer(r.fault.code) == "provenance"
+  {
+    var inputs := PlatformInputs(doc);
+    if inputs.Err? { return Err(inputs.fault); }
+    r := AuthenticatePlatformEntry(c, inputs.value.0, root, false);
   }
 
   // --- 5.2.17 to 5.2.19, 5.7.2: the freshness witnesses ------------------------
@@ -1536,8 +1692,9 @@ module Verifier {
     return Ok(tR.value);
   }
 
-  /** What the provenance layer established (5.2.36): the code release, the platform endorsements and the witnessed times. */
-  datatype Prov = Prov(code: CodeOut, platform: PlatformOut, witnessed: seq<int>)
+  /** What the provenance layer established (5.2.36): the release profile's code release, or the config profile's approval, runtime and containers; both the platform endorsements and the witnessed times. */
+  datatype Prov = Release(code: CodeOut, platform: PlatformOut, witnessed: seq<int>)
+                | ConfigProv(config: ConfigOut, runtime: RuntimeOut, containers: seq<bytes>, platform: PlatformOut, witnessed: seq<int>)
 
   /** 5.2.35: the freshness deadline, the earliest witnessed time plus the maximum age. */
   function FreshnessDeadline(p: Prov, maxAge: nat): int
@@ -1546,8 +1703,9 @@ module Verifier {
     MinOf(p.witnessed) + maxAge
   }
 
-  /** What the provenance layer proves: every bundle passed the Sigstore core under its kind's policy and both witnesses are fresh. */
-  ghost predicate ProvenancePassed(c: Crypto, doc: Doc, policy: Policy, root: bytes, now: int, p: Prov)
+  /** What the release profile's provenance layer proves: every bundle passed the Sigstore core under its kind's policy and both witnesses are fresh. */
+  ghost predicate ReleasePassed(c: Crypto, doc: Doc, policy: Policy, root: bytes, now: int, p: Prov)
+    requires p.Release?
     reads c
   {
     && !doc.config
@@ -1558,12 +1716,23 @@ module Verifier {
     && WitnessPassed(c, doc, "platform-freshness", p.platform.artifact, root, now, MaxAgeOf(policy), p.witnessed[1])
   }
 
-  /** 3.6.2, 5.2.7 to 5.2.19 with 5.7.2: the provenance layer of the release profile. */
-  method AuthenticateProvenance(c: Crypto, doc: Doc, policy: Policy, root: bytes, now: int) returns (r: Chk<Prov>)
-    ensures r.Ok? ==> ProvenancePassed(c, doc, policy, root, now, r.value)
-    ensures r.Err? ==> Layer(r.fault.code) == "provenance"
+  /** What the provenance layer proves: the pin kind agrees with the profile (3.6.2) and the profile's bundles passed. */
+  ghost predicate ProvenancePassed(c: Crypto, doc: Doc, policy: Policy, trust: Trust, now: int, p: Prov)
+    reads c
   {
-    if doc.config { return Fail(ProvenancePinMismatch, "a repository pin with the config profile"); }
+    && (doc.config <==> policy.pin.project)
+    && (p.Release? ==> ReleasePassed(c, doc, policy, trust.sigstoreRoot, now, p))
+    && (p.ConfigProv? ==> ConfigPassed(c, doc, trust, policy, now, p))
+  }
+
+  /** 3.6.2, then 5.2.7 to 5.2.19 with 5.7.2 (release) or 5.2.24 to 5.2.35 with 5.7.3 (config): the provenance layer. */
+  method AuthenticateProvenance(c: Crypto, doc: Doc, policy: Policy, trust: Trust, now: int) returns (r: Chk<Prov>)
+    ensures r.Ok? ==> ProvenancePassed(c, doc, policy, trust, now, r.value)
+    ensures r.Err? ==> Layer(r.fault.code) == "provenance" || r.fault.code == InvalidInput
+  {
+    if doc.config != policy.pin.project { return Fail(ProvenancePinMismatch, if doc.config then "a repository pin with the config profile" else "a project pin with the release profile"); }
+    if doc.config { r := AuthenticateConfig(c, doc, trust, policy, now); return; }
+    var root := trust.sigstoreRoot;
     var codeR := AuthenticateCode(c, doc, policy.pin, root);
     if codeR.Err? { return Err(codeR.fault); }
     var platR := AuthenticatePlatform(c, doc, root);
@@ -1573,7 +1742,7 @@ module Verifier {
     if t1.Err? { return Err(t1.fault); }
     var t2 := VerifyWitness(c, doc, "platform-freshness", platR.value.artifact, root, now, maxAge);
     if t2.Err? { return Err(t2.fault); }
-    return Ok(Prov(codeR.value, platR.value, [t1.value, t2.value]));
+    return Ok(Release(codeR.value, platR.value, [t1.value, t2.value]));
   }
 
   // ---------------------------------------------------------------------------
@@ -3444,23 +3613,39 @@ module Verifier {
     }
   }
 
-  /** 5.5.2 to 5.5.9: the expected state of an SEV-SNP quote under the endorsements and the code release. */
-  function AssembleSev(e: Endorsements, q: Quote, code: CodeValues, pinnedLaunch: Option<bytes>, reportData: bytes): (r: Chk<Expected>)
+  /** 5.5.2, 5.5.3: the machine's sev-snp policy under the product rules. */
+  function SevPolicyOf(e: Endorsements, q: Quote): (r: Chk<SevPolicy>)
     ensures r.Err? ==> Layer(r.fault.code) == "policy"
-    ensures r.Ok? ==> r.value.launch == code.launch && r.value.reportData == reportData && Assoc(e.machines, Identity(q)).Some?
-                      && Assoc(e.policies, Assoc(e.machines, Identity(q)).value) == Some(SevBlock(r.value.sev)) && r.value.hostData == r.value.sev.hostData
+    ensures r.Ok? ==> Assoc(e.machines, Identity(q)).Some? && Assoc(e.policies, Assoc(e.machines, Identity(q)).value) == Some(SevBlock(r.value))
   {
     match Assoc(e.machines, Identity(q)) {
       case None => Fail(PolicyNotEndorsed, "the machine is not in the endorsed machines")
       case Some(name) =>
         var block := Assoc(e.policies, name);
         if block.None? || !block.value.SevBlock? then Fail(PolicyPlatformMismatch, "the machine's policy is not sev-snp")
-        else
-          var sev := block.value.sev;
-          var _ :- CheckProductRules(sev, q.product);
-          if pinnedLaunch.Some? && pinnedLaunch.value != code.launch then Fail(PolicyPinConflict, "the pinned launch differs from the code release's")
-          else Ok(Expected(sev, code.launch, sev.hostData, reportData))
+        else var _ :- CheckProductRules(block.value.sev, q.product); Ok(block.value.sev)
     }
+  }
+
+  /** 5.5.2 to 5.5.9: the expected state of an SEV-SNP quote under the endorsements and the code release. */
+  function AssembleSev(e: Endorsements, q: Quote, code: CodeValues, pinnedLaunch: Option<bytes>, reportData: bytes): (r: Chk<Expected>)
+    ensures r.Err? ==> Layer(r.fault.code) == "policy"
+    ensures r.Ok? ==> r.value.launch == code.launch && r.value.reportData == reportData && Assoc(e.machines, Identity(q)).Some?
+                      && Assoc(e.policies, Assoc(e.machines, Identity(q)).value) == Some(SevBlock(r.value.sev)) && r.value.hostData == r.value.sev.hostData
+  {
+    var sev :- SevPolicyOf(e, q);
+    if pinnedLaunch.Some? && pinnedLaunch.value != code.launch then Fail(PolicyPinConflict, "the pinned launch differs from the code release's")
+    else Ok(Expected(sev, code.launch, sev.hostData, reportData))
+  }
+
+  /** 5.5.2 to 5.5.9 under the config profile: the launch is the runtime's and HOST_DATA the config digest (5.5.5, 5.5.8). */
+  function AssembleSevConfig(e: Endorsements, q: Quote, launch: bytes, digest: bytes, pinnedLaunch: Option<bytes>, reportData: bytes): (r: Chk<Expected>)
+    ensures r.Err? ==> Layer(r.fault.code) == "policy"
+    ensures r.Ok? ==> r.value.launch == launch && r.value.hostData == digest && r.value.reportData == reportData && SevPolicyOf(e, q) == Ok(r.value.sev)
+  {
+    var sev :- SevPolicyOf(e, q);
+    if pinnedLaunch.Some? && pinnedLaunch.value != launch then Fail(PolicyPinConflict, "the pinned launch differs from the runtime's")
+    else Ok(Expected(sev, launch, digest, reportData))
   }
 
   /** 5.5.13.2: the guest policy bits a policy fixes, as the report carries them. */
@@ -3607,13 +3792,10 @@ module Verifier {
     ensures FirstMatching(cs, mrtd, rtmr0).Some? ==> FirstMatching(cs, mrtd, rtmr0).value in cs && FirstMatching(cs, mrtd, rtmr0).value.mrtd == mrtd && FirstMatching(cs, mrtd, rtmr0).value.rtmr0 == rtmr0
   {}
 
-  /** 5.5.2, 5.5.5 to 5.5.9 for TDX: the expected state under the endorsements and the code release; a pinned SEV-SNP launch is a platform conflict (5.5.6). */
-  function AssembleTdx(e: Endorsements, t: TdxAuth, code: CodeValues, pinnedLaunch: Option<bytes>, reportData: bytes): (r: Chk<ExpectedTdx>)
+  /** 5.5.2, 5.5.6: the machine's tdx policy; a pinned SEV-SNP launch is a platform conflict. */
+  function TdxPolicyOf(e: Endorsements, t: TdxAuth, pinnedLaunch: Option<bytes>): (r: Chk<TdxPolicy>)
     ensures r.Err? ==> Layer(r.fault.code) == "policy"
-    ensures r.Ok? ==> Assoc(e.machines, t.identity).Some? && Assoc(e.policies, Assoc(e.machines, t.identity).value) == Some(TdxBlock(r.value.tdx)) && pinnedLaunch.None?
-                      && |r.value.registers| == 5 && r.value.registers[0] == t.quote.body.mrTd && |t.quote.body.rtmrs| == 4 && r.value.registers[1] == t.quote.body.rtmrs[0]
-                      && r.value.registers[2] == code.rtmr1 && r.value.registers[3] == code.rtmr2 && r.value.registers[4] == Zeros(48)
-                      && r.value.mrConfigId == Zeros(48) && r.value.reportData == reportData
+    ensures r.Ok? ==> Assoc(e.machines, t.identity).Some? && Assoc(e.policies, Assoc(e.machines, t.identity).value) == Some(TdxBlock(r.value)) && pinnedLaunch.None? && |t.quote.body.rtmrs| == 4
   {
     match Assoc(e.machines, t.identity) {
       case None => Fail(PolicyNotEndorsed, "the machine is not in the endorsed machines")
@@ -3622,11 +3804,31 @@ module Verifier {
         if block.None? || !block.value.TdxBlock? then Fail(PolicyPlatformMismatch, "the machine's policy is not tdx")
         else if pinnedLaunch.Some? then Fail(PolicyPinConflict, "a pinned SEV-SNP launch register under a TDX quote")
         else if |t.quote.body.rtmrs| != 4 then Fail(PolicyUnresolved, "the quote does not carry four RTMRs")
-        else
-          var p := block.value.tdx;
-          var m :- ResolvePlatform(p, e.measurements, code.shape, t.quote.body.mrTd, t.quote.body.rtmrs[0]);
-          Ok(ExpectedTdx(p, [m.mrtd, m.rtmr0, code.rtmr1, code.rtmr2, Zeros(48)], Zeros(48), reportData))
+        else Ok(block.value.tdx)
     }
+  }
+
+  /** 5.5.2, 5.5.5 to 5.5.9 for TDX: the expected state under the endorsements and the code release; a pinned SEV-SNP launch is a platform conflict (5.5.6). */
+  function AssembleTdx(e: Endorsements, t: TdxAuth, code: CodeValues, pinnedLaunch: Option<bytes>, reportData: bytes): (r: Chk<ExpectedTdx>)
+    ensures r.Err? ==> Layer(r.fault.code) == "policy"
+    ensures r.Ok? ==> Assoc(e.machines, t.identity).Some? && Assoc(e.policies, Assoc(e.machines, t.identity).value) == Some(TdxBlock(r.value.tdx)) && pinnedLaunch.None?
+                      && |r.value.registers| == 5 && r.value.registers[0] == t.quote.body.mrTd && |t.quote.body.rtmrs| == 4 && r.value.registers[1] == t.quote.body.rtmrs[0]
+                      && r.value.registers[2] == code.rtmr1 && r.value.registers[3] == code.rtmr2 && r.value.registers[4] == Zeros(48)
+                      && r.value.mrConfigId == Zeros(48) && r.value.reportData == reportData
+  {
+    var p :- TdxPolicyOf(e, t, pinnedLaunch);
+    var m :- ResolvePlatform(p, e.measurements, code.shape, t.quote.body.mrTd, t.quote.body.rtmrs[0]);
+    Ok(ExpectedTdx(p, [m.mrtd, m.rtmr0, code.rtmr1, code.rtmr2, Zeros(48)], Zeros(48), reportData))
+  }
+
+  /** 5.5.2, 5.5.5, 5.5.8, 5.5.9 under the config profile: the five registers are the runtime's and MRCONFIGID the config digest then zeros. */
+  function AssembleTdxConfig(e: Endorsements, t: TdxAuth, regs: seq<bytes>, digest: bytes, pinnedLaunch: Option<bytes>, reportData: bytes): (r: Chk<ExpectedTdx>)
+    requires |regs| == 5
+    ensures r.Err? ==> Layer(r.fault.code) == "policy"
+    ensures r.Ok? ==> TdxPolicyOf(e, t, pinnedLaunch) == Ok(r.value.tdx) && r.value.registers == regs && r.value.mrConfigId == digest + Zeros(16) && r.value.reportData == reportData
+  {
+    var p :- TdxPolicyOf(e, t, pinnedLaunch);
+    Ok(ExpectedTdx(p, regs, digest + Zeros(16), reportData))
   }
 
   /** 5.5.31: XFAM bits that may be set. */
@@ -3666,6 +3868,1072 @@ module Verifier {
   }
 
   // ---------------------------------------------------------------------------
+  // SPEC 5.2.20 to 5.2.35 with 5.7.3: approvals and the config profile. Every
+  // bundle goes through the Sigstore core as the release profile's do; the
+  // approvals under a key-set policy (5.2.2, 5.2.3) and their inner RFC 3161
+  // timestamp through the core's TSA verification over the timestamp input
+  // (5.2.22). The config is JSON (5.2.27, NOTES question 4).
+
+  /** 5.2.26.1: the config endorsement predicate types. */
+  const ConfigTypeV1 := "https://tinfoil.sh/predicate/config-endorsement/v1"
+  const ConfigTypeV2 := "https://tinfoil.sh/predicate/config-endorsement/v2"
+  /** 5.2.34.2: the artifact freshness predicate type. */
+  const ArtifactFreshnessType := "https://tinfoil.sh/predicate/artifact-freshness/v1"
+  /** 5.2.31.1, 5.2.32.3: the SLSA provenance predicate type. */
+  const SlsaType := "https://slsa.dev/provenance/v1"
+  /** 5.2.20: the timestamp input domains, each with its NUL. */
+  const ConfigDomainV1: bytes := AsciiBytes("tinfoil-config-freshness/v1") + [0]
+  const ConfigDomainV2: bytes := AsciiBytes("tinfoil-config-freshness/v2") + [0]
+  const ArtifactDomain: bytes := AsciiBytes("tinfoil-artifact-freshness/v1") + [0]
+  /** 5.2.22: the TSTInfo policy of a Tinfoil approval timestamp. */
+  const TsaPolicyOid := "1.3.6.1.4.1.57264.2"
+  /** 4.5.5: the SAN prefix of a runtime release, the tag to follow. */
+  const RuntimeSanPrefix := "https://github.com/tinfoilsh/cvmimage/.github/workflows/release.yml@refs/tags/"
+  /** 5.2.33.2: the config profile's platform artifact name. */
+  const PlatformName := "platform-endorsements.json"
+  /** 5.2.24.2, 5.2.30.2: the size bound of a config and of a manifest. */
+  const MiB: nat := 1024 * 1024
+  /** 5.2.21: the most tlog entries of an approval. */
+  const MaxApprovalEntries: nat := 8
+  /** 5.2.29.2: the most the approval time may follow the signature time, in seconds. */
+  const CertifiedSkew: nat := 60
+
+  // --- Semantic versions (5.2.28) ---------------------------------------------
+
+  /** Holds for a character of a semver identifier. */
+  predicate IdentChar(c: char) { ('A' <= c <= 'Z') || ('a' <= c <= 'z') || ('0' <= c <= '9') || c == '-' }
+
+  /** A decimal number without leading zeros. */
+  predicate SemverNum(s: string) { |s| > 0 && Sigstore.AllDigits(s) && (|s| == 1 || s[0] != '0') }
+
+  /** A prerelease identifier: identifier characters, a numeric one without leading zeros. */
+  predicate PreIdent(s: string) { |s| > 0 && (forall i :: 0 <= i < |s| ==> IdentChar(s[i])) && (Sigstore.AllDigits(s) ==> |s| == 1 || s[0] != '0') }
+
+  /** A build identifier: identifier characters. */
+  predicate BuildIdent(s: string) { |s| > 0 && forall i :: 0 <= i < |s| ==> IdentChar(s[i]) }
+
+  /** Dot-separated prerelease identifiers. */
+  predicate PreIdents(s: string)
+    decreases |s|
+  {
+    match IndexOf(s, '.') case Some(i) => PreIdent(s[..i]) && PreIdents(s[i + 1..]) case None => PreIdent(s)
+  }
+
+  /** Dot-separated build identifiers. */
+  predicate BuildIdents(s: string)
+    decreases |s|
+  {
+    match IndexOf(s, '.') case Some(i) => BuildIdent(s[..i]) && BuildIdents(s[i + 1..]) case None => BuildIdent(s)
+  }
+
+  /** `<major>.<minor>.<patch>`, three numbers. */
+  predicate VersionCore(s: string)
+  {
+    match IndexOf(s, '.') {
+      case None => false
+      case Some(i) =>
+        SemverNum(s[..i]) && (match IndexOf(s[i + 1..], '.') case None => false case Some(j) => SemverNum(s[i + 1..][..j]) && SemverNum(s[i + 1..][j + 1..]))
+    }
+  }
+
+  /** The canonical part of a tag, up to its build metadata (5.2.28 `canonical`). */
+  function Canonical(s: string): string { match IndexOf(s, '+') case Some(i) => s[..i] case None => s }
+
+  /** 5.2.28: a canonical semver tag `v<major>.<minor>.<patch>[-pre][+build]`. */
+  predicate IsCanonicalTag(s: string)
+  {
+    && |s| > 1 && s[0] == 'v'
+    && var core := Canonical(s)[1..];
+    && (match IndexOf(core, '-') case Some(i) => VersionCore(core[..i]) && PreIdents(core[i + 1..]) case None => VersionCore(core))
+    && (match IndexOf(s, '+') case Some(i) => BuildIdents(s[i + 1..]) case None => true)
+  }
+
+  /** A runtime reference (5.2.27, 5.2.28): repository, tag and manifest digest. */
+  datatype RuntimeRef = RuntimeRef(repo: string, tag: string, digest: bytes)
+
+  /** 5.2.28: a runtime reference is valid. */
+  predicate IsRuntimeRef(r: RuntimeRef) { r.repo == CvmimageRepo && IsCanonicalTag(r.tag) && |r.digest| == 32 }
+
+  /** 5.2.31.1: the manifest subject name of a runtime tag. */
+  function ManifestName(tag: string): string { "tinfoil-inference-" + tag + "-manifest.json" }
+
+  // --- The policies handed to the Sigstore core (5.2.2, 5.2.3, 4.5.5, 4.5.6) --
+
+  /** 5.2.2: the key set of SPKIs, each with its default hint and no validFor. */
+  function KeysOf(spkis: seq<bytes>): seq<Sigstore.TrustedKey>
+  {
+    seq(|spkis|, i requires 0 <= i < |spkis| => Sigstore.TrustedKey(spkis[i], Sigstore.KdP256, None, None))
+  }
+
+  /** 5.2.2: the policy of an approval: a key set, tlogThreshold 1, sctThreshold 0, no observer time required, selector first, now + 300 s. */
+  function KeySetPolicy(keys: seq<Sigstore.TrustedKey>, now: int): Sigstore.Policy
+  {
+    Sigstore.Policy(Sigstore.KeySet(keys), 1, 0, Sigstore.First, false, Some(Sigstore.Secs(now + Skew)))
+  }
+
+  /** 5.2.3: the certified approval's policy, the registry signing certificate pinned. */
+  function PinnedPolicy(leafDer: bytes, now: int): Sigstore.Policy { KeySetPolicy([Sigstore.PinnedCert(leafDer, None, None)], now) }
+
+  /** 4.5.5, 5.2.31.1: the runtime bundle's policy: the exact SAN of the canonical tag, the manifest subject named. */
+  function RuntimePolicy(tag: string): Sigstore.Policy
+  {
+    Sigstore.Policy(Sigstore.CertIdentity(Sigstore.Identity(Sigstore.Exact(RuntimeSanPrefix + Canonical(tag)), Sigstore.URI, GithubIssuer, [RunnerExt])), 1, 1, Sigstore.Named(ManifestName(tag)), true, None)
+  }
+
+  /** A container build requirement (5.2.32.1): the image digest and the GitHub run that must have built it. */
+  datatype ContainerReq = ContainerReq(digest: bytes, repository: string, repositoryId: string, workflow: string, ref: string, commit: string)
+
+  /** 4.5.6: the exact SAN of a container build. */
+  function ContainerSan(q: ContainerReq): string { "https://github.com/" + q.repository + "/.github/workflows/" + q.workflow + "@" + q.ref }
+
+  /** 5.2.32.3: the container bundle's policy. */
+  function ContainerPolicy(q: ContainerReq): Sigstore.Policy { CertPolicy(Sigstore.Exact(ContainerSan(q))) }
+
+  // --- 5.2.24: the config entry -------------------------------------------------
+
+  /** 5.2.24.1: the pins of a project reference and the registry ids in force; an unset pin part is empty. */
+  datatype Pins = Pins(identity: string, revision: string, digest: Option<bytes>, registryIds: seq<string>)
+
+  /** 5.2.24.1: the pins a policy sets. */
+  function PinsOf(policy: Policy): Pins
+  {
+    Pins("/" + policy.pin.repo, if policy.pin.tag.Some? then policy.pin.tag.value else "", policy.pin.digest, RegistryIdsOf(policy))
+  }
+
+  /** What 5.2.24 established: the entry, the config bytes when carried, the endorsement reference, the issuer certificate and whether the certified path applies. */
+  datatype ConfigIn = ConfigIn(entry: Entry, config: Option<bytes>, endorsementRef: string, issuer: Option<bytes>, certified: bool)
+
+  /** 3.6.6: the config keys were replaced, so no registry root applies. */
+  predicate KeysReplaced(trust: Trust) { |trust.registryRoots| == 0 }
+
+  /** 5.2.24.1, 5.2.24.2: the config entry and what it carries. */
+  function ConfigInputs(doc: Doc, trust: Trust): (r: Chk<ConfigIn>)
+    ensures r.Err? ==> r.fault.code == ProvenanceCollateralMissing || r.fault.code == ProvenanceApproval
+    ensures r.Ok? ==> FindId(doc.entries, "tinfoil-config") == Some(r.value.entry) && (r.value.config.Some? ==> 0 < |r.value.config.value| <= MiB)
+                      && DigestSuffix(r.value.endorsementRef).Some? && (r.value.certified <==> r.value.issuer.Some? && !KeysReplaced(trust))
+  {
+    match FindId(doc.entries, "tinfoil-config") {
+      case None => Fail(ProvenanceCollateralMissing, "no tinfoil-config entry")
+      case Some(e) =>
+        var code := ProvenanceApproval;
+        var f := Suffix(e.format);
+        var c :- OptB64(e.data, "config_base64", code);
+        var issuer :- OptB64(e.data, "issuer_certificate_der", code);
+        var ref :- OptStr(e.data, "endorsement_ref", code);
+        var config := if c.Some? && |c.value| > 0 then c else None;
+        if f == "config/v1" then Fail(code, "an unsigned config needs a caller authorizer, which is out of scope")
+        else if config.Some? && |config.value| > MiB then Fail(code, "config above 1 MiB")
+        else if config.None? && f == "config-endorsement/v1" then Fail(code, "a config-endorsement/v1 entry without config bytes")
+        else if ref.None? || DigestSuffix(ref.value).None? then Fail(code, "endorsement_ref: not sha256:<hex64>")
+        else Ok(ConfigIn(e, config, ref.value, if issuer.Some? && |issuer.value| > 0 then issuer else None, issuer.Some? && |issuer.value| > 0 && !KeysReplaced(trust)))
+    }
+  }
+
+  // --- 5.2.21: the approval bundle layout ------------------------------------------
+
+  /** 5.2.21: one tlog entry of an approval: hashedrekord 0.0.2 with a proof, no promise, integratedTime absent or 0. */
+  predicate ApprovalEntry(e: Sigstore.Entry) { Sigstore.IsV2(e) && e.promise.None? && e.integratedTime == 0 }
+
+  /** 5.2.21: the layout of a parsed approval bundle; the media type, the single signature and the proofs are the core's parser's. */
+  function ApprovalLayout(b: Sigstore.Bundle, certified: bool): (r: Chk<()>)
+    ensures r.Err? ==> r.fault.code == ProvenanceApproval
+    ensures r.Ok? ==> b.content.Dsse? && b.content.payloadType == Sigstore.InTotoPayloadType && 1 <= |b.entries| <= MaxApprovalEntries && (forall i :: 0 <= i < |b.entries| ==> ApprovalEntry(b.entries[i]))
+                      && (certified ==> b.material.CertMat? && |b.timestamps| == 1) && (!certified ==> b.material.KeyMat? && |b.timestamps| == 0)
+  {
+    var code := ProvenanceApproval;
+    if !b.content.Dsse? || b.content.payloadType != Sigstore.InTotoPayloadType then Fail(code, "approval: not a DSSE in-toto bundle")
+    else if |b.entries| == 0 || |b.entries| > MaxApprovalEntries then Fail(code, "approval: between 1 and 8 tlog entries")
+    else if !(forall i :: 0 <= i < |b.entries| ==> ApprovalEntry(b.entries[i])) then Fail(code, "approval: every tlog entry is hashedrekord 0.0.2 with a proof, no promise and no integrated time")
+    else if certified && !(b.material.CertMat? && |b.timestamps| == 1) then Fail(code, "certified approval: a certificate and exactly one rfc3161 timestamp")
+    else if !certified && !(b.material.KeyMat? && |b.timestamps| == 0) then Fail(code, "key-signed approval: a public key hint and no rfc3161 timestamp")
+    else Ok(())
+  }
+
+  /** 5.2.21: the bundle parsed and laid out as an approval; a bundle the core cannot parse is left to the core (PROVENANCE_BUNDLE). */
+  function CheckApproval(bundle: bytes, certified: bool): (r: Chk<Sigstore.Bundle>)
+    ensures r.Err? ==> r.fault.code == ProvenanceApproval || r.fault.code == ProvenanceBundle
+    ensures r.Ok? ==> Sigstore.ParseBundle(bundle).Ok? && Sigstore.ParseBundle(bundle).value == r.value && ApprovalLayout(r.value, certified).Ok?
+  {
+    match Sigstore.ParseBundle(bundle) {
+      case Err(f) => Err(VerFault(ProvenanceBundle, "approval: " + f.message, Some(f.code)))
+      case Ok(b) => var _ :- ApprovalLayout(b, certified); Ok(b)
+    }
+  }
+
+  // --- 5.2.20: the canonical core and the timestamp input ----------------------------
+
+  /** The members without one name. */
+  function Without(ms: Members, name: string): Members
+  {
+    if |ms| == 0 then [] else (if ms[0].0 == name then [] else [ms[0]]) + Without(ms[1..], name)
+  }
+
+  /** 5.2.20: the statement members with predicate.freshness removed. */
+  function CoreMembers(ms: Members): Members
+  {
+    if |ms| == 0 then []
+    else (if ms[0].0 == "predicate" && ms[0].1.JObject? then [("predicate", JObject(Without(ms[0].1.members, "freshness")))] else [ms[0]]) + CoreMembers(ms[1..])
+  }
+
+  /** 5.2.20: the timestamp input, the domain then the JCS text of the canonical core. */
+  function TimestampInput(domain: bytes, payload: bytes): (r: Chk<bytes>)
+    ensures r.Err? ==> r.fault.code == ProvenanceStatement
+    ensures r.Ok? ==> ParseObj(payload, ProvenanceStatement, "statement").Ok? && Jcs.Serialize(JObject(CoreMembers(ParseObj(payload, ProvenanceStatement, "statement").value))).Some?
+                      && r.value == domain + Utf8Strict.Encode(Jcs.Serialize(JObject(CoreMembers(ParseObj(payload, ProvenanceStatement, "statement").value))).value)
+  {
+    var ms :- ParseObj(payload, ProvenanceStatement, "statement");
+    match Jcs.Serialize(JObject(CoreMembers(ms))) { case Some(s) => Ok(domain + Utf8Strict.Encode(s)) case None => Fail(ProvenanceStatement, "statement: not canonicalizable") }
+  }
+
+  // --- 5.2.26: the config statement -------------------------------------------------
+
+  /** A config statement (5.2.26.1): the predicate version, the subject, the scope, the runtime and the inner timestamp. */
+  datatype ConfigStmt = ConfigStmt(v2: bool, name: string, identity: string, revision: string, digest: bytes, scope: Option<string>, runtime: Option<RuntimeRef>, tsr: bytes)
+
+  /** 5.2.26.1: the single subject of an approval statement: exactly name and digest, digest exactly { sha256: hex64 }. */
+  function ApprovalSubject(st: Statement): (r: Chk<(string, bytes)>)
+    ensures r.Err? ==> r.fault.code == ProvenanceStatement
+    ensures r.Ok? ==> |r.value.1| == 32 && |st.subjects| == 1
+  {
+    var code := ProvenanceStatement;
+    if |st.subjects| != 1 || !st.subjects[0].JObject? then Fail(code, "subject: not exactly one object")
+    else
+      var sm := st.subjects[0].members;
+      var _ :- Closed(sm, ["name", "digest"], "subject", code);
+      var name :- Str(sm, "name", code);
+      var sd :- Obj(sm, "digest", code);
+      var _ :- Closed(sd, ["sha256"], "subject digest", code);
+      var sha :- HexN(sd, "sha256", 32, code);
+      Ok((name, sha))
+  }
+
+  /** 5.2.26.1: `<identity>/<revision>`, split at the last `/`, no NUL. */
+  function SplitName(name: string): (r: Chk<(string, string)>)
+    ensures r.Err? ==> r.fault.code == ProvenanceStatement
+    ensures r.Ok? ==> IsIdentity(r.value.0) && IsRevision(r.value.1) && name == r.value.0 + "/" + r.value.1
+  {
+    var last := LastIndexOf(name, '/');
+    if last.None? || HasNul(name) then Fail(ProvenanceStatement, "subject name: no revision or a NUL")
+    else
+      var (identity, revision) := (name[..last.value], name[last.value + 1..]);
+      if !IsIdentity(identity) then Fail(ProvenanceStatement, "subject name: identity is not /org/project")
+      else if !IsRevision(revision) then Fail(ProvenanceStatement, "subject name: malformed revision")
+      else Ok((identity, revision))
+  }
+
+  /** Holds when s contains a NUL. */
+  predicate HasNul(s: string) { exists i :: 0 <= i < |s| && s[i] == 0 as char }
+
+  /** The index of the last c in s. */
+  function LastIndexOf(s: string, c: char): Option<nat>
+    ensures LastIndexOf(s, c).Some? ==> LastIndexOf(s, c).value < |s| && s[LastIndexOf(s, c).value] == c
+  {
+    if |s| == 0 then None else if s[|s| - 1] == c then Some(|s| - 1) else LastIndexOf(s[..|s| - 1], c)
+  }
+
+  /** 5.2.26.1, 5.2.28: a runtime member `{ repo, tag, digest }`, valid. */
+  function RuntimeMember(ms: Members, code: VerCode): (r: Chk<RuntimeRef>)
+    ensures r.Err? ==> r.fault.code == code
+    ensures r.Ok? ==> IsRuntimeRef(r.value)
+  {
+    var _ :- Closed(ms, ["repo", "tag", "digest"], "runtime", code);
+    var repo :- Str(ms, "repo", code);
+    var tag :- Str(ms, "tag", code);
+    var digest :- HexN(ms, "digest", 32, code);
+    var ref := RuntimeRef(repo, tag, digest);
+    if !IsRuntimeRef(ref) then Fail(code, "runtime: not tinfoilsh/cvmimage at a canonical semver tag") else Ok(ref)
+  }
+
+  /** 5.2.26.1: the freshness member `{ rfc3161Timestamp }`, non-empty. */
+  function FreshnessMember(pm: Members): (r: Chk<bytes>)
+    ensures r.Err? ==> r.fault.code == ProvenanceStatement
+    ensures r.Ok? ==> |r.value| > 0
+  {
+    var fm :- Obj(pm, "freshness", ProvenanceStatement);
+    var _ :- Closed(fm, ["rfc3161Timestamp"], "freshness", ProvenanceStatement);
+    var tsr :- B64(fm, "rfc3161Timestamp", ProvenanceStatement);
+    if |tsr| == 0 then Fail(ProvenanceStatement, "freshness.rfc3161Timestamp: empty") else Ok(tsr)
+  }
+
+  /** 5.2.26.1: the config statement. */
+  function ParseConfigStatement(st: Statement): (r: Chk<ConfigStmt>)
+    ensures r.Err? ==> r.fault.code == ProvenanceStatement
+    ensures r.Ok? ==> (st.predicateType == (if r.value.v2 then ConfigTypeV2 else ConfigTypeV1)) && |r.value.digest| == 32 && IsIdentity(r.value.identity) && IsRevision(r.value.revision)
+                      && (r.value.v2 ==> r.value.scope.Some? && IsRegistryId(r.value.scope.value) && r.value.runtime.Some? && IsRuntimeRef(r.value.runtime.value))
+                      && (!r.value.v2 ==> r.value.scope.None? && r.value.runtime.None?)
+  {
+    var code := ProvenanceStatement;
+    if st.predicateType != ConfigTypeV1 && st.predicateType != ConfigTypeV2 then Fail(code, "config predicateType: " + st.predicateType)
+    else
+      var v2 := st.predicateType == ConfigTypeV2;
+      var (name, digest) :- ApprovalSubject(st);
+      var (identity, revision) :- SplitName(name);
+      if !st.pred.JObject? then Fail(code, "config predicate: not an object")
+      else
+        var pm := st.pred.members;
+        var _ :- Closed(pm, ["scope", "runtime", "freshness"], "config predicate", code);
+        var scope :- OptStr(pm, "scope", code);
+        var rm :- OptObj(pm, "runtime", code);
+        var tsr :- FreshnessMember(pm);
+        if v2 && (scope.None? || !IsRegistryId(scope.value)) then Fail(code, "scope: not a registry id")
+        else if v2 && rm.None? then Fail(code, "runtime: missing under v2")
+        else if !v2 && (scope.Some? || rm.Some?) then Fail(code, "scope or runtime under v1")
+        else if rm.Some? then (var rt :- RuntimeMember(rm.value, code); Ok(ConfigStmt(v2, name, identity, revision, digest, scope, Some(rt), tsr)))
+        else Ok(ConfigStmt(v2, name, identity, revision, digest, scope, None, tsr))
+  }
+
+  /** 5.2.26.2: the statement against the pins. */
+  function CheckConfigPins(s: ConfigStmt, pins: Pins): (r: Chk<()>)
+    ensures r.Err? ==> r.fault.code == ProvenancePinMismatch
+    ensures r.Ok? <==> (pins.identity == "/" || s.identity == pins.identity) && (pins.revision == "" || s.revision == pins.revision) && (pins.digest.None? || s.digest == pins.digest.value)
+  {
+    if pins.identity != "/" && s.identity != pins.identity then Fail(ProvenancePinMismatch, "config identity differs from the pinned identity")
+    else if pins.revision != "" && s.revision != pins.revision then Fail(ProvenancePinMismatch, "config revision differs from the pinned revision")
+    else if pins.digest.Some? && s.digest != pins.digest.value then Fail(ProvenancePinMismatch, "config digest differs from the pinned digest")
+    else Ok(())
+  }
+
+  /** 5.2.21, 5.2.26.1, 5.2.24.2 (the v2 rule), 5.2.26.2: the approval bundle's layout and statement against the entry and the pins; the statement's digest is the core's D. */
+  function {:isolate_assertions} ConfigStatementOf(cin: ConfigIn, trust: Trust, pins: Pins): (r: Chk<(Sigstore.Bundle, ConfigStmt)>)
+    ensures r.Err? ==> Layer(r.fault.code) == "provenance"
+    ensures r.Ok? ==> CheckApproval(BundleBytes(cin.entry), cin.certified) == Ok(r.value.0) && r.value.0.content.Dsse? && ParseStatement(Some(r.value.0.content.payload)).Ok?
+                      && ParseConfigStatement(ParseStatement(Some(r.value.0.content.payload)).value) == Ok(r.value.1) && CheckConfigPins(r.value.1, pins).Ok?
+                      && (cin.config.None? ==> r.value.1.v2) && (r.value.1.v2 && !cin.certified ==> KeysReplaced(trust))
+  {
+    var b :- CheckApproval(BundleBytes(cin.entry), cin.certified);
+    var st :- ParseStatement(Some(b.content.payload));
+    var s :- ParseConfigStatement(st);
+    var _ :- CheckConfigPins(s, pins);
+    if cin.config.None? && !s.v2 then Fail(ProvenanceApproval, "no config bytes under a v1 predicate")
+    else if s.v2 && !cin.certified && !KeysReplaced(trust) then Fail(ProvenanceApproval, "a v2 predicate under the default registry roots needs an issuer certificate")
+    else Ok((b, s))
+  }
+
+  // --- 5.2.25: the registry certificates ------------------------------------------
+
+  /** The extKeyUsage OIDs of a certificate; None when absent. */
+  function ExtKeyUsageOf(exts: seq<Sigstore.Ext>, code: VerCode): (r: Chk<Option<seq<string>>>)
+    ensures r.Err? ==> r.fault.code == code
+  {
+    match Sigstore.FindExt(exts, Sigstore.OidExtKeyUsage) {
+      case None => Ok(None)
+      case Some(e) =>
+        var n :- Open(e.value, code);
+        var ks :- SeqOf(e.value, n, code);
+        var oids :- Collect(seq(|ks|, i requires 0 <= i < |ks| => Oid(e.value, ks[i], code)));
+        Ok(Some(oids))
+    }
+  }
+
+  /** The keyUsage bits as bytes; None when absent. */
+  function KeyUsageBits(exts: seq<Sigstore.Ext>, code: VerCode): (r: Chk<Option<bytes>>)
+    ensures r.Err? ==> r.fault.code == code
+  {
+    match Sigstore.FindExt(exts, Sigstore.OidKeyUsage) {
+      case None => Ok(None)
+      case Some(e) =>
+        var n :- Open(e.value, code);
+        var bits := Der.BitStringBytes(e.value, n);
+        if bits.Failure? then Fail(code, bits.error) else Ok(Some(bits.value.1))
+    }
+  }
+
+  /** 5.2.25: the critical subjectAltName of the registry leaf, exactly one URI GeneralName. */
+  function RegistryUri(exts: seq<Sigstore.Ext>, code: VerCode): (r: Chk<string>)
+    ensures r.Err? ==> r.fault.code == code
+    ensures r.Ok? ==> IsRegistryId(r.value)
+  {
+    match Sigstore.FindExt(exts, Sigstore.OidSubjectAltName) {
+      case None => Fail(code, "registry certificate: no subjectAltName")
+      case Some(e) =>
+        var n :- Open(e.value, code);
+        var ks :- SeqOf(e.value, n, code);
+        if !e.critical then Fail(code, "registry certificate: subjectAltName not critical")
+        else if |ks| != 1 || |UriOf(e.value, ks[0])| != 1 then Fail(code, "registry certificate: not exactly one URI GeneralName")
+        else if !IsRegistryId(UriOf(e.value, ks[0])[0]) then Fail(code, "registry certificate: the URI is not a registry id")
+        else Ok(UriOf(e.value, ks[0])[0])
+    }
+  }
+
+  /** 5.2.25: the issuer's shape: a registry root, a CA that may sign certificates, code signing or any extended key usage when stated. */
+  function CheckIssuerShape(i: XCert, roots: seq<bytes>): (r: Chk<()>)
+    ensures r.Err? ==> r.fault.code == ProvenanceRegistryCertificate
+    ensures r.Ok? ==> i.spki.der in roots && i.issuer == i.subject
+  {
+    var code := ProvenanceRegistryCertificate;
+    var bc :- BasicConstraintsOf(i.exts, code);
+    var ku :- KeyUsageByte(i.exts, code);
+    var eku :- ExtKeyUsageOf(i.exts, code);
+    if !(i.spki.der in roots) then Fail(code, "issuer: not a registry root")
+    else if i.issuer != i.subject then Fail(code, "issuer: not self-issued")
+    else if bc.None? || !bc.value.0 then Fail(code, "issuer: not a CA")
+    else if ku.Some? && ku.value / 4 % 2 == 0 then Fail(code, "issuer: keyUsage without keyCertSign")
+    else if eku.Some? && !(Sigstore.OidCodeSigning in eku.value || Sigstore.OidAnyEku in eku.value) then Fail(code, "issuer: extKeyUsage without codeSigning")
+    else Ok(())
+  }
+
+  /** 5.2.25: the leaf's shape; returns its registry id. */
+  function CheckLeafShape(l: XCert, i: XCert, roots: seq<bytes>): (r: Chk<string>)
+    ensures r.Err? ==> r.fault.code == ProvenanceRegistryCertificate
+    ensures r.Ok? ==> IsRegistryId(r.value) && l.alg == XEcdsa256 && l.notAfter - l.notBefore <= 600 && i.notBefore <= l.notBefore && l.notAfter <= i.notAfter
+                      && l.subject == [0x30, 0x00] && !(l.spki.der in roots) && CriticalKnown(l)
+  {
+    var code := ProvenanceRegistryCertificate;
+    var bc :- BasicConstraintsOf(l.exts, code);
+    var ku :- KeyUsageBits(l.exts, code);
+    var eku :- ExtKeyUsageOf(l.exts, code);
+    var uri :- RegistryUri(l.exts, code);
+    if bc.None? || bc.value.0 then Fail(code, "leaf: basicConstraints absent or cA")
+    else if ku.None? || ku.value != [0x80] then Fail(code, "leaf: keyUsage is not exactly digitalSignature")
+    else if eku.None? || eku.value != [Sigstore.OidCodeSigning] then Fail(code, "leaf: extKeyUsage is not exactly codeSigning")
+    else if l.alg != XEcdsa256 then Fail(code, "leaf: not signed ecdsa-with-SHA256")
+    else if l.notAfter - l.notBefore > 600 then Fail(code, "leaf: valid for more than 600 s")
+    else if l.notBefore < i.notBefore || l.notAfter > i.notAfter then Fail(code, "leaf: outside the issuer's validity")
+    else if l.subject != [0x30, 0x00] then Fail(code, "leaf: subject not empty")
+    else if Sigstore.FindExt(l.exts, Fulcio + "1").Some? || Sigstore.FindExt(l.exts, Fulcio + "8").Some? then Fail(code, "leaf: carries a Fulcio issuer extension")
+    else if !CriticalKnown(l) then Fail(code, "leaf: unknown critical extension")
+    else if l.spki.der in roots then Fail(code, "leaf: a registry root cannot sign configs")
+    else Ok(uri)
+  }
+
+  /** What 5.2.25 proves: both certificates parsed with their shapes, the issuer self-signed and the chain [L, I] verified against I at the signature time. */
+  ghost predicate RegistryCertsOk(c: Crypto, issuerDer: bytes, leafDer: bytes, roots: seq<bytes>, t: int, registryId: string)
+    reads c
+  {
+    && ParseCert(issuerDer, ProvenanceRegistryCertificate).Ok? && ParseCert(leafDer, ProvenanceRegistryCertificate).Ok?
+    && var i := ParseCert(issuerDer, ProvenanceRegistryCertificate).value;
+    && var l := ParseCert(leafDer, ProvenanceRegistryCertificate).value;
+    && CheckIssuerShape(i, roots).Ok? && CheckLeafShape(l, i, roots) == Ok(registryId)
+    && XLinkOk(c, i, i) && ChainOk(c, [l, i], i, t)
+  }
+
+  /** 5.2.25: the certified path's certificates at the signature time t; returns the leaf's registry id. */
+  method VerifyRegistryCerts(c: Crypto, issuerDer: bytes, leafDer: bytes, roots: seq<bytes>, t: int) returns (r: Chk<string>)
+    ensures r.Ok? ==> RegistryCertsOk(c, issuerDer, leafDer, roots, t, r.value)
+    ensures r.Err? ==> r.fault.code == ProvenanceRegistryCertificate
+  {
+    var code := ProvenanceRegistryCertificate;
+    var iR := ParseCert(issuerDer, code);
+    if iR.Err? { return Err(iR.fault); }
+    var lR := ParseCert(leafDer, code);
+    if lR.Err? { return Err(lR.fault); }
+    var i, l := iR.value, lR.value;
+    var shape := CheckIssuerShape(i, roots);
+    if shape.Err? { return Err(shape.fault); }
+    var selfSigned := VerifyXLink(c, i, i);
+    if !selfSigned { return Fail(code, "issuer: not self-signed"); }
+    var idR := CheckLeafShape(l, i, roots);
+    if idR.Err? { return Err(idR.fault); }
+    var chain := VerifyChain(c, [l, i], i, t);
+    if chain.Err? { return Fail(code, "registry chain: " + chain.fault.message); }
+    return Ok(idR.value);
+  }
+
+  // --- 5.2.22, 5.7.3: the inner timestamp ---------------------------------------------
+
+  /** The TSTInfo policy OID: the second element of the TSTInfo SEQUENCE. */
+  function TstPolicy(tstInfo: bytes): (r: Chk<string>)
+    ensures r.Err? ==> r.fault.code == ProvenanceTimestamp
+  {
+    var top :- Open(tstInfo, ProvenanceTimestamp);
+    var ks :- SeqOf(tstInfo, top, ProvenanceTimestamp);
+    if |ks| < 2 then Fail(ProvenanceTimestamp, "TSTInfo: no policy") else Oid(tstInfo, ks[1], ProvenanceTimestamp)
+  }
+
+  /** 5.7.3: an approval time against now, the skew and the maximum age. */
+  function CheckApprovalTime(t: int, now: int, maxAge: nat): (r: Chk<()>)
+    ensures r.Err? ==> r.fault.code == FreshnessFuture || r.fault.code == FreshnessStale
+    ensures r.Ok? <==> t <= now + Skew && t >= now - maxAge
+  {
+    if t > now + Skew then Fail(FreshnessFuture, "approval time is after now plus the skew")
+    else if t < now - maxAge then Fail(FreshnessStale, "approval time is older than the maximum age")
+    else Ok(())
+  }
+
+  /** What 5.2.22 and 5.7.3 prove of an approval time: a granted token over the input under a TSA of the root with the Tinfoil policy and a SHA-256 imprint, inside the window. */
+  ghost predicate ApprovalTimeOk(c: Crypto, rt: Sigstore.Root, tsr: bytes, input: bytes, now: int, maxAge: nat, t: int)
+    reads c
+  {
+    && Sigstore.ParseToken(tsr).Ok?
+    && var tok := Sigstore.ParseToken(tsr).value;
+    && (exists i :: 0 <= i < |rt.tsas| && Sigstore.TimestampOk(c, rt.tsas[i], tsr, input))
+    && TstPolicy(tok.tstInfo) == Ok(TsaPolicyOid) && tok.imprintAlg == Sigstore.Sha256H && t == tok.genTime.sec
+    && t <= now + Skew && t >= now - maxAge
+  }
+
+  /** 5.2.22, 5.2.23: the inner timestamp over the timestamp input under the root's TSAs; returns the approval time. */
+  method VerifyApprovalTime(c: Crypto, rt: Sigstore.Root, ghost root: bytes, tsr: bytes, input: bytes, now: int, maxAge: nat) returns (r: Chk<int>)
+    requires Sigstore.Loaded(c, root, rt)
+    ensures r.Ok? ==> ApprovalTimeOk(c, rt, tsr, input, now, maxAge, r.value)
+    ensures r.Err? ==> r.fault.code == ProvenanceTimestamp || r.fault.code == FreshnessFuture || r.fault.code == FreshnessStale
+  {
+    assert forall a <- rt.tsas :: |a.chain| > 0;
+    var vR := Sigstore.VerifyTimestamp(c, rt, tsr, input);
+    if vR.Err? { return Fail(ProvenanceTimestamp, "inner timestamp: " + vR.fault.message); }
+    if vR.value.None? { return Fail(ProvenanceTimestamp, "inner timestamp: the TSA is not supported by the root"); }
+    var tok := Sigstore.ParseToken(tsr).value;
+    var pol := TstPolicy(tok.tstInfo);
+    if pol != Ok(TsaPolicyOid) { return Fail(ProvenanceTimestamp, "inner timestamp: policy is not the Tinfoil timestamp policy"); }
+    if tok.imprintAlg != Sigstore.Sha256H { return Fail(ProvenanceTimestamp, "inner timestamp: messageImprint is not SHA-256"); }
+    var t := tok.genTime.sec;
+    var w := CheckApprovalTime(t, now, maxAge);
+    if w.Err? { return Err(w.fault); }
+    return Ok(t);
+  }
+
+  // --- 5.2.27: the config runtime pin -------------------------------------------------
+
+  /** 5.2.27: the runtime a `cvm-version` value pins: `<version>@sha256:<hex64>`. */
+  function RuntimeFromPin(pin: string): (r: Chk<RuntimeRef>)
+    ensures r.Err? ==> r.fault.code == ProvenanceApproval
+    ensures r.Ok? ==> IsRuntimeRef(r.value) && r.value.repo == CvmimageRepo
+  {
+    match IndexOf(pin, '@') {
+      case None => Fail(ProvenanceApproval, "cvm-version: no @sha256: digest")
+      case Some(i) =>
+        var version := pin[..i];
+        match DigestSuffix(pin[i + 1..]) {
+          case None => Fail(ProvenanceApproval, "cvm-version: malformed digest")
+          case Some(d) =>
+            var tag := "v" + (if |version| > 0 && version[0] == 'v' then version[1..] else version);
+            var ref := RuntimeRef(CvmimageRepo, tag, d);
+            if !IsRuntimeRef(ref) then Fail(ProvenanceApproval, "cvm-version: not a canonical semver version") else Ok(ref)
+        }
+    }
+  }
+
+  /** 5.2.27: the config runtime of config bytes: a JSON object whose cvm-version member pins it. */
+  function ConfigRuntime(config: bytes): (r: Chk<RuntimeRef>)
+    ensures r.Err? ==> r.fault.code == ProvenanceApproval
+    ensures r.Ok? ==> IsRuntimeRef(r.value)
+  {
+    var ms :- ParseObj(config, ProvenanceApproval, "config");
+    var pin :- Str(ms, "cvm-version", ProvenanceApproval);
+    RuntimeFromPin(pin)
+  }
+
+  /** 5.2.27: the expected runtime: the predicate's when present, agreeing with the config's when both are known, else the config's. */
+  function ExpectedRuntime(config: Option<bytes>, stmtRuntime: Option<RuntimeRef>): (r: Chk<RuntimeRef>)
+    requires config.Some? || stmtRuntime.Some?
+    ensures r.Err? ==> r.fault.code == ProvenanceApproval
+    ensures r.Ok? ==> (config.Some? ==> ConfigRuntime(config.value) == Ok(r.value)) && (stmtRuntime.Some? ==> r.value == stmtRuntime.value)
+  {
+    if config.None? then Ok(stmtRuntime.value)
+    else
+      var fromConfig :- ConfigRuntime(config.value);
+      if stmtRuntime.Some? && stmtRuntime.value != fromConfig then Fail(ProvenanceApproval, "the predicate's runtime differs from the config's cvm-version")
+      else Ok(fromConfig)
+  }
+
+  // --- 5.2.30, 5.2.31: the runtime ------------------------------------------------------
+
+  /** 5.2.30.1, 5.2.30.2: the runtime entry whose hints equal the expected runtime, and its manifest bytes. */
+  function RuntimeEntry(doc: Doc, expected: RuntimeRef): (r: Chk<(Entry, bytes)>)
+    ensures r.Err? ==> r.fault.code == ProvenanceCollateralMissing || r.fault.code == ProvenanceArtifactMismatch
+    ensures r.Ok? ==> FindId(doc.entries, "runtime") == Some(r.value.0) && 0 < |r.value.1| <= MiB
+  {
+    match FindId(doc.entries, "runtime") {
+      case None => Fail(ProvenanceCollateralMissing, "no runtime entry")
+      case Some(e) =>
+        var m :- OptB64(e.data, "manifest_base64", ProvenanceArtifactMismatch);
+        if Hint(e, "repo") != expected.repo || Hint(e, "tag") != expected.tag || Hint(e, "digest") != EncodeHex(expected.digest) then Fail(ProvenanceArtifactMismatch, "runtime entry differs from the expected runtime")
+        else if m.None? || |m.value| == 0 then Fail(ProvenanceArtifactMismatch, "runtime manifest: empty")
+        else if |m.value| > MiB then Fail(ProvenanceArtifactMismatch, "runtime manifest above 1 MiB")
+        else Ok((e, m.value))
+    }
+  }
+
+  /** 96 zero characters (the lambda is not a const: Dafny 4.11 crashes inlining one into a let chain). */
+  function Zeros96(): string { seq(96, i => '0') }
+
+  /** 5.2.30.2: the manifest: version equal to the tag and the igvm launch measurements; returns (snp launch, the five TDX registers). */
+  function ParseManifest(m: bytes, tag: string): (r: Chk<(bytes, seq<bytes>)>)
+    ensures r.Err? ==> r.fault.code == ProvenanceArtifactMismatch
+    ensures r.Ok? ==> |r.value.0| == 48 && |r.value.1| == 5 && (forall i :: 0 <= i < 5 ==> |r.value.1[i]| == 48) && r.value.1[1..] == [Zeros(48), Zeros(48), Zeros(48), Zeros(48)]
+  {
+    var code := ProvenanceArtifactMismatch;
+    var ms :- ParseObj(m, code, "runtime manifest");
+    var version :- Str(ms, "version", code);
+    var igvm :- Obj(ms, "igvm", code);
+    var fv :- IntIn(igvm, "format_version", 1, 1, code);
+    var snp :- Obj(igvm, "snp_launch", code);
+    var launch :- HexN(snp, "measurement", 48, code);
+    var tdx :- Obj(igvm, "tdx_launch", code);
+    var mrtd :- HexN(tdx, "mrtd", 48, code);
+    var r0 :- Str(tdx, "rtmr0", code);
+    var r1 :- Str(tdx, "rtmr1", code);
+    var r2 :- Str(tdx, "rtmr2", code);
+    var r3 :- Str(tdx, "rtmr3", code);
+    if version != tag then Fail(code, "runtime manifest version differs from the tag")
+    else if r0 != Zeros96() || r1 != Zeros96() || r2 != Zeros96() || r3 != Zeros96() then Fail(code, "runtime manifest: rtmr0 to rtmr3 are not zero")
+    else Ok((launch, [mrtd, Zeros(48), Zeros(48), Zeros(48), Zeros(48)]))
+  }
+
+  /** What the runtime established (5.2.30, 5.2.31): the artifact and the runtime measurements. */
+  datatype RuntimeOut = RuntimeOut(artifact: Artifact, launch: bytes, tdx: seq<bytes>)
+
+  /** 5.2.31.1, 5.2.31.2: the runtime statement is SLSA v1 with an object predicate, and the artifact's tag is the canonical tag with the cvmimage ids. */
+  function CheckRuntimeArtifact(st: Statement, a: Artifact, tag: string, fulcio: seq<(string, string)>): (r: Chk<Artifact>)
+    ensures r.Err? ==> r.fault.code == ProvenanceStatement || r.fault.code == ProvenanceIdentity
+    ensures r.Ok? ==> st.predicateType == SlsaType && st.pred.JObject? && r.value == a.(subjectName := ManifestName(tag)) && a.tag == Canonical(tag) && CvmimageIds(fulcio)
+  {
+    if st.predicateType != SlsaType then Fail(ProvenanceStatement, "runtime predicateType: " + st.predicateType)
+    else if !st.pred.JObject? then Fail(ProvenanceStatement, "runtime predicate: not an object")
+    else if a.tag != Canonical(tag) then Fail(ProvenanceIdentity, "authenticated tag " + a.tag + " differs from " + Canonical(tag))
+    else if !CvmimageIds(fulcio) then Fail(ProvenanceIdentity, "cvmimage repository ids absent or different")
+    else Ok(a.(subjectName := ManifestName(tag)))
+  }
+
+  /** What the runtime proves: the entry's manifest hashes to the expected digest and parsed to the measurements, and the bundle passed under the runtime policy of the tag. */
+  ghost predicate RuntimePassed(c: Crypto, doc: Doc, root: bytes, expected: RuntimeRef, out: RuntimeOut)
+    reads c
+  {
+    && RuntimeEntry(doc, expected).Ok?
+    && var (e, m) := RuntimeEntry(doc, expected).value;
+    && c.Sha256Of(m) == expected.digest && ParseManifest(m, expected.tag) == Ok((out.launch, out.tdx))
+    && out.artifact.repo == CvmimageRepo && out.artifact.digest == expected.digest && out.artifact.tag == Canonical(expected.tag) && out.artifact.subjectName == ManifestName(expected.tag)
+    && exists v :: Passed(c, BundleBytes(e), root, RuntimePolicy(expected.tag), expected.digest, v)
+  }
+
+  /** 5.2.30, 5.2.31: the runtime entry, its manifest and its bundle. */
+  method VerifyRuntime(c: Crypto, doc: Doc, root: bytes, expected: RuntimeRef) returns (r: Chk<RuntimeOut>)
+    ensures r.Ok? ==> RuntimePassed(c, doc, root, expected, r.value)
+    ensures r.Err? ==> Layer(r.fault.code) == "provenance"
+  {
+    var eR := RuntimeEntry(doc, expected);
+    if eR.Err? { return Err(eR.fault); }
+    var (e, m) := eR.value;
+    var h := c.Sha256(m);
+    if h != expected.digest { return Fail(ProvenanceArtifactMismatch, "runtime manifest does not hash to the expected digest"); }
+    var mR := ParseManifest(m, expected.tag);
+    if mR.Err? { return Err(mR.fault); }
+    var vR := VerifyBundle(c, RuntimeKind, BundleBytes(e), root, RuntimePolicy(expected.tag), expected.digest);
+    if vR.Err? { return Err(vR.fault); }
+    var stR := ParseStatement(vR.value.statement);
+    if stR.Err? { return Err(stR.fault); }
+    var aR := ReadArtifact(vR.value, stR.value, CvmimageRepo, expected.digest);
+    if aR.Err? { return Err(aR.fault); }
+    var art := CheckRuntimeArtifact(stR.value, aR.value, expected.tag, FulcioOf(vR.value));
+    if art.Err? { return Err(art.fault); }
+    return Ok(RuntimeOut(art.value, mR.value.0, mR.value.1));
+  }
+
+  // --- 5.2.32: the container builds ------------------------------------------------------
+
+  /** Holds for the digits of a repository id. */
+  predicate IsDigits(s: string) { |s| > 0 && Sigstore.AllDigits(s) }
+
+  /** 5.2.32.1: one container's requirement, when its provenance member is present (`null` and `{}` included). */
+  function ContainerReqOf(ms: Members): (r: Chk<Option<ContainerReq>>)
+    ensures r.Err? ==> r.fault.code == ProvenanceApproval
+    ensures r.Ok? ==> (r.value.Some? <==> Has(ms, "provenance"))
+    ensures r.Ok? && r.value.Some? ==> var q := r.value.value;
+                                       |q.digest| == 32 && IsRepoRef(q.repository) && IsDigits(q.repositoryId) && IsCommit(q.commit) && |q.workflow| > 0 && |q.ref| > 0
+                                       && Obj(ms, "provenance", ProvenanceApproval).Ok? && OnlyMembers(Obj(ms, "provenance", ProvenanceApproval).value, ["github"])
+  {
+    var code := ProvenanceApproval;
+    if !Has(ms, "provenance") then Ok(None)
+    else
+      var pv :- Obj(ms, "provenance", code);
+      var _ :- Closed(pv, ["github"], "provenance", code);
+      var gh :- Obj(pv, "github", code);
+      var _ :- Closed(gh, ["repository", "repository_id", "workflow", "ref", "commit"], "provenance.github", code);
+      var repository :- Str(gh, "repository", code);
+      var repositoryId :- Str(gh, "repository_id", code);
+      var workflow :- Str(gh, "workflow", code);
+      var ref :- Str(gh, "ref", code);
+      var commit :- Str(gh, "commit", code);
+      var image :- Str(ms, "image", code);
+      if !IsRepoRef(repository) then Fail(code, "provenance.github.repository: not owner/name")
+      else if !IsDigits(repositoryId) then Fail(code, "provenance.github.repository_id: not digits")
+      else if !IsCommit(commit) then Fail(code, "provenance.github.commit: not a commit")
+      else if |workflow| == 0 || |ref| == 0 then Fail(code, "provenance.github.workflow or ref: empty")
+      else if |image| < 72 || image[|image| - 72..|image| - 64] != "@sha256:" || LowerHex(image[|image| - 64..]).None? then Fail(code, "image: not pinned by @sha256:<hex64>")
+      else Ok(Some(ContainerReq(LowerHex(image[|image| - 64..]).value, repository, repositoryId, workflow, ref, commit)))
+  }
+
+  /** 5.2.32.1: the requirements of the containers array, in order. */
+  function ContainerReqsOf(items: seq<Value>): (r: Chk<seq<ContainerReq>>)
+    ensures r.Err? ==> r.fault.code == ProvenanceApproval
+    ensures r.Ok? ==> forall i :: 0 <= i < |r.value| ==> |r.value[i].digest| == 32
+  {
+    if |items| == 0 then Ok([])
+    else if !items[0].JObject? then Fail(ProvenanceApproval, "containers: not an array of objects")
+    else
+      var first :- ContainerReqOf(items[0].members);
+      var rest :- ContainerReqsOf(items[1..]);
+      Ok((if first.Some? then [first.value] else []) + rest)
+  }
+
+  /** 5.2.32.1: the container builds a config requires; none without a containers member. */
+  function ContainerReqs(config: bytes): (r: Chk<seq<ContainerReq>>)
+    ensures r.Err? ==> r.fault.code == ProvenanceApproval
+    ensures r.Ok? ==> forall i :: 0 <= i < |r.value| ==> |r.value[i].digest| == 32
+  {
+    var ms :- ParseObj(config, ProvenanceApproval, "config");
+    match Member(ms, "containers") {
+      case None => Ok([])
+      case Some(JArray(items)) => ContainerReqsOf(items)
+      case Some(_) => Fail(ProvenanceApproval, "containers: not an array")
+    }
+  }
+
+  /** 5.2.32.2: the first container-provenance/v1 entry with the digest. */
+  function ContainerEntry(es: seq<Entry>, digest: bytes): (r: Chk<Entry>)
+    ensures r.Err? ==> r.fault.code == ProvenanceCollateralMissing
+    ensures r.Ok? ==> r.value in es
+  {
+    if |es| == 0 then Fail(ProvenanceCollateralMissing, "no container-provenance/v1 entry for sha256:" + EncodeHex(digest))
+    else if es[0].role == "reference-values" && Suffix(es[0].format) == "container-provenance/v1" && Hint(es[0], "digest") == EncodeHex(digest) then Ok(es[0])
+    else ContainerEntry(es[1..], digest)
+  }
+
+  /** 5.2.32.3, 5.2.32.4: the container statement is SLSA v1 and the Fulcio source extensions equal the requirement. */
+  function CheckContainerIdentity(st: Statement, q: ContainerReq, fulcio: seq<(string, string)>): (r: Chk<()>)
+    ensures r.Err? ==> r.fault.code == ProvenanceStatement || r.fault.code == ProvenanceIdentity
+    ensures r.Ok? ==> st.predicateType == SlsaType && Sigstore.Lookup(fulcio, Fulcio + "12") == Some("https://github.com/" + q.repository) && Sigstore.Lookup(fulcio, Fulcio + "15") == Some(q.repositoryId)
+                      && Sigstore.Lookup(fulcio, Fulcio + "14") == Some(q.ref) && Sigstore.Lookup(fulcio, Fulcio + "13") == Some(q.commit)
+  {
+    if st.predicateType != SlsaType then Fail(ProvenanceStatement, "container predicateType: " + st.predicateType)
+    else if Sigstore.Lookup(fulcio, Fulcio + "12") != Some("https://github.com/" + q.repository) then Fail(ProvenanceIdentity, "container source repository URI differs from the requirement")
+    else if Sigstore.Lookup(fulcio, Fulcio + "15") != Some(q.repositoryId) then Fail(ProvenanceIdentity, "container source repository id differs from the requirement")
+    else if Sigstore.Lookup(fulcio, Fulcio + "14") != Some(q.ref) then Fail(ProvenanceIdentity, "container source ref differs from the requirement")
+    else if Sigstore.Lookup(fulcio, Fulcio + "13") != Some(q.commit) then Fail(ProvenanceIdentity, "container source commit differs from the requirement")
+    else Ok(())
+  }
+
+  /** What one container proves: its entry's bundle passed under the requirement's exact SAN and digest. */
+  ghost predicate ContainerPassed(c: Crypto, doc: Doc, root: bytes, q: ContainerReq)
+    reads c
+  {
+    ContainerEntry(doc.entries, q.digest).Ok? && exists v :: Passed(c, BundleBytes(ContainerEntry(doc.entries, q.digest).value), root, ContainerPolicy(q), q.digest, v)
+  }
+
+  /** What the containers prove: every requirement of the config passed, in order. */
+  ghost predicate ContainersPassed(c: Crypto, doc: Doc, root: bytes, config: bytes, digests: seq<bytes>)
+    reads c
+  {
+    && ContainerReqs(config).Ok?
+    && var qs := ContainerReqs(config).value;
+    && |digests| == |qs| && forall i :: 0 <= i < |qs| ==> digests[i] == qs[i].digest && ContainerPassed(c, doc, root, qs[i])
+  }
+
+  /** 5.2.32.2 to 5.2.32.4: one container build. */
+  method VerifyContainer(c: Crypto, doc: Doc, root: bytes, q: ContainerReq) returns (r: Chk<()>)
+    ensures r.Ok? ==> ContainerPassed(c, doc, root, q)
+    ensures r.Err? ==> Layer(r.fault.code) == "provenance"
+  {
+    var eR := ContainerEntry(doc.entries, q.digest);
+    if eR.Err? { return Err(eR.fault); }
+    var vR := VerifyBundle(c, ContainerKind, BundleBytes(eR.value), root, ContainerPolicy(q), q.digest);
+    if vR.Err? { return Err(vR.fault); }
+    var stR := ParseStatement(vR.value.statement);
+    if stR.Err? { return Err(stR.fault); }
+    var idR := CheckContainerIdentity(stR.value, q, FulcioOf(vR.value));
+    if idR.Err? { return Err(idR.fault); }
+    return Ok(());
+  }
+
+  /** 5.2.32: every container build the config requires; returns their digests. */
+  method VerifyContainers(c: Crypto, doc: Doc, root: bytes, config: bytes) returns (r: Chk<seq<bytes>>)
+    ensures r.Ok? ==> ContainersPassed(c, doc, root, config, r.value)
+    ensures r.Err? ==> Layer(r.fault.code) == "provenance"
+  {
+    var qsR := ContainerReqs(config);
+    if qsR.Err? { return Err(qsR.fault); }
+    var qs := qsR.value;
+    var digests: seq<bytes> := [];
+    for k := 0 to |qs|
+      invariant |digests| == k && forall i :: 0 <= i < k ==> digests[i] == qs[i].digest && ContainerPassed(c, doc, root, qs[i])
+    {
+      var one := VerifyContainer(c, doc, root, qs[k]);
+      if one.Err? { return Err(one.fault); }
+      digests := digests + [qs[k].digest];
+    }
+    return Ok(digests);
+  }
+
+  // --- 5.2.33: the platform entry of the config profile ----------------------------------
+
+  /** The number of sigstore-platform/v1 entries. */
+  function PlatformCount(es: seq<Entry>): nat
+  {
+    if |es| == 0 then 0 else (if Suffix(es[0].format) == "sigstore-platform/v1" then 1 else 0) + PlatformCount(es[1..])
+  }
+
+  /** 5.2.33.1: the entry with id platform, the only sigstore-platform/v1 entry. */
+  function PlatformEntryOf(doc: Doc): (r: Chk<Entry>)
+    ensures r.Err? ==> r.fault.code == ProvenanceCollateralMissing
+    ensures r.Ok? ==> FindId(doc.entries, "platform") == Some(r.value) && PlatformCount(doc.entries) == 1
+  {
+    match FindId(doc.entries, "platform") {
+      case None => Fail(ProvenanceCollateralMissing, "no platform entry")
+      case Some(e) => if PlatformCount(doc.entries) != 1 then Fail(ProvenanceCollateralMissing, "more than one sigstore-platform/v1 entry") else Ok(e)
+    }
+  }
+
+  /** What the config profile's platform proves: the platform entry passed under the /v2 format and names the platform artifact. */
+  ghost predicate ConfigPlatformPassed(c: Crypto, doc: Doc, root: bytes, out: PlatformOut)
+    reads c
+  {
+    PlatformEntryOf(doc).Ok? && PlatformEntryPassed(c, PlatformEntryOf(doc).value, root, true, out) && out.artifact.subjectName == PlatformName
+  }
+
+  /** 5.2.33: the config profile's platform endorsements. */
+  method {:isolate_assertions} VerifyConfigPlatform(c: Crypto, doc: Doc, root: bytes) returns (r: Chk<PlatformOut>)
+    ensures r.Ok? ==> ConfigPlatformPassed(c, doc, root, r.value)
+    ensures r.Err? ==> Layer(r.fault.code) == "provenance"
+  {
+    var eR := PlatformEntryOf(doc);
+    if eR.Err? { return Err(eR.fault); }
+    var pR := AuthenticatePlatformEntry(c, eR.value, root, true);
+    if pR.Err? { return Err(pR.fault); }
+    if pR.value.artifact.subjectName != PlatformName { return Fail(ProvenanceArtifactMismatch, "platform artifact is not " + PlatformName); }
+    return Ok(pR.value);
+  }
+
+  // --- 5.2.34: the artifact freshness approvals -------------------------------------------
+
+  /** 5.2.34.1: the artifact freshness entry of an id. */
+  function FreshnessEntry(doc: Doc, id: string): (r: Chk<Entry>)
+    ensures r.Err? ==> r.fault.code == ProvenanceCollateralMissing
+    ensures r.Ok? ==> FindId(doc.entries, id) == Some(r.value) && Suffix(r.value.format) == "artifact-freshness/v1"
+  {
+    match FindId(doc.entries, id) {
+      case Some(e) => if Suffix(e.format) == "artifact-freshness/v1" && e.role == "reference-values" then Ok(e) else Fail(ProvenanceCollateralMissing, id + ": not an artifact-freshness/v1 entry")
+      case None => Fail(ProvenanceCollateralMissing, "no " + id + " entry")
+    }
+  }
+
+  /** 5.2.34.2: a platform tag `platform-<v>`, `<v>` a canonical semver tag without build metadata. */
+  predicate IsPlatformTag(tag: string) { StartsWith(tag, "platform-") && IsCanonicalTag(tag[9..]) && IndexOf(tag, '+').None? }
+
+  /** 5.2.34.2: a runtime manifest name `tinfoil-inference-<tag>-manifest.json`, `<tag>` a canonical semver tag. */
+  predicate IsRuntimeName(name: string)
+  {
+    |name| > 32 && StartsWith(name, "tinfoil-inference-") && name[|name| - 14..] == "-manifest.json" && IsCanonicalTag(name[18..|name| - 14])
+  }
+
+  /** 5.2.34.2, 5.2.34.3: the freshness statement of a kind against the artifact; returns the inner timestamp. */
+  function CheckFreshnessStatement(st: Statement, kind: string, a: Artifact): (r: Chk<bytes>)
+    ensures r.Err? ==> r.fault.code == ProvenanceStatement || r.fault.code == ProvenanceArtifactMismatch
+    ensures r.Ok? ==> st.predicateType == ArtifactFreshnessType && ApprovalSubject(st) == Ok((a.subjectName, a.digest)) && a.repo == CvmimageRepo
+                      && st.pred.JObject? && OnlyMembers(st.pred.members, ["kind", "repo", "tag", "freshness"])
+                      && Str(st.pred.members, "kind", ProvenanceStatement) == Ok(kind) && Str(st.pred.members, "repo", ProvenanceStatement) == Ok(CvmimageRepo) && Str(st.pred.members, "tag", ProvenanceStatement) == Ok(a.tag)
+                      && (kind == "platform" ==> IsPlatformTag(a.tag)) && (kind == "runtime" ==> IsRuntimeName(a.subjectName))
+  {
+    var code := ProvenanceStatement;
+    if st.predicateType != ArtifactFreshnessType then Fail(code, "freshness predicateType: " + st.predicateType)
+    else
+      var (name, digest) :- ApprovalSubject(st);
+      if !st.pred.JObject? then Fail(code, "freshness predicate: not an object")
+      else
+        var pm := st.pred.members;
+        var _ :- Closed(pm, ["kind", "repo", "tag", "freshness"], "freshness predicate", code);
+        var k :- Str(pm, "kind", code);
+        var repo :- Str(pm, "repo", code);
+        var tag :- Str(pm, "tag", code);
+        var tsr :- FreshnessMember(pm);
+        if kind == "platform" && !IsPlatformTag(tag) then Fail(code, "freshness tag: not platform-<semver>")
+        else if kind == "runtime" && !IsRuntimeName(name) then Fail(code, "freshness subject: not a runtime manifest name")
+        else if k != kind || repo != CvmimageRepo || a.repo != CvmimageRepo || tag != a.tag || name != a.subjectName || digest != a.digest then Fail(ProvenanceArtifactMismatch, "freshness approval does not match the " + kind + " artifact")
+        else Ok(tsr)
+  }
+
+  /** What an artifact freshness approval proves: its bundle passed under the freshness keys and the artifact's digest, and its approval time is inside the window. */
+  ghost predicate FreshnessPassed(c: Crypto, doc: Doc, id: string, a: Artifact, trust: Trust, now: int, maxAge: nat, t: int)
+    reads c
+  {
+    && FreshnessEntry(doc, id).Ok?
+    && (exists v :: Passed(c, BundleBytes(FreshnessEntry(doc, id).value), trust.sigstoreRoot, KeySetPolicy(KeysOf(trust.freshnessKeys), now), a.digest, v))
+    && t <= now + Skew && t >= now - maxAge
+  }
+
+  /** 5.2.34 with 5.2.21, 5.2.2, 5.2.22, 5.2.23: one artifact freshness approval; returns the witnessed time. */
+  method VerifyFreshness(c: Crypto, doc: Doc, rt: Sigstore.Root, ghost root: bytes, trust: Trust, id: string, kind: string, a: Artifact, now: int, maxAge: nat) returns (r: Chk<int>)
+    requires Sigstore.Loaded(c, root, rt) && root == trust.sigstoreRoot
+    ensures r.Ok? ==> FreshnessPassed(c, doc, id, a, trust, now, maxAge, r.value)
+    ensures r.Err? ==> Layer(r.fault.code) == "provenance"
+  {
+    var eR := FreshnessEntry(doc, id);
+    if eR.Err? { return Err(eR.fault); }
+    var bundle := BundleBytes(eR.value);
+    var bR := CheckApproval(bundle, false);
+    if bR.Err? { return Err(bR.fault); }
+    var stR := ParseStatement(Some(bR.value.content.payload));
+    if stR.Err? { return Err(stR.fault); }
+    var tsrR := CheckFreshnessStatement(stR.value, kind, a);
+    if tsrR.Err? { return Err(tsrR.fault); }
+    var vR := VerifyBundleWith(c, FreshnessKind, bundle, rt, root, KeySetPolicy(KeysOf(trust.freshnessKeys), now), a.digest);
+    if vR.Err? { return Err(vR.fault); }
+    var inR := TimestampInput(ArtifactDomain, bR.value.content.payload);
+    if inR.Err? { return Err(inR.fault); }
+    var tR := VerifyApprovalTime(c, rt, root, tsrR.value, inR.value, now, maxAge);
+    if tR.Err? { return Err(tR.fault); }
+    return Ok(tR.value);
+  }
+
+  // --- The config approval (5.2.24 to 5.2.29) and the profile (5.2.35) ---------------------
+
+  /** The config identity of 5.8.3: name, digest, endorsement reference, signing key hint, registry id and approval time. */
+  datatype ConfigId = ConfigId(name: string, digest: bytes, endorsementRef: string, signingKeyHint: string, registryId: string, approvalTime: int)
+
+  /** What the config approval established: the identity, the config bytes when carried and the expected runtime. */
+  datatype ConfigOut = ConfigOut(id: ConfigId, config: Option<bytes>, runtime: RuntimeRef)
+
+  /** 5.2.29.1: the approval's registry id and its place in the pins. */
+  function CheckRegistryId(registryId: string, certified: bool, replaced: bool, scope: Option<string>, pins: Pins): (r: Chk<()>)
+    ensures r.Err? ==> r.fault.code == ProvenanceApproval
+    ensures r.Ok? ==> (certified ==> scope == Some(registryId)) && (!replaced ==> registryId in pins.registryIds)
+  {
+    if certified && scope != Some(registryId) then Fail(ProvenanceApproval, "certificate registry id differs from the predicate's scope")
+    else if !replaced && !(registryId in pins.registryIds) then Fail(ProvenanceApproval, "registry id is not accepted by the caller")
+    else Ok(())
+  }
+
+  /** 5.2.29.3: the entry's endorsement reference is `sha256:` of the PAE's hash. */
+  function CheckEndorsementRef(ref: string, h: bytes): (r: Chk<()>)
+    ensures r.Err? ==> r.fault.code == ProvenanceArtifactMismatch
+    ensures r.Ok? <==> ref == "sha256:" + EncodeHex(h)
+  {
+    if ref != "sha256:" + EncodeHex(h) then Fail(ProvenanceArtifactMismatch, "endorsement_ref differs from the verified approval") else Ok(())
+  }
+
+  /** What the config approval proves: the entry's bundle passed the Sigstore core under a key-set policy at now with the statement's digest, the approval time is inside the window, the endorsement reference names the payload and the runtime is the expected one. */
+  ghost predicate ConfigApprovalPassed(c: Crypto, doc: Doc, trust: Trust, policy: Policy, now: int, out: ConfigOut)
+    reads c
+  {
+    && ConfigInputs(doc, trust).Ok?
+    && var cin := ConfigInputs(doc, trust).value;
+    && ConfigStatementOf(cin, trust, PinsOf(policy)).Ok?
+    && var (b, s) := ConfigStatementOf(cin, trust, PinsOf(policy)).value;
+    && out.id.digest == s.digest && out.id.name == s.name && out.config == cin.config
+    && (cin.config.Some? ==> c.Sha256Of(cin.config.value) == s.digest)
+    && (exists keys, v :: Passed(c, BundleBytes(cin.entry), trust.sigstoreRoot, KeySetPolicy(keys, now), s.digest, v)
+                          && (cin.certified ==> keys == [Sigstore.PinnedCert(b.material.raw, None, None)]) && (!cin.certified ==> keys == KeysOf(trust.configKeys)))
+    && (cin.certified ==> exists tSig :: RegistryCertsOk(c, cin.issuer.value, b.material.raw, trust.registryRoots, tSig, out.id.registryId) && out.id.approvalTime <= tSig + CertifiedSkew)
+    && (!cin.certified ==> out.id.registryId == (if KeysReplaced(trust) then "" else PublicRegistryId))
+    && CheckRegistryId(out.id.registryId, cin.certified, KeysReplaced(trust), s.scope, PinsOf(policy)).Ok?
+    && out.id.approvalTime <= now + Skew && out.id.approvalTime >= now - MaxAgeOf(policy)
+    && out.id.endorsementRef == cin.endorsementRef && cin.endorsementRef == "sha256:" + EncodeHex(c.Sha256Of(Sigstore.Pae(Sigstore.InTotoPayloadType, b.content.payload)))
+    && ExpectedRuntime(cin.config, s.runtime) == Ok(out.runtime)
+  }
+
+  /** The signer hint of a key-signed result. */
+  function HintOf(v: Sigstore.Verified): string { match v.signer case KeyOut(h) => h case IdentityOut(_, _, _) => "" }
+
+  /** The signature time of a certified approval: the single observer time the core verified. */
+  function SignatureTime(v: Sigstore.Verified): Option<int> { if |v.observerTimes| == 1 then Some(v.observerTimes[0].sec) else None }
+
+  /** 5.2.24 to 5.2.29 with 5.2.20 to 5.2.23: the config approval. */
+  method {:isolate_assertions} VerifyConfigApproval(c: Crypto, doc: Doc, rt: Sigstore.Root, ghost root: bytes, trust: Trust, policy: Policy, now: int) returns (r: Chk<ConfigOut>)
+    requires Sigstore.Loaded(c, root, rt) && root == trust.sigstoreRoot
+    ensures r.Ok? ==> ConfigApprovalPassed(c, doc, trust, policy, now, r.value)
+    ensures r.Err? ==> Layer(r.fault.code) == "provenance"
+  {
+    var pins := PinsOf(policy);
+    var cinR := ConfigInputs(doc, trust);
+    if cinR.Err? { return Err(cinR.fault); }
+    var cin := cinR.value;
+    var bsR := ConfigStatementOf(cin, trust, pins);
+    if bsR.Err? { return Err(bsR.fault); }
+    var (b, s) := bsR.value;
+    // 5.2.26.3
+    if cin.config.Some? {
+      var h := c.Sha256(cin.config.value);
+      if h != s.digest { return Fail(ProvenanceApproval, "config bytes do not hash to the endorsed digest"); }
+    }
+    // 5.2.2 or 5.2.3
+    var replaced := KeysReplaced(trust);
+    var pol := if cin.certified then PinnedPolicy(b.material.raw, now) else KeySetPolicy(KeysOf(trust.configKeys), now);
+    var vR := VerifyBundleWith(c, ConfigKind, BundleBytes(cin.entry), rt, root, pol, s.digest);
+    if vR.Err? { return Err(vR.fault); }
+    var v := vR.value;
+    // 5.2.25, 5.2.29.1
+    var registryId := if replaced then "" else PublicRegistryId;
+    var tSig: int := 0;
+    if cin.certified {
+      var tOpt := SignatureTime(v);
+      if tOpt.None? { return Fail(ProvenanceTimestamp, "certified approval: not exactly one verified signature time"); }
+      tSig := tOpt.value;
+      var idR := VerifyRegistryCerts(c, cin.issuer.value, b.material.raw, trust.registryRoots, tSig);
+      if idR.Err? { return Err(idR.fault); }
+      registryId := idR.value;
+    }
+    var regR := CheckRegistryId(registryId, cin.certified, replaced, s.scope, pins);
+    if regR.Err? { return Err(regR.fault); }
+    // 5.2.29.2: 5.2.22, 5.2.23
+    var inR := TimestampInput(if s.v2 then ConfigDomainV2 else ConfigDomainV1, b.content.payload);
+    if inR.Err? { return Err(inR.fault); }
+    var tR := VerifyApprovalTime(c, rt, root, s.tsr, inR.value, now, MaxAgeOf(policy));
+    if tR.Err? { return Err(tR.fault); }
+    if cin.certified && tR.value > tSig + CertifiedSkew { return Fail(ProvenanceTimestamp, "approval time follows the signature time by more than 60 s"); }
+    // 5.2.29.3
+    var pae := c.Sha256(Sigstore.Pae(Sigstore.InTotoPayloadType, b.content.payload));
+    var refR := CheckEndorsementRef(cin.endorsementRef, pae);
+    if refR.Err? { return Err(refR.fault); }
+    // 5.2.27
+    var rtR := ExpectedRuntime(cin.config, s.runtime);
+    if rtR.Err? { return Err(rtR.fault); }
+    return Ok(ConfigOut(ConfigId(s.name, s.digest, cin.endorsementRef, HintOf(v), registryId, tR.value), cin.config, rtR.value));
+  }
+
+  /** What the config profile's provenance layer proves (5.2.24 to 5.2.35). */
+  ghost predicate ConfigPassed(c: Crypto, doc: Doc, trust: Trust, policy: Policy, now: int, p: Prov)
+    requires p.ConfigProv?
+    reads c
+  {
+    && doc.config
+    && Sigstore.ParseRoot(trust.sigstoreRoot).Ok? && |Sigstore.ParseRoot(trust.sigstoreRoot).value.tlogs| > 0
+    && ConfigApprovalPassed(c, doc, trust, policy, now, p.config)
+    && RuntimePassed(c, doc, trust.sigstoreRoot, p.config.runtime, p.runtime)
+    && (p.config.config.Some? ==> ContainersPassed(c, doc, trust.sigstoreRoot, p.config.config.value, p.containers))
+    && (p.config.config.None? ==> p.containers == [])
+    && ConfigPlatformPassed(c, doc, trust.sigstoreRoot, p.platform)
+    && |p.witnessed| == 3 && p.witnessed[0] == p.config.id.approvalTime
+    && FreshnessPassed(c, doc, "runtime-freshness", p.runtime.artifact, trust, now, MaxAgeOf(policy), p.witnessed[1])
+    && FreshnessPassed(c, doc, "platform-freshness", p.platform.artifact, trust, now, MaxAgeOf(policy), p.witnessed[2])
+  }
+
+  /** 4.1.3, 5.2.24 to 5.2.35: the provenance layer of the config profile. */
+  method {:isolate_assertions} AuthenticateConfig(c: Crypto, doc: Doc, trust: Trust, policy: Policy, now: int) returns (r: Chk<Prov>)
+    requires doc.config
+    ensures r.Ok? ==> r.value.ConfigProv? && ConfigPassed(c, doc, trust, policy, now, r.value)
+    ensures r.Err? ==> Layer(r.fault.code) == "provenance" || r.fault.code == InvalidInput
+  {
+    // 4.1.1, 4.1.3
+    var rtR := Sigstore.LoadRoot(c, trust.sigstoreRoot);
+    if rtR.Err? { return Fail(InvalidInput, "trusted root: " + rtR.fault.message); }
+    var rt := rtR.value;
+    if |rt.tlogs| == 0 { return Fail(InvalidInput, "trusted root: no tlog instance"); }
+    var root := trust.sigstoreRoot;
+    var maxAge := MaxAgeOf(policy);
+    // 5.2.24 to 5.2.29
+    var cfgR := VerifyConfigApproval(c, doc, rt, root, trust, policy, now);
+    if cfgR.Err? { return Err(cfgR.fault); }
+    var cfg := cfgR.value;
+    // 5.2.30, 5.2.31
+    var runR := VerifyRuntime(c, doc, root, cfg.runtime);
+    if runR.Err? { return Err(runR.fault); }
+    // 5.2.32
+    var containers: seq<bytes> := [];
+    if cfg.config.Some? {
+      var cR := VerifyContainers(c, doc, root, cfg.config.value);
+      if cR.Err? { return Err(cR.fault); }
+      containers := cR.value;
+    }
+    // 5.2.33
+    var platR := VerifyConfigPlatform(c, doc, root);
+    if platR.Err? { return Err(platR.fault); }
+    // 5.2.34
+    var t1 := VerifyFreshness(c, doc, rt, root, trust, "runtime-freshness", "runtime", runR.value.artifact, now, maxAge);
+    if t1.Err? { return Err(t1.fault); }
+    var t2 := VerifyFreshness(c, doc, rt, root, trust, "platform-freshness", "platform", platR.value.artifact, now, maxAge);
+    if t2.Err? { return Err(t2.fault); }
+    return Ok(ConfigProv(cfg, runR.value, containers, platR.value, [cfg.id.approvalTime, t1.value, t2.value]));
+  }
+
+  // ---------------------------------------------------------------------------
   // SPEC 5.6 to 5.8: the channel keys, the expiry and the result.
 
   /** The first item of an id. */
@@ -3700,7 +4968,39 @@ module Verifier {
 
   /** The result of a successful verification (5.8.1, 5.8.3); measurements are register lists (SEV-SNP: the launch; TDX: MRTD, RTMR0 to RTMR3), an unfixed code register is empty. */
   datatype Outcome = Outcome(platform: string, enclaveMeasurement: seq<bytes>, expectedMeasurement: seq<bytes>, codeMeasurement: seq<bytes>, items: seq<Item>,
-                             tlsKey: bytes, hpkeKey: bytes, expiry: int, now: int, code: Artifact)
+                             tlsKey: bytes, hpkeKey: bytes, expiry: int, now: int, code: Artifact, config: Option<ConfigId>, containers: seq<bytes>)
+
+  /** 5.8.3: the artifact a result names: the code artifact (release) or the runtime artifact (config). */
+  function ArtifactOf(p: Prov): Artifact { match p case Release(code, _, _) => code.artifact case ConfigProv(_, runtime, _, _, _) => runtime.artifact }
+
+  /** 5.8.3: the config identity of a config-profile result. */
+  function ConfigOf(p: Prov): Option<ConfigId> { match p case Release(_, _, _) => None case ConfigProv(cfg, _, _, _, _) => Some(cfg.id) }
+
+  /** The verified container digests of a config-profile result. */
+  function ContainersOf(p: Prov): seq<bytes> { match p case Release(_, _, _) => [] case ConfigProv(_, _, containers, _, _) => containers }
+
+  /** 5.5: the expected SEV-SNP state of a profile (AssembleSev or AssembleSevConfig). */
+  function ExpectedSevOf(p: Prov, q: Quote, pinnedLaunch: Option<bytes>, rd: bytes): Chk<Expected>
+  {
+    match p
+    case Release(code, platform, _) => AssembleSev(platform.endorsements, q, code.values, pinnedLaunch, rd)
+    case ConfigProv(cfg, runtime, _, platform, _) => AssembleSevConfig(platform.endorsements, q, runtime.launch, cfg.id.digest, pinnedLaunch, rd)
+  }
+
+  /** 5.5: the expected TDX state of a profile (AssembleTdx or AssembleTdxConfig). */
+  function ExpectedTdxOf(p: Prov, t: TdxAuth, pinnedLaunch: Option<bytes>, rd: bytes): Chk<ExpectedTdx>
+    requires p.ConfigProv? ==> |p.runtime.tdx| == 5
+  {
+    match p
+    case Release(code, platform, _) => AssembleTdx(platform.endorsements, t, code.values, pinnedLaunch, rd)
+    case ConfigProv(cfg, runtime, _, platform, _) => AssembleTdxConfig(platform.endorsements, t, runtime.tdx, cfg.id.digest, pinnedLaunch, rd)
+  }
+
+  /** 5.5.5, 5.8.1: the SEV-SNP code measurement of a profile. */
+  function CodeRegsSev(p: Prov): seq<bytes> { match p case Release(code, _, _) => [code.values.launch] case ConfigProv(_, runtime, _, _, _) => [runtime.launch] }
+
+  /** 5.5.5, 5.8.1: the TDX code measurement of a profile, an unfixed register empty. */
+  function CodeRegsTdx(p: Prov): seq<bytes> { match p case Release(code, _, _) => [[], [], code.values.rtmr1, code.values.rtmr2, []] case ConfigProv(_, runtime, _, _, _) => runtime.tdx }
 
   /** The SEV-SNP case of Proves: the report under a VCEK chaining to the product's ARK, REPORT_DATA equal to the nonce binding, the measurement equal to the report's and the release's. */
   ghost predicate SevCase(c: Crypto, doc: Doc, trust: Trust, policy: Policy, now: int, rd: bytes, prov: Prov, out: Outcome)
@@ -3709,38 +5009,57 @@ module Verifier {
   {
     exists q, exp ::
       && SevProven(c, doc, trust, now, q)
-      && AssembleSev(prov.platform.endorsements, q, prov.code.values, policy.pinnedLaunch, rd) == Ok(exp)
+      && ExpectedSevOf(prov, q, policy.pinnedLaunch, rd) == Ok(exp)
       && ValidateSev(q, exp).Ok?
       && q.report.reportData == rd
-      && out.enclaveMeasurement == [q.report.measurement] && out.expectedMeasurement == [exp.launch] && out.codeMeasurement == [prov.code.values.launch]
+      && out.enclaveMeasurement == [q.report.measurement] && out.expectedMeasurement == [exp.launch] && out.codeMeasurement == CodeRegsSev(prov)
       && out.platform == "sev-snp" && out.expiry == Min(FreshnessDeadline(prov, MaxAgeOf(policy)), q.deadline)
   }
 
   /** The TDX case of Proves: the quote signature under an attestation key endorsed by a QE report signed under a PCK leaf that chains to the trusted Intel root, REPORTDATA equal to the nonce binding, the five registers equal to the quote's and the policy's (RTMR1 and RTMR2 the release's). */
   ghost predicate TdxCase(c: Crypto, doc: Doc, trust: Trust, policy: Policy, now: int, rd: bytes, prov: Prov, out: Outcome)
-    requires |prov.witnessed| > 0
+    requires |prov.witnessed| > 0 && (prov.ConfigProv? ==> |prov.runtime.tdx| == 5)
     reads c
   {
     exists t, exp ::
       && TdxProven(c, doc, trust, now, t)
-      && AssembleTdx(prov.platform.endorsements, t, prov.code.values, policy.pinnedLaunch, rd) == Ok(exp)
+      && ExpectedTdxOf(prov, t, policy.pinnedLaunch, rd) == Ok(exp)
       && ValidateTdx(t, exp).Ok?
       && t.quote.body.reportData == rd
-      && out.enclaveMeasurement == Registers(t.quote) && out.expectedMeasurement == exp.registers && out.codeMeasurement == [[], [], prov.code.values.rtmr1, prov.code.values.rtmr2, []]
+      && out.enclaveMeasurement == Registers(t.quote) && out.expectedMeasurement == exp.registers && out.codeMeasurement == CodeRegsTdx(prov)
       && out.platform == "tdx" && out.expiry == Min(FreshnessDeadline(prov, MaxAgeOf(policy)), t.deadline)
   }
+
+  /** The SEV-SNP case from its witnesses. */
+  lemma SevCaseFrom(c: Crypto, doc: Doc, trust: Trust, policy: Policy, now: int, rd: bytes, prov: Prov, out: Outcome, q: Quote, exp: Expected)
+    requires |prov.witnessed| > 0
+    requires SevProven(c, doc, trust, now, q) && ExpectedSevOf(prov, q, policy.pinnedLaunch, rd) == Ok(exp) && ValidateSev(q, exp).Ok? && q.report.reportData == rd
+    requires out.enclaveMeasurement == [q.report.measurement] && out.expectedMeasurement == [exp.launch] && out.codeMeasurement == CodeRegsSev(prov)
+    requires out.platform == "sev-snp" && out.expiry == Min(FreshnessDeadline(prov, MaxAgeOf(policy)), q.deadline)
+    ensures SevCase(c, doc, trust, policy, now, rd, prov, out)
+  {}
+
+  /** The TDX case from its witnesses. */
+  lemma TdxCaseFrom(c: Crypto, doc: Doc, trust: Trust, policy: Policy, now: int, rd: bytes, prov: Prov, out: Outcome, t: TdxAuth, exp: ExpectedTdx)
+    requires |prov.witnessed| > 0 && (prov.ConfigProv? ==> |prov.runtime.tdx| == 5)
+    requires TdxProven(c, doc, trust, now, t) && ExpectedTdxOf(prov, t, policy.pinnedLaunch, rd) == Ok(exp) && ValidateTdx(t, exp).Ok? && t.quote.body.reportData == rd
+    requires out.enclaveMeasurement == Registers(t.quote) && out.expectedMeasurement == exp.registers && out.codeMeasurement == CodeRegsTdx(prov)
+    requires out.platform == "tdx" && out.expiry == Min(FreshnessDeadline(prov, MaxAgeOf(policy)), t.deadline)
+    ensures TdxCase(c, doc, trust, policy, now, rd, prov, out)
+  {}
 
   /** What a Success proves (7.1.1): a strict envelope bound to the nonce, every endorsement through the Sigstore core, the quote layer of the document's platform (SevCase or TdxCase), the measurement equal to the quote's and the expected one, and the channel keys the document endorsed. */
   ghost predicate Proves(c: Crypto, document: bytes, nonce: bytes, trust: Trust, policy: Policy, now: int, out: Outcome)
     reads c
   {
-    && |nonce| == 32 && CheckInputs(Some(nonce), policy).Ok?
+    && |nonce| == 32 && CheckInputs(Some(nonce), policy, trust).Ok?
     && ParseDocument(document).Ok?
     && var doc := ParseDocument(document).value;
     && (exists env, prov ::
           && EnvelopeBound(c, doc, Some(nonce), env) && env.reportData.Some?
-          && ProvenancePassed(c, doc, policy, trust.sigstoreRoot, now, prov)
-          && out.code == prov.code.artifact
+          && ProvenancePassed(c, doc, policy, trust, now, prov)
+          && |prov.witnessed| > 0 && (prov.ConfigProv? ==> |prov.runtime.tdx| == 5)
+          && out.code == ArtifactOf(prov) && out.config == ConfigOf(prov) && out.containers == ContainersOf(prov)
           && (SevCase(c, doc, trust, policy, now, env.reportData.value, prov, out) || TdxCase(c, doc, trust, policy, now, env.reportData.value, prov, out)))
     && out.enclaveMeasurement == out.expectedMeasurement
     && TlsKey(doc.items) == Some(out.tlsKey) && HpkeKey(doc.items) == Some(out.hpkeKey)
@@ -3762,7 +5081,7 @@ module Verifier {
   method {:isolate_assertions} VerifyChk(c: Crypto, document: bytes, nonce: bytes, trust: Trust, policy: Policy, now: int) returns (r: Chk<Outcome>)
     ensures r.Ok? ==> Proves(c, document, nonce, trust, policy, now, r.value)
   {
-    var inputs := CheckInputs(Some(nonce), policy);
+    var inputs := CheckInputs(Some(nonce), policy, trust);
     if inputs.Err? { return Err(inputs.fault); }
     // 5.1
     var envR := CheckEnvelope(c, document, Some(nonce));
@@ -3770,31 +5089,36 @@ module Verifier {
     var env := envR.value;
     var doc := env.doc;
     // 5.2 with 5.7
-    var provR := AuthenticateProvenance(c, doc, policy, trust.sigstoreRoot, now);
+    var provR := AuthenticateProvenance(c, doc, policy, trust, now);
     if provR.Err? { return Err(provR.fault); }
     var prov := provR.value;
-    var code := prov.code.values;
     // 5.3 or 5.4, then 5.5
     var enclave: seq<bytes>, expected: seq<bytes>, codeM: seq<bytes>, platform: string, deadline: int;
+    ghost var qg: Option<Quote> := None;
+    ghost var sevExp: Option<Expected> := None;
+    ghost var tg: Option<TdxAuth> := None;
+    ghost var tdxExp: Option<ExpectedTdx> := None;
     if doc.cpuFormat == SevFormat {
       var qR := AuthenticateSev(c, doc, trust, now);
       if qR.Err? { return Err(qR.fault); }
       var q := qR.value;
-      var expR := AssembleSev(prov.platform.endorsements, q, code, policy.pinnedLaunch, env.reportData.value);
+      var expR := ExpectedSevOf(prov, q, policy.pinnedLaunch, env.reportData.value);
       if expR.Err? { return Err(expR.fault); }
       var valR := ValidateSev(q, expR.value);
       if valR.Err? { return Err(valR.fault); }
-      enclave, expected, codeM, platform, deadline := [q.report.measurement], [expR.value.launch], [code.launch], "sev-snp", q.deadline;
+      enclave, expected, codeM, platform, deadline := [q.report.measurement], [expR.value.launch], CodeRegsSev(prov), "sev-snp", q.deadline;
+      qg, sevExp := Some(q), Some(expR.value);
     } else {
       if doc.cpuFormat != TdxFormat { return Fail(Internal, "cpu_evidence.format: not a known platform"); }
       var tR := AuthenticateTdx(c, doc, trust, now);
       if tR.Err? { return Err(tR.fault); }
       var t := tR.value;
-      var expR := AssembleTdx(prov.platform.endorsements, t, code, policy.pinnedLaunch, env.reportData.value);
+      var expR := ExpectedTdxOf(prov, t, policy.pinnedLaunch, env.reportData.value);
       if expR.Err? { return Err(expR.fault); }
       var valR := ValidateTdx(t, expR.value);
       if valR.Err? { return Err(valR.fault); }
-      enclave, expected, codeM, platform, deadline := Registers(t.quote), expR.value.registers, [[], [], code.rtmr1, code.rtmr2, []], "tdx", t.deadline;
+      enclave, expected, codeM, platform, deadline := Registers(t.quote), expR.value.registers, CodeRegsTdx(prov), "tdx", t.deadline;
+      tg, tdxExp := Some(t), Some(expR.value);
     }
     // 5.6
     var keysR := BindChannel(doc.items);
@@ -3802,7 +5126,9 @@ module Verifier {
     var (tls, hpke) := keysR.value;
     // 5.7.5, 5.8
     var expiry := Min(FreshnessDeadline(prov, MaxAgeOf(policy)), deadline);
-    var out := Outcome(platform, enclave, expected, codeM, doc.items, tls, hpke, expiry, now, prov.code.artifact);
+    var out := Outcome(platform, enclave, expected, codeM, doc.items, tls, hpke, expiry, now, ArtifactOf(prov), ConfigOf(prov), ContainersOf(prov));
+    if doc.cpuFormat == SevFormat { SevCaseFrom(c, doc, trust, policy, now, env.reportData.value, prov, out, qg.value, sevExp.value); }
+    else { TdxCaseFrom(c, doc, trust, policy, now, env.reportData.value, prov, out, tg.value, tdxExp.value); }
     assert SevCase(c, doc, trust, policy, now, env.reportData.value, prov, out) || TdxCase(c, doc, trust, policy, now, env.reportData.value, prov, out);
     assert Proves(c, document, nonce, trust, policy, now, out);
     return Ok(out);

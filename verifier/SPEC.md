@@ -1,6 +1,6 @@
 # Tinfoil v3 Attestation Verification
 
-Status: draft 0.2, 2026-12-02. Companion to `ehbp/SPEC.md` (EHBP) and
+Status: draft 0.3, 2026-12-04. Companion to `ehbp/SPEC.md` (EHBP) and
 `sigstore/SPEC.md` (Sigstore bundle verification) in the style of those
 documents: numbered sections, MUST rules, one error code per numbered rule,
 every rule later pinned by a Dafny lemma or a fixture (`docs/core.md` section
@@ -30,9 +30,10 @@ two freshness witnesses) and the *config profile* (collateral format
 `attestation-collaterals/v3`: a registry-approved config pinning a runtime
 release, plus the platform endorsements, two artifact-freshness approvals and
 the container build attestations the config requires). The config profile
-(5.2.20 to 5.2.35) is a *provisional annex*: it has no fixtures, its config
-syntax question is open (NOTES section 4, question 4), and its rules may
-change without the stability promise of 1.1.1 until both are settled.
+(5.2.20 to 5.2.35) was a *provisional annex* until revision 0.3: it is
+fixtured (`conformance/vectors/verifier/config.json`, synthetic material from
+`verifier/config_fixtures.py`) and its config syntax is JSON (5.2.27, NOTES
+section 4, question 4), so its rules now carry the stability promise of 1.1.1.
 
 1.1.4 Out of scope, by choice: device evidence appraisal (NVIDIA GPU
 evidence is parsed for shape and carried, never verified, 7.2.5); v2 and
@@ -659,14 +660,12 @@ here. The result's trusted key hint is the approval's *signing key hint*.
 5.2.25) is verified by calling the Sigstore core as in 5.2.2 with the key set
 `{ the registry signing certificate's SPKI, marked pinned-certificate }`
 after 5.2.25 authenticated that certificate. Choice: this is a plain
-delegation; it requires the Sigstore core to accept a key-set entry marked
-*pinned certificate* under which certificate signer material whose leaf SPKI
-equals the entry's key verifies as a key-signed bundle (the Fulcio, SCT and
-identity rules skipped, the Rekor body's `x509Certificate` verifier compared
-to the leaf). That entry does not exist in `sigstore/SPEC.md` yet (NOTES
-section 4, question 1); until it does, the certified path is unimplementable
-and a `/v2` config endorsement under the default roots is rejected by
-5.2.24.2.
+delegation to the key-set entry marked *pinned certificate* of
+`sigstore/SPEC.md` 3.5.9, under which certificate signer material whose leaf
+equals the entry byte for byte verifies as a key-signed bundle (the Fulcio,
+SCT and identity rules skipped, the Rekor body's `x509Certificate` verifier
+compared to the leaf, 5.2.9 there). The result's single observer time is the
+*signature time* 5.2.25 reads.
 
 5.2.4 Every digest `D` handed to the core comes from the document (a
 collateral entry's `digest`, a config subject, a container `digest`) or from
@@ -856,8 +855,9 @@ time*.
 #### Config profile (provisional annex, 1.1.3)
 
 5.2.24 The config entry. The rules of this subsection run in the order
-5.2.24, 5.2.21, 5.2.26, 5.2.25 (certified path), 5.2.2 or 5.2.3, 5.2.27 to
-5.2.29, 5.2.30 to 5.2.31, 5.2.32, 5.2.33, 5.2.34.
+5.2.24, 5.2.21, 5.2.26, 5.2.2 or 5.2.3, 5.2.25 (certified path, at the
+signature time the core verified), 5.2.29, 5.2.27, 5.2.30 to 5.2.31, 5.2.32,
+5.2.33, 5.2.34.
 
 5.2.24.1 Under the config profile the document MUST carry the
 `tinfoil-config` entry (`PROVENANCE_COLLATERAL_MISSING`). Let `pins` be the
@@ -868,12 +868,13 @@ when present and non-empty.
 
 5.2.24.2 `C` MUST be at most 1 MiB (`PROVENANCE_APPROVAL`). A `config/v1`
 entry (no bundle) is `PROVENANCE_APPROVAL`: an
-unsigned config needs a caller authorizer, which is out of scope (1.1.4).
+unsigned config needs a caller authorizer, which is out of scope (1.1.4). A
+`config-endorsement/v1` entry MUST carry `C` (`PROVENANCE_APPROVAL`; only a
+`/v2` entry may omit it).
 Choice: when the config keys were replaced (3.6.6) an `issuer_certificate_der`
 is ignored and the bundle is verified as key-signed; otherwise an issuer
 certificate selects the certified path (5.2.25) and a `/v2` predicate without
-one, or a `/v2` predicate under the default registry roots while 5.2.3 is
-unimplementable, is `PROVENANCE_APPROVAL`. An `endorsement_ref` MUST be
+one is `PROVENANCE_APPROVAL`. An `endorsement_ref` MUST be
 `sha256:` followed by lowercase hex of 32 bytes (`PROVENANCE_APPROVAL`).
 
 5.2.25 Certified path. Decode the `issuer_certificate_der` (`I`) and the
@@ -986,8 +987,8 @@ authenticated artifact's `subjectName` is set to the selector name.
 5.2.32 Container builds, when `C` is present.
 
 5.2.32.1 `C`'s `containers` member, when present, MUST be an array of
-objects; for each element whose `provenance` member is present (not `null`,
-not an empty object), `provenance` MUST be exactly
+objects; for each element whose `provenance` member is present (`null` and an
+empty object included: they are present and malformed), `provenance` MUST be exactly
 `{ "github": { "repository", "repository_id", "workflow", "ref", "commit" } }`
 with string values, `repository` matching `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`,
 `repository_id` matching `^[0-9]+$`, `commit` matching `^[0-9a-f]{40}$`,
@@ -1010,9 +1011,9 @@ fail by 5.2.5.1).
 
 5.2.33 Platform endorsements (config profile).
 
-5.2.33.1 The entry with `id` `platform` MUST exist
-(`PROVENANCE_COLLATERAL_MISSING`); it is verified by 5.2.12.2, 5.2.12.3 and
-5.2.13 with the `/v2` artifact format.
+5.2.33.1 The entry with `id` `platform` MUST exist and MUST be the only
+`sigstore-platform/v1` entry (`PROVENANCE_COLLATERAL_MISSING`); it is verified
+by 5.2.12.2, 5.2.12.3 and 5.2.13 with the `/v2` artifact format.
 
 5.2.33.2 The authenticated artifact's `subjectName` MUST equal
 `platform-endorsements.json` (`PROVENANCE_ARTIFACT_MISMATCH`).
@@ -1028,7 +1029,7 @@ with the runtime's authenticated artifact `A` (5.2.31) and the entry
 `https://tinfoil.sh/predicate/artifact-freshness/v1`; exactly one subject as
 in 5.2.26.1; a `predicate` with exactly the members `kind`, `repo`, `tag`
 (strings) and `freshness`. For `platform`, `tag` MUST be `platform-<v>` with
-`<v>` a canonical semver tag (5.2.28) without its `v` prefix and without
+`<v>` a canonical semver tag (5.2.28, its `v` included) without
 build metadata; for `runtime`, `subject[0].name` MUST be
 `tinfoil-inference-<tag>-manifest.json` where `<tag>` is a canonical semver
 tag (`PROVENANCE_STATEMENT`).

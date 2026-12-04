@@ -77,8 +77,10 @@ async function run(fx, res, oracleUrl) {
     case 'verifier_stage': {
       // The verifier family (conformance/schema/verifier-fixture.schema.json; the harness inlines the anchors): the facts as UTF-8 hex.
       const utf8 = (s) => new TextEncoder().encode(s);
-      const trust = { sigstoreRoot: b64(ins.sigstore_root_json), amdChains: ins.amd_chain_pems.map(utf8), intelRootPem: utf8(ins.intel_root_pem) };
-      const facts = await verifierStage(ins.stage, b64(ins.document_json), ins.nonce_hex ? hb(ins.nonce_hex) : undefined, ins.repo, trust, ins.verification_time_unix);
+      const keys = ins.tinfoil_keys && { configKeys: ins.tinfoil_keys.config_keys.map(b64), freshnessKeys: ins.tinfoil_keys.freshness_keys.map(b64), registryRoots: ins.tinfoil_keys.registry_roots.map(b64) };
+      const trust = { sigstoreRoot: b64(ins.sigstore_root_json), amdChains: ins.amd_chain_pems.map(utf8), intelRootPem: utf8(ins.intel_root_pem), tinfoilKeys: keys };
+      const facts = await verifierStage(ins.stage, b64(ins.document_json), ins.nonce_hex ? hb(ins.nonce_hex) : undefined, ins.repo, trust, ins.verification_time_unix,
+        { project: ins.pin_kind === 'project', registryIds: ins.registry_ids });
       res.body_hex = bytesToHex(utf8(facts));
       return;
     }

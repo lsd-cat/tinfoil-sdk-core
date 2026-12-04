@@ -1,6 +1,7 @@
 # Research notes for `verifier/SPEC.md`
 
-Working notes, not normative. Dated 2026-12-02 (revision 0.2 of the SPEC).
+Working notes, not normative. Dated 2026-12-04 (revision 0.3 of the SPEC;
+revision 0.2 was dated 2026-12-02).
 Go = tinfoil-go `origin/main` (go-sev-guest fork `tinfoilsh/go-sev-guest` at
 `e9f4702`, go-tdx-guest v0.3.1, sigstore-go v1.2.2); TS = tinfoil-js
 `packages/verifier` (native SEV/TDX, Sigstore through
@@ -68,7 +69,7 @@ the rationale are here. "Both" means Go and TS agree.
 
 | SPEC | Go | TS | Choice and why |
 | --- | --- | --- | --- |
-| 1.1.3 | both profiles | both profiles | both in scope; the config profile is a provisional annex until fixtured |
+| 1.1.3 | both profiles | both profiles | both in scope; the config profile was a provisional annex until the Dafny core's stage 3 fixtured it (`conformance/vectors/verifier/config.json`) |
 | 1.1.4, 7.2.6 | `EmbeddedConfig`/`EmbeddedArtifacts`/`ConfigAuthorizer` | `embeddedReferences`/`configAuthorizer` | out of scope: a callback cannot be modelled in Dafny |
 | 3.1.1 | `json.Unmarshal` with `RejectUnknownMembers`, depth 10000, no size bound | strict `object(..., known)`, same bounds | the Sigstore reader's bounds (depth 64, strings 1 MiB) apply; neither reference bounds the document size and the SPEC no longer does either (rev 0.1's 16 MiB was dropped) |
 | 3.1.2 | rejects unknown members everywhere except the runtime manifest and PCS bodies | same | same |
@@ -90,7 +91,14 @@ the rationale are here. "Both" means Go and TS agree.
 | 4.5.2, 5.2.9 | SAN regex `^https://github\.com/<repo>/\.github/workflows/[^/@]+@refs/tags/[^@]+$` | same | glob `*@refs/tags/**` plus the non-empty-tag post-check; question 2 |
 | 4.5.3, 5.2.12.3 | regex `platform-release\.yml@refs/tags/platform-v[0-9][^@]*` | same | glob `platform-v**` plus post-checks |
 | 5.2.1 | sigstore-go admits `hashedrekord 0.0.1`; does not compare `.1.1` with `.1.8` | library rejects 0.0.1; `certificate.ts:154` rejects `.1.1`/`.1.8` disagreement | the Sigstore core's rules (weaker than TS on both); question 13 |
-| 5.2.3 | custom `TrustedMaterial` with the registry issuer as Fulcio CA, `NewShortCertificateIdentity("", "^$", registryID, "")` | native (`certified.ts:43-56`: body digest and signature equality, checkpoint and inclusion, subject digest) | plain delegation to a pinned-certificate key-set entry that the Sigstore core does not have yet; the path is unimplementable until it does (question 1) |
+| 5.2.3 | custom `TrustedMaterial` with the registry issuer as Fulcio CA, `NewShortCertificateIdentity("", "^$", registryID, "")` | native (`certified.ts:43-56`: body digest and signature equality, checkpoint and inclusion, subject digest) | plain delegation to the Sigstore core's pinned-certificate key-set entry (`sigstore/SPEC.md` 3.5.9); the core (stage 3) calls it first and reads the signature time from the result, then 5.2.25 (question 1) |
+| 5.2.24 order | `resolveConfig`, then containers, then runtime, then platform; the bundle before the certificates (`VerifySignedTimestampWithThreshold`, `VerifySigningCertificate`, then `Verify`) | no config code | the core (stage 3) runs config, runtime, containers, platform, freshness in the SPEC's written order; the core call precedes 5.2.25 as in Go, since the signature time is the core's verified observer time |
+| 5.2.24.2 `config_base64` | `decodeConfigEndorsement`: a `config-endorsement/v1` entry without config bytes is rejected; only a `/v2` entry may omit them | no config code | the core (stage 3) rejects it at 5.2.24.2 (`PROVENANCE_APPROVAL`); rev 0.3 says so |
+| 5.2.24.2 layer | `decodeConfigEndorsement` runs at `document.Parse` (`endorsement_ref` syntax, the bundle an object) | no config code | the envelope step keeps the shape only (3.4.3, 3.4.4); the syntax is 5.2.24.2, provenance layer |
+| 5.2.32.1 `provenance` | `ContainerProvenanceFromConfig`: `null` and `{}` are present and rejected (checked with Go 1.27 `encoding/json/v2`); the values are strings, not syntax-checked | no container code | the core (stage 3) rejects `null` and `{}` as Go (rev 0.3 says so) and keeps the SPEC's syntax rules, which only choose the code (a value Fulcio could not have issued fails 5.2.32.4 anyway) |
+| 5.2.33.1 | `ConfigPlatform`: exactly one entry with id `platform` or format `sigstore-platform/v1` | no config code | the core (stage 3) requires the `platform` entry to be the only `sigstore-platform/v1` entry (rev 0.3 says so) |
+| 5.2.34.2 platform tag | `freshness.Artifact.Validate`: `platform-` then `semver.IsValid`, which needs the `v`, canonical (no build) | no config code | `platform-v1.0.0`; rev 0.2 said "without its v prefix", wrong about Go, corrected in rev 0.3 |
+| 5.2.22 imprint | `statement.ParseTimestamp`: SHA-256 imprint required | TS own parser | the core (stage 3) requires the SHA-256 imprint algorithm as Go does, on top of the Sigstore core's imprint comparison |
 | 5.2.4 | `strings.ToLower` after `hex.DecodeString` (either case) | either case then lowercase | lowercase only |
 | 5.2.6 | never reads `_type` for code/platform bundles (its in-toto decoder accepts v0.1) | same (`provenance.ts:187-198`) | no `_type` re-check: the Sigstore core already fixes `_type` to v1 or v0.1 |
 | 5.2.10 | `shapeFromPredicate` reads the four members through `structpb` (float64), extras pass | `provenance.ts:242` presence of the four, extras pass | the four required, integral floats accepted, extras ignored |
@@ -100,7 +108,7 @@ the rationale are here. "Both" means Go and TS agree.
 | 5.2.21 `integratedTime` | `== 0` required (`endorsement.go:630`) | absent required (`keyed.ts:129`) | absent or 0 |
 | 5.2.22 | TSA policy OID required | same | same |
 | 5.2.25 | signature time `<= now + 300 s` only | also `>= now - maxAge` (`approval.ts:398`) and the TSA policy OID on the outer timestamp (`timestamp.ts:144`) | Go's; the outer timestamp is now the Sigstore core's (its `now + 300 s` bound) |
-| 5.2.27 | `RuntimeFromConfig` is `json.Unmarshal` (`runtime.go:1003`) | YAML `parseAllDocuments(text, { uniqueKeys: true })` (`config.ts:369`) | JSON; divergence 1, question 4 |
+| 5.2.27 | `RuntimeFromConfig` is `encoding/json/v2` `json.Unmarshal` (`endorsement/config/runtime.go`, origin/main `f7cfa26`) | YAML `parseAllDocuments(text, { uniqueKeys: true })` (`config.ts:369`) | JSON (`Kit.Json` through the Sigstore reader); divergence 1, question 4 closed |
 | 5.3.3 | any version with a non-zero CPUID FMS | 2..5 at parse, 2 rejected at `productLine` | 3..5 |
 | 5.3.4 | `ReportToAbiBytes(ReportToProto(b)) == b`; the fork reads and writes LAUNCH/CURRENT_MIT_VECTOR unconditionally (`abi.go:583-584,745-746`), so 0x1F8..0x208 is **not** MBZ-checked for v3/v4; the 368 trailing signature bytes **are** (`abi.go:590`); a CPUID_STEP high nibble fails the round trip | explicit MBZ ranges (`report.ts:215-233`) | the explicit list, mitigation vectors MBZ below v5, CPUID_STEP bits 7:4 MBZ |
 | 5.3.5 | all-zero CHIP_ID rejected at authentication | at the policy layer (`expectations.ts:245`, after machine lookup) | quote layer (Go) |
@@ -247,11 +255,15 @@ the rationale are here. "Both" means Go and TS agree.
    be accepted? TS rejects, Go accepts. The fleet uses Platform CA
    certificates. The Dafny core (stage 2) accepts both, following Go; SPEC
    5.4.7.2 still reads Platform only and should follow at the next revision.
-4. **Config syntax.** JSON (Go) or YAML (TS)? The registry serves
-   `tinfoil-config.yml`. If YAML is authoritative the Dafny core needs the
-   YAML subset the configs use, or the registry must publish a JSON rendering
-   whose digest is the endorsed one. The first question to settle before the
-   config annex is fixtured.
+4. **Closed (stage 3): JSON.** tinfoil-go `origin/main` (`f7cfa26`,
+   2026-12-04) still parses the config with `encoding/json/v2`
+   (`RuntimeFromConfig`, `ContainerProvenanceFromConfig`), so the Dafny core
+   parses JSON with `Kit.Json` and the config fixtures carry JSON configs. A
+   YAML registry config is a TS-only tightening and is not added. The
+   original question, for the record: JSON (Go) or YAML (TS)? The registry
+   serves `tinfoil-config.yml`; if YAML were authoritative the core would
+   need the YAML subset the configs use, or the registry a JSON rendering
+   whose digest is the endorsed one.
 5. **PLATFORM_INFO bit 6 on Turin.** Both references model bit 6 as
    `IOMMU_WRITE_SAFE` and require `iommu_write_safe` true on Turin, and SPEC
    5.5.3 follows them; the production Turin policy in the real-frozen
@@ -309,7 +321,7 @@ PAE and the REPORT_DATA derivation. RSA re-enters only for the AMD chain
 
 ## 6. Reproduction of the tinfoil-conformance v3 fixtures
 
-Every one of the 192 fixtures of `conformance/vectors/verifier/*.json`, by stage,
+Every one of the 192 tinfoil-conformance fixtures of `conformance/vectors/verifier/*.json`, by stage, then the 78 synthetic config-profile fixtures,
 with the SPEC rule that rejects it (the first failing rule in 5.0.1 order)
 and the fine code, or `accepts`. For a Sigstore-core failure the cause is
 given as `PROVENANCE_BUNDLE/<SIGSTORE_CODE>`. The last column was checked
@@ -561,9 +573,97 @@ deviations of section 2 changing no fixture's outcome.
 | `t6-tee-tcb-svn` | `POLICY_REJECTED` | 5.5.30 | `POLICY_FLOOR` |
 | `t7-mr-seam` | `POLICY_REJECTED` | 5.5.27 | `POLICY_FIELD_MISMATCH` |
 
-Not fixtured anywhere today: the config annex (5.2.20 to 5.2.35), the
-certified registry path (5.2.25), container provenance (5.2.32), the runtime
-manifest (5.2.30), `QUOTE_IDENTITY_INVALID` (masked CHIP_ID), `PROVENANCE_SUBJECT`
+#### `verify-attestation-v3`, config profile (78 fixtures of `config.json`: 9 accept, 69 reject; `verifier/config_fixtures.py`)
+
+Synthetic: the golden SEV-SNP material of tinfoil-conformance under a
+synthetic Tinfoil signing key, registry root and signing certificate, TSA and
+the synthetic Rekor key; `now` 1735689601. `config-envelope` is the one
+`v3-check-envelope` case; the usage errors carry `MALFORMED_INPUT` as their
+coarse code and no layer.
+
+| Fixture | Expected | Rule | Code |
+| --- | --- | --- | --- |
+| `config-happy-key-signed` | accept | accepts |  |
+| `config-envelope` | accept | accepts |  |
+| `config-happy-certified` | accept | accepts |  |
+| `config-happy-no-config-bytes` | accept | accepts |  |
+| `config-happy-replaced-keys` | accept | accepts |  |
+| `config-happy-registry-ids` | accept | accepts |  |
+| `config-happy-private-registry` | accept | accepts |  |
+| `config-registry-id-invalid` | `MALFORMED_INPUT` | 3.6.5 | `INVALID_INPUT` |
+| `config-registry-id-repeated` | `MALFORMED_INPUT` | 3.6.5 | `INVALID_INPUT` |
+| `config-keys-empty` | `MALFORMED_INPUT` | 3.6.6 | `INVALID_INPUT` |
+| `config-pin-not-project` | `MALFORMED_INPUT` | 3.6.1 | `INVALID_INPUT` |
+| `config-root-no-tlog` | `MALFORMED_INPUT` | 4.1.3 | `INVALID_INPUT` |
+| `config-repo-pin` | `PROVENANCE_REJECTED` | 3.6.2 | `PROVENANCE_PIN_MISMATCH` |
+| `config-no-config-entry` | `PROVENANCE_REJECTED` | 5.2.24.1 | `PROVENANCE_COLLATERAL_MISSING` |
+| `config-unsigned-config` | `PROVENANCE_REJECTED` | 5.2.24.2 | `PROVENANCE_APPROVAL` |
+| `config-config-too-large` | `PROVENANCE_REJECTED` | 5.2.24.2 | `PROVENANCE_APPROVAL` |
+| `config-endorsement-ref-malformed` | `PROVENANCE_REJECTED` | 5.2.24.2 | `PROVENANCE_APPROVAL` |
+| `config-v1-entry-without-config` | `PROVENANCE_REJECTED` | 5.2.24.2 | `PROVENANCE_APPROVAL` |
+| `config-v2-key-signed-default-roots` | `PROVENANCE_REJECTED` | 5.2.24.2 | `PROVENANCE_APPROVAL` |
+| `config-layout-promise` | `PROVENANCE_REJECTED` | 5.2.21 | `PROVENANCE_APPROVAL` |
+| `config-layout-v1-entry` | `PROVENANCE_REJECTED` | 5.2.21 | `PROVENANCE_APPROVAL` |
+| `config-layout-timestamp-on-key-signed` | `PROVENANCE_REJECTED` | 5.2.21 | `PROVENANCE_APPROVAL` |
+| `config-layout-nine-entries` | `PROVENANCE_REJECTED` | 5.2.21 | `PROVENANCE_APPROVAL` |
+| `config-layout-keyid` | `PROVENANCE_REJECTED` | 5.2.21 | `PROVENANCE_BUNDLE/INVALID_BUNDLE` |
+| `config-statement-predicate-type` | `PROVENANCE_REJECTED` | 5.2.26.1 | `PROVENANCE_STATEMENT` |
+| `config-statement-two-subjects` | `PROVENANCE_REJECTED` | 5.2.26.1 | `PROVENANCE_STATEMENT` |
+| `config-statement-name-not-identity` | `PROVENANCE_REJECTED` | 5.2.26.1 | `PROVENANCE_STATEMENT` |
+| `config-statement-v1-scope` | `PROVENANCE_REJECTED` | 5.2.26.1 | `PROVENANCE_STATEMENT` |
+| `config-statement-no-freshness` | `PROVENANCE_REJECTED` | 5.2.26.1 | `PROVENANCE_STATEMENT` |
+| `config-statement-runtime-tag` | `PROVENANCE_REJECTED` | 5.2.26.1 | `PROVENANCE_STATEMENT` |
+| `config-pin-identity` | `PROVENANCE_REJECTED` | 5.2.26.2 | `PROVENANCE_PIN_MISMATCH` |
+| `config-pin-revision` | `PROVENANCE_REJECTED` | 5.2.26.2 | `PROVENANCE_PIN_MISMATCH` |
+| `config-pin-digest` | `PROVENANCE_REJECTED` | 5.2.26.2 | `PROVENANCE_PIN_MISMATCH` |
+| `config-pin-digest-only` | accept | accepts |  |
+| `config-config-digest` | `PROVENANCE_REJECTED` | 5.2.26.3 | `PROVENANCE_APPROVAL` |
+| `config-wrong-key` | `PROVENANCE_REJECTED` | 5.2.2 | `PROVENANCE_BUNDLE/KEY_NOT_TRUSTED` |
+| `config-production-key` | `PROVENANCE_REJECTED` | 4.4.1 | `PROVENANCE_BUNDLE/KEY_NOT_TRUSTED` |
+| `config-registry-leaf-validity` | `PROVENANCE_REJECTED` | 5.2.25 | `PROVENANCE_REGISTRY_CERTIFICATE` |
+| `config-registry-root-untrusted` | `PROVENANCE_REJECTED` | 5.2.25 | `PROVENANCE_REGISTRY_CERTIFICATE` |
+| `config-registry-san-not-critical` | `PROVENANCE_REJECTED` | 5.2.25 | `PROVENANCE_REGISTRY_CERTIFICATE` |
+| `config-registry-scope-mismatch` | `PROVENANCE_REJECTED` | 5.2.29.1 | `PROVENANCE_APPROVAL` |
+| `config-registry-signature-before-leaf` | `PROVENANCE_REJECTED` | 5.2.25 | `PROVENANCE_REGISTRY_CERTIFICATE` |
+| `config-certified-approval-late` | `PROVENANCE_REJECTED` | 5.2.29.2 | `PROVENANCE_TIMESTAMP` |
+| `config-registry-not-accepted` | `PROVENANCE_REJECTED` | 5.2.29.1 | `PROVENANCE_APPROVAL` |
+| `config-timestamp-policy` | `PROVENANCE_REJECTED` | 5.2.22 | `PROVENANCE_TIMESTAMP` |
+| `config-timestamp-imprint` | `PROVENANCE_REJECTED` | 5.2.20 | `PROVENANCE_TIMESTAMP` |
+| `config-timestamp-untrusted-tsa` | `PROVENANCE_REJECTED` | 5.2.22 | `PROVENANCE_TIMESTAMP` |
+| `config-approval-future` | `PROVENANCE_REJECTED` | 5.7.3.1 | `FRESHNESS_FUTURE` |
+| `config-approval-stale` | `PROVENANCE_REJECTED` | 5.7.3.2 | `FRESHNESS_STALE` |
+| `config-endorsement-ref-mismatch` | `PROVENANCE_REJECTED` | 5.2.29.3 | `PROVENANCE_ARTIFACT_MISMATCH` |
+| `config-cvm-version-missing` | `PROVENANCE_REJECTED` | 5.2.27 | `PROVENANCE_APPROVAL` |
+| `config-cvm-version-not-semver` | `PROVENANCE_REJECTED` | 5.2.27 | `PROVENANCE_APPROVAL` |
+| `config-runtime-disagrees` | `PROVENANCE_REJECTED` | 5.2.27 | `PROVENANCE_APPROVAL` |
+| `config-no-runtime-entry` | `PROVENANCE_REJECTED` | 5.2.30.1 | `PROVENANCE_COLLATERAL_MISSING` |
+| `config-runtime-entry-mismatch` | `PROVENANCE_REJECTED` | 5.2.30.2 | `PROVENANCE_ARTIFACT_MISMATCH` |
+| `config-manifest-digest` | `PROVENANCE_REJECTED` | 5.2.30.2 | `PROVENANCE_ARTIFACT_MISMATCH` |
+| `config-manifest-rtmr-nonzero` | `PROVENANCE_REJECTED` | 5.2.30.2 | `PROVENANCE_ARTIFACT_MISMATCH` |
+| `config-runtime-identity` | `PROVENANCE_REJECTED` | 4.5.5 | `PROVENANCE_BUNDLE/IDENTITY_MISMATCH` |
+| `config-runtime-predicate-type` | `PROVENANCE_REJECTED` | 5.2.31.1 | `PROVENANCE_STATEMENT` |
+| `config-runtime-subject-name` | `PROVENANCE_REJECTED` | 5.2.31.1 | `PROVENANCE_BUNDLE/DIGEST_MISMATCH` |
+| `config-runtime-repository-id` | `PROVENANCE_REJECTED` | 4.5.7 | `PROVENANCE_IDENTITY` |
+| `config-container-missing` | `PROVENANCE_REJECTED` | 5.2.32.2 | `PROVENANCE_COLLATERAL_MISSING` |
+| `config-container-empty-provenance` | `PROVENANCE_REJECTED` | 5.2.32.1 | `PROVENANCE_APPROVAL` |
+| `config-container-image-unpinned` | `PROVENANCE_REJECTED` | 5.2.32.1 | `PROVENANCE_APPROVAL` |
+| `config-container-without-provenance` | accept | accepts |  |
+| `config-container-commit` | `PROVENANCE_REJECTED` | 5.2.32.4 | `PROVENANCE_IDENTITY` |
+| `config-container-predicate-type` | `PROVENANCE_REJECTED` | 5.2.32.3 | `PROVENANCE_STATEMENT` |
+| `config-no-platform-entry` | `PROVENANCE_REJECTED` | 5.2.33.1 | `PROVENANCE_COLLATERAL_MISSING` |
+| `config-two-platform-entries` | `PROVENANCE_REJECTED` | 5.2.33.1 | `PROVENANCE_COLLATERAL_MISSING` |
+| `config-platform-v1-format` | `PROVENANCE_REJECTED` | 5.2.13.1 | `PROVENANCE_STATEMENT` |
+| `config-platform-v2-host-data` | `PROVENANCE_REJECTED` | 5.2.15 | `POLICY_ARTIFACT_INVALID` |
+| `config-platform-subject-name` | `PROVENANCE_REJECTED` | 5.2.33.2 | `PROVENANCE_ARTIFACT_MISMATCH` |
+| `config-no-runtime-freshness` | `PROVENANCE_REJECTED` | 5.2.34.1 | `PROVENANCE_COLLATERAL_MISSING` |
+| `config-freshness-kind` | `PROVENANCE_REJECTED` | 5.2.34.3 | `PROVENANCE_ARTIFACT_MISMATCH` |
+| `config-freshness-platform-tag` | `PROVENANCE_REJECTED` | 5.2.34.2 | `PROVENANCE_STATEMENT` |
+| `config-freshness-predicate-shape` | `PROVENANCE_REJECTED` | 5.2.34.2 | `PROVENANCE_STATEMENT` |
+| `config-freshness-wrong-key` | `PROVENANCE_REJECTED` | 5.2.34.3 | `PROVENANCE_BUNDLE/KEY_NOT_TRUSTED` |
+| `config-host-data-mismatch` | `POLICY_REJECTED` | 5.5.8 | `POLICY_FIELD_MISMATCH` |
+Not fixtured anywhere today: a TDX config-profile document (the SEV-SNP
+document carries the runtime's five TDX registers unexercised), a Turin
+config-profile document, `QUOTE_IDENTITY_INVALID` (masked CHIP_ID), `PROVENANCE_SUBJECT`
 (a subject without a name; a zero-subject statement is the core's
 `INVALID_STATEMENT`), 5.5.22 (HWID mismatch), 5.5.31 (fixed masks), the
 `Processor CA` rejection, a VLEK report, 5.4.20 with no matching module
@@ -582,11 +682,11 @@ identity, so the versioned-module path itself is fixtured and live).
    5.4.14 `tcbType` non-zero and uppercase hex members, 5.4.20 an unmatched
    module identity, 5.5.22 HWID mismatch on both products, 5.5.31 each mask,
    5.6.2 a missing `hpke` item, a Turin document end to end (question 5).
-3. Author the config-annex set once question 4 is settled and the Sigstore
-   pinned-certificate entry (question 1) exists: key-signed and certified
-   approvals (5.2.21 layout cases, 5.2.25 each profile rule), runtime manifest
-   and SLSA bundle, container requirements, artifact freshness windows,
-   registry id pins.
+3. Done (stage 3): the config-annex set, `verifier/config_fixtures.py`
+   (section 6): key-signed and certified approvals, the 5.2.21 layout cases,
+   the 5.2.25 profile, the runtime manifest and SLSA bundle, container
+   requirements, artifact freshness windows, registry id pins. Still open: a
+   TDX and a Turin config-profile document.
 4. Author the Sigstore-nesting cases: one fixture per Sigstore code reachable
    through a Tinfoil bundle, asserting `PROVENANCE_BUNDLE` with that cause.
 5. Capture a fresh production document (SEV-SNP Genoa, SEV-SNP Turin, TDX)
@@ -597,7 +697,7 @@ identity, so the versioned-module path itself is fixtured and live).
    compose/decompose round trip under both layouts; the REPORT_DATA derivation
    is a function of (nonce, section bytes) only.
 
-## 8. Self-check of revision 0.2
+## 8. Self-check of revision 0.3
 
 `verifier/spec_check.py` (a copy of `conformance/tools/sigstore_spec_check.py`
 adapted to `S.T.N.M` sub-rules; to be merged into the tools) passes: rule
@@ -612,8 +712,8 @@ split into `PROVENANCE_COLLATERAL_MISSING` and `QUOTE_COLLATERAL_MISSING`,
 and `COLLATERAL_CONFLICT` and `COLLATERAL_INVALID` are envelope-only.
 
 Not verified in this revision: the vendor documents were not re-fetched
-(section 1); the config annex has no fixtures (section 6); the Sigstore
-pinned-certificate entry of question 1 is unspecified; whether the synthetic
+(section 1); the config annex is fixtured with synthetic material only, no
+production config document was captured (section 6); whether the synthetic
 Sigstore bundles of the fixtures satisfy every rule of `sigstore/SPEC.md`
 (the delegated part of the reproduction in section 6 assumes they do, as the
 two reference adapters accept them).

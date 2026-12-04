@@ -101,7 +101,7 @@ interface VerifierCore {
   AuthenticateTdx(c: unknown, doc: Datatype, trust: Datatype, now: BigNumber): Promise<Datatype>;
   Registers(q: Datatype): Seq<Bytes>;
   CodeString(c: Code): Str;
-  SevFormat: Str; TdxFormat: Str;
+  SevFormat: Str; TdxFormat: Str; DefaultKeys: Seq<Bytes>;
 }
 type Ctors = Record<string, (...args: unknown[]) => Datatype>;
 export const { EHBP, EHBPEvents, Sigstore, Verifier, Kit_Bytes, Kit_Hex, Kit_Hkdf, Std_Wrappers, _dafny } = gen as {

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://tinfoil.sh/ehbp/conformance/verifier-fixture.schema.json",
   "title": "Verifier conformance fixture",
-  "description": "One language-neutral Tinfoil v3 attestation verification case (verifier/SPEC.md), materialized from a tinfoil-conformance vectors/v3 case. `operation` is the tinfoil-conformance stage; `inputs` carries the exact document bytes (base64), the verifier nonce, the pinned repository, the optional pinned clock and the trust anchors the case was produced under. Files under conformance/vectors/verifier/ are JSON arrays of these objects; an anchor `ref` names conformance/vectors/verifier/trust/<name>.json, whose content is the inline form of the same anchor.",
+  "description": "One language-neutral Tinfoil v3 attestation verification case (verifier/SPEC.md), materialized from a tinfoil-conformance vectors/v3 case. `operation` is the tinfoil-conformance stage; `inputs` carries the exact document bytes (base64), the verifier nonce, the pinned repository, the optional pinned clock and the trust anchors the case was produced under. Files under conformance/vectors/verifier/ are JSON arrays of these objects; an anchor `ref` names conformance/vectors/verifier/trust/<name>.json, whose content is the inline form of the same anchor. Config-profile cases (verifier/config_fixtures.py) add the pin kind, the registry ids and the Tinfoil key sets.",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "source", "operation", "inputs", "expect", "tags", "spec_ref"],
@@ -26,6 +26,8 @@
         "document_json": {"type": "string", "contentEncoding": "base64", "description": "Exact v3 attestation document bytes, base64 (may be malformed on purpose)."},
         "nonce_hex": {"type": "string", "pattern": "^([0-9a-f]{2})*$", "description": "The verifier's nonce; empty for the block stages that do not check it."},
         "repo": {"type": "string", "pattern": "^[^/]+/[^/]+$", "description": "The pinned code repository (owner/name); the endorsement identity."},
+        "pin_kind": {"enum": ["repo", "project"], "description": "The kind of the pin (verifier/SPEC.md 3.6.1): a repository reference (default) or a project reference (config profile)."},
+        "registry_ids": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "The accepted registry ids (3.6.5); absent selects the public registry."},
         "verification_time_unix": {"type": "integer", "minimum": 1, "description": "The pinned appraisal clock, seconds since the epoch. Absent: the case verifies at the current time (tag needs-clock)."},
         "trust": {
           "type": "object",
@@ -39,7 +41,8 @@
               "items": {"oneOf": [{"$ref": "#/$defs/ref"}, {"$ref": "#/$defs/amd_chain"}]}
             },
             "intel": {"oneOf": [{"$ref": "#/$defs/ref"}, {"$ref": "#/$defs/intel_root"}]},
-            "sigstore": {"oneOf": [{"$ref": "#/$defs/ref"}, {"$ref": "#/$defs/sigstore_root"}]}
+            "sigstore": {"oneOf": [{"$ref": "#/$defs/ref"}, {"$ref": "#/$defs/sigstore_root"}]},
+            "tinfoil": {"oneOf": [{"$ref": "#/$defs/ref"}, {"$ref": "#/$defs/tinfoil_keys"}], "description": "The Tinfoil key sets of 3.6.6; absent means the signing key of 4.4.1 for each."}
           }
         }
       }
@@ -66,7 +69,12 @@
             "code_measurement": {"$ref": "#/$defs/measurement"},
             "enclave_measurement": {"$ref": "#/$defs/measurement"},
             "tls_public_key_fp": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-            "hpke_public_key": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+            "hpke_public_key": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "config_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "config_name": {"type": "string"},
+            "registry_id": {"type": "string"},
+            "runtime_tag": {"type": "string"},
+            "container_digests": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
           }
         },
         "note": {"type": "string"}
@@ -100,6 +108,17 @@
       "properties": {"trusted_root_json": {"type": "string", "contentEncoding": "base64", "description": "Exact trusted root bytes, base64."}}
     },
     "pem": {"type": "string", "pattern": "^-----BEGIN CERTIFICATE-----\n[\\s\\S]*-----END CERTIFICATE-----\n?$"},
+    "public_key_pem": {"type": "string", "pattern": "^-----BEGIN PUBLIC KEY-----\n[\\s\\S]*-----END PUBLIC KEY-----\n?$"},
+    "tinfoil_keys": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["config_keys_pem", "freshness_keys_pem", "registry_roots_pem"],
+      "properties": {
+        "config_keys_pem": {"type": "array", "items": {"$ref": "#/$defs/public_key_pem"}},
+        "freshness_keys_pem": {"type": "array", "items": {"$ref": "#/$defs/public_key_pem"}},
+        "registry_roots_pem": {"type": "array", "items": {"$ref": "#/$defs/public_key_pem"}}
+      }
+    },
     "measurement": {
       "type": "object",
       "additionalProperties": false,
