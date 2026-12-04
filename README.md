@@ -37,12 +37,12 @@ section 4.
 
 | Port | EHBP crypto: X25519, HMAC-SHA-256, AES-256-GCM, random | Sigstore and verifier crypto: SHA-256/384, ECDSA P-256/P-384, Ed25519, RSA-PSS | HTTP | Native lines |
 | --- | --- | --- | --- | --- |
-| Go | `crypto/ecdh`, `crypto/hmac`, `crypto/aes` with `crypto/cipher`, `crypto/rand` | not ported yet | `net/http` | 827 (with the server glue) |
-| JavaScript | `@noble/curves` X25519; WebCrypto HMAC, AES-GCM, `getRandomValues` | WebCrypto, asynchronous; `@noble/curves` only for the digest-form artifact signature and as the Ed25519 fallback | `fetch` | 522 |
-| Python | `cryptography`: X25519, HMAC, AESGCM; `os.urandom` | `cryptography`: ECDSA (over the digest and the message), Ed25519, RSA-PSS; `hashlib` SHA-256/384; synchronous | `httpx` | 484 |
-| Rust | `x25519-dalek`, `hmac` with `sha2`, `aes-gcm`, `rand` OsRng | not ported yet | `reqwest` | 544 |
-| Kotlin | BouncyCastle X25519 and HMAC (Android API 21); JDK AES-GCM and `SecureRandom` | not ported yet | OkHttp | 382 |
-| Swift | CryptoKit `Curve25519`, `HMAC<SHA256>`, `AES.GCM`, `SystemRandomNumberGenerator` | not ported yet | `URLSession` | 382 |
+| Go | `crypto/ecdh`, `crypto/hmac`, `crypto/aes` with `crypto/cipher`, `crypto/rand` | not ported yet | `net/http` | 406, plus 152 of server glue |
+| JavaScript | `@noble/curves` X25519; WebCrypto HMAC, AES-GCM, `getRandomValues` | WebCrypto, asynchronous; `@noble/curves` only for the digest-form artifact signature and as the Ed25519 fallback | `fetch` | 440 |
+| Python | `cryptography`: X25519, HMAC, AESGCM; `os.urandom` | `cryptography`: ECDSA (over the digest and the message), Ed25519, RSA-PSS; `hashlib` SHA-256/384; synchronous | `httpx` | 400 |
+| Rust | `x25519-dalek`, `hmac` with `sha2`, `aes-gcm`, `rand` OsRng | not ported yet | `reqwest` | 409 |
+| Kotlin | BouncyCastle X25519 and HMAC (Android API 21); JDK AES-GCM and `SecureRandom` | not ported yet | OkHttp | 329 |
+| Swift | CryptoKit `Curve25519`, `HMAC<SHA256>`, `AES.GCM`, `SystemRandomNumberGenerator` | not ported yet | `URLSession` | 358 |
 
 The session file is a lock around one `SessionStore` value; every change
 goes through the core's `SessionApply` (JavaScript needs no lock). The http
