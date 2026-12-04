@@ -1113,7 +1113,7 @@ module EHBPEvents {
   const GcmNonce: bytes := Iota(12)
 
   /** The AES-256-GCM ciphertext of "ehbp" under GcmKey and GcmNonce. */
-  const GcmCt: bytes := FromHex("226ab46b72d4be2b87fabbe9dbe0bfc2adbce017")
+  const GcmCt: bytes := [0x22, 0x6a, 0xb4, 0x6b, 0x72, 0xd4, 0xbe, 0x2b, 0x87, 0xfa, 0xbb, 0xe9, 0xdb, 0xe0, 0xbf, 0xc2, 0xad, 0xbc, 0xe0, 0x17]  // 226ab46b72d4be2b87fabbe9dbe0bfc2adbce017 as bytes, so the prover knows the length without unfolding DecodeHex
 
   /** Alice's private key of RFC 7748 section 6.1. */
   const AliceSk: bytes := FromHex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")

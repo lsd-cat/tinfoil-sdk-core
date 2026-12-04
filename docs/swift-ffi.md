@@ -48,7 +48,7 @@ recursion, so a 512 KiB thread is enough, and the test
 from one. Swift calls `ehbp_run` off the cooperative pool (`blocking` in
 `Native/Http.swift`), since its `Http` bindings block on the transport. The
 Sigstore and verifier entry points run their core call on a thread with an
-8 MiB stack (`big_stack`) and join it: the verifier's TDX path recurses past
+32 MiB stack (`big_stack`) and join it: the verifier's TDX path recurses past
 512 KiB, which a Swift pool thread has.
 
 ### The callback (`ehbp_run`)

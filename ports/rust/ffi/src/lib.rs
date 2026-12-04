@@ -2544,11 +2544,11 @@ pub unsafe extern "C" fn ehbp_free_buf(buf: *mut u8, len: usize) {
 // ---------------------------------------------------------------------------
 // The Sigstore and verifier cores: their methods over the crypto trait behind `callback`
 // (`ctx` may be null: the crypto methods carry no state). Each runs on a thread with an
-// 8 MiB stack: the verifier's TDX path recurses past the 512 KiB of a Swift pool thread.
+// 32 MiB stack: the verifier's TDX path recurses past the 512 KiB of a Swift pool thread, further still in debug builds.
 
 fn big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|s| {
-        let t = std::thread::Builder::new().stack_size(8 << 20).spawn_scoped(s, f).expect("spawn");
+        let t = std::thread::Builder::new().stack_size(32 << 20).spawn_scoped(s, f).expect("spawn");
         t.join().unwrap_or_else(|p| std::panic::resume_unwind(p))
     })
 }

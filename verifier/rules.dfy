@@ -252,9 +252,9 @@ module VerifierRules {
   /** 3.6.6 "The config keys, freshness keys and registry roots are each a non-empty set of ECDSA P-256 SPKIs ... (INVALID_INPUT for an empty set or a key that is not P-256); when the config keys are replaced, the registry roots are empty" */
   lemma Ver_3_6_6_TrustedKeys(nonce: Option<bytes>, policy: Policy, trust: Trust)
     ensures CheckInputs(nonce, policy, trust).Ok? ==> |trust.configKeys| > 0 && |trust.freshnessKeys| > 0
-                                                     && (forall i :: 0 <= i < |trust.configKeys| ==> IsP256Spki(trust.configKeys[i]))
-                                                     && (forall i :: 0 <= i < |trust.freshnessKeys| ==> IsP256Spki(trust.freshnessKeys[i]))
-                                                     && (forall i :: 0 <= i < |trust.registryRoots| ==> IsP256Spki(trust.registryRoots[i]))
+                                                      && (forall i :: 0 <= i < |trust.configKeys| ==> IsP256Spki(trust.configKeys[i]))
+                                                      && (forall i :: 0 <= i < |trust.freshnessKeys| ==> IsP256Spki(trust.freshnessKeys[i]))
+                                                      && (forall i :: 0 <= i < |trust.registryRoots| ==> IsP256Spki(trust.registryRoots[i]))
     ensures KeysReplaced(trust) <==> |trust.registryRoots| == 0
     ensures CheckKeys(trust.configKeys, "config keys", false).Err? ==> CheckInputs(nonce, policy, trust).Err? && CheckInputs(nonce, policy, trust).fault.code == InvalidInput
   {}
@@ -320,8 +320,8 @@ module VerifierRules {
     decreases |chains|
   {
     if |chains| > 0 && AmdChainFrom(chains, p).Ok? && !(PemBlocks(chains[0]).Some? && |PemBlocks(chains[0]).value| == 2 && ParseCert(PemBlocks(chains[0]).value[0], InvalidInput).Ok? && ParseCert(PemBlocks(chains[0]).value[1], InvalidInput).Ok?
-                                                      && NameAttrs(ParseCert(PemBlocks(chains[0]).value[0], InvalidInput).value.subject, InvalidInput).Ok?
-                                                      && AttrValue(NameAttrs(ParseCert(PemBlocks(chains[0]).value[0], InvalidInput).value.subject, InvalidInput).value, OidCn) == Some("SEV-" + ProductName(p))) {
+                                                        && NameAttrs(ParseCert(PemBlocks(chains[0]).value[0], InvalidInput).value.subject, InvalidInput).Ok?
+                                                        && AttrValue(NameAttrs(ParseCert(PemBlocks(chains[0]).value[0], InvalidInput).value.subject, InvalidInput).value, OidCn) == Some("SEV-" + ProductName(p))) {
       Ver_4_2_1_AmdChainShape(chains[1..], p);
     }
   }
@@ -329,7 +329,7 @@ module VerifierRules {
   /** 4.2.2 "the ARK is the trust anchor and the pinned ASK the issuing certificate; the document's own cert_chain_pem is never used for verification" */
   lemma Ver_4_2_2_ArkIsTheAnchor(c: Crypto, doc: Doc, trust: Trust, now: int, q: Quote)
     ensures SevProven(c, doc, trust, now, q) ==> var (ask, ark) := AmdChain(trust, q.product).value; var vcek := ParseVcek(SevInputs(doc).value.0).value;
-                                                 ChainOk(c, [vcek, ask, ark], ark, now)
+                                                                                                     ChainOk(c, [vcek, ask, ark], ark, now)
   {}
 
   /** 4.5.1 "sanType URI; issuer https://token.actions.githubusercontent.com; extensions [ (1.3.6.1.4.1.57264.1.11, github-hosted) ]; and a san per bundle kind" */
@@ -395,13 +395,13 @@ module VerifierRules {
   /** 4.6.1 "Judged at now: the VCEK, pinned ASK and ARK validity periods and the AMD CRL window" */
   lemma Ver_4_6_1_WindowsAtNow(c: Crypto, doc: Doc, trust: Trust, now: int, q: Quote)
     ensures SevProven(c, doc, trust, now, q) ==> var (ask, ark) := AmdChain(trust, q.product).value; var vcek := ParseVcek(SevInputs(doc).value.0).value;
-                                                 ChainWindows([vcek, ask, ark], now) && CrlWindow(ParseCrl(SevInputs(doc).value.2, QuoteCollateralInvalid).value, now)
+                                                                                                     ChainWindows([vcek, ask, ark], now) && CrlWindow(ParseCrl(SevInputs(doc).value.2, QuoteCollateralInvalid).value, now)
   {}
 
   /** 4.6.3 "The collateral deadline is the earliest of: the VCEK, pinned ASK and ARK notAfter and the AMD CRL nextUpdate" */
   lemma Ver_4_6_3_CollateralDeadline(c: Crypto, doc: Doc, trust: Trust, now: int, q: Quote)
     ensures SevProven(c, doc, trust, now, q) ==> var (ask, ark) := AmdChain(trust, q.product).value; var vcek := ParseVcek(SevInputs(doc).value.0).value;
-                                                 q.deadline == Min(Min(vcek.notAfter, ask.notAfter), Min(ark.notAfter, ParseCrl(SevInputs(doc).value.2, QuoteCollateralInvalid).value.nextUpdate))
+                                                                                                     q.deadline == Min(Min(vcek.notAfter, ask.notAfter), Min(ark.notAfter, ParseCrl(SevInputs(doc).value.2, QuoteCollateralInvalid).value.nextUpdate))
   {}
 
   /** 4.3.1 "The verifier embeds the Intel SGX Provisioning Certification Root CA" (as the trust material; the chain's root block must equal it byte for byte) */
@@ -418,17 +418,17 @@ module VerifierRules {
   /** 4.6.1 (TDX) "the PCK chain validity, the Intel CRL windows, the TCB info and QE identity issueDate .. nextUpdate windows and the statement issuer-chain validity" are judged at now */
   lemma Ver_4_6_1_TdxWindowsAtNow(c: Crypto, doc: Doc, trust: Trust, now: int, t: TdxAuth)
     ensures TdxProven(c, doc, trust, now, t) ==> var (leaf, ca, root) := PckChain(t.quote.pckChain).value; var anchor := IntelRoot(trust).value;
-                                                 var coll := Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value; var st := Statements(coll).value;
-                                                 ChainWindows([leaf, ca, root], now) && CrlWindow(coll.rootCrl, now) && CrlWindow(coll.pckCrl, now)
-                                                 && ChainWindows([coll.tcbChain.0, coll.tcbChain.1], now) && ChainWindows([coll.qeChain.0, coll.qeChain.1], now)
-                                                 && StatementWindow(st.tcb.issue, st.tcb.next, now) && StatementWindow(st.qe.issue, st.qe.next, now)
+                                                                                                           var coll := Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value; var st := Statements(coll).value;
+                                                                                                                                                                                                                        ChainWindows([leaf, ca, root], now) && CrlWindow(coll.rootCrl, now) && CrlWindow(coll.pckCrl, now)
+                                                                                                                                                                                                                        && ChainWindows([coll.tcbChain.0, coll.tcbChain.1], now) && ChainWindows([coll.qeChain.0, coll.qeChain.1], now)
+                                                                                                                                                                                                                        && StatementWindow(st.tcb.issue, st.tcb.next, now) && StatementWindow(st.qe.issue, st.qe.next, now)
   {}
 
   /** 4.6.3 (TDX) "the earliest of every PCK chain and statement issuer-chain certificate notAfter, the Intel CRL nextUpdates and the TCB info and QE identity nextUpdates" (with the PCK CRL chain, as Go) */
   lemma Ver_4_6_3_TdxCollateralDeadline(c: Crypto, doc: Doc, trust: Trust, now: int, t: TdxAuth)
     ensures TdxProven(c, doc, trust, now, t) ==> var (leaf, ca, root) := PckChain(t.quote.pckChain).value; var anchor := IntelRoot(trust).value;
-                                                 var coll := Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value; var st := Statements(coll).value;
-                                                 t.deadline == TdxDeadline(leaf, ca, root, coll, st)
+                                                                                                           var coll := Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value; var st := Statements(coll).value;
+                                                                                                                                                                                                                        t.deadline == TdxDeadline(leaf, ca, root, coll, st)
   {}
 
   // ---------------------------------------------------------------------------
@@ -495,8 +495,8 @@ module VerifierRules {
   /** 5.2.5.1 "ref = extension .1.14, which MUST begin with refs/tags/; tag = ref without that prefix, non-empty; commit = extension .1.13, which MUST match ^[0-9a-f]{40}$" */
   lemma Ver_5_2_5_1_FulcioExtensions(v: Sigstore.Verified, st: Statement, repo: string, digest: bytes)
     ensures ReadArtifact(v, st, repo, digest).Ok? ==> var a := ReadArtifact(v, st, repo, digest).value; var ref := Sigstore.Lookup(FulcioOf(v), Fulcio + "14");
-                                                      ref.Some? && StartsWith(ref.value, "refs/tags/") && a.tag == ref.value[10..] && |a.tag| > 0
-                                                      && Sigstore.Lookup(FulcioOf(v), Fulcio + "13") == Some(a.commit) && IsCommit(a.commit)
+                                                                                                        ref.Some? && StartsWith(ref.value, "refs/tags/") && a.tag == ref.value[10..] && |a.tag| > 0
+                                                                                                        && Sigstore.Lookup(FulcioOf(v), Fulcio + "13") == Some(a.commit) && IsCommit(a.commit)
   {}
 
   /** 5.2.5.2 "subjectName = subject[0].name, which MUST be present and non-empty; digest = D as lowercase hex" */
@@ -554,7 +554,7 @@ module VerifierRules {
   /** 5.2.12.3 "the SAN's text after refs/tags/platform-v MUST begin with a decimal digit and contain no @; then 5.2.5 and 4.5.7; the entry's tag, when non-empty, MUST equal the authenticated tag" */
   lemma Ver_5_2_12_3_PlatformIdentity(san: string, a: Artifact, entryTag: string, fulcio: seq<(string, string)>, c: Crypto, doc: Doc, root: bytes, out: PlatformOut)
     ensures CheckPlatformIdentity(san, a, entryTag, fulcio).Ok? ==> StartsWith(san, PlatformSanPrefix) && |san| > |PlatformSanPrefix| && IsDigit(san[|PlatformSanPrefix|])
-                                                                     && IndexOf(san[|PlatformSanPrefix|..], '@').None? && CvmimageIds(fulcio) && (|entryTag| > 0 ==> entryTag == a.tag)
+                                                                    && IndexOf(san[|PlatformSanPrefix|..], '@').None? && CvmimageIds(fulcio) && (|entryTag| > 0 ==> entryTag == a.tag)
     ensures PlatformPassed(c, doc, root, out) ==> exists v :: Passed(c, BundleBytes(PlatformInputs(doc).value.0), root, CertPolicy(PlatformSan), PlatformInputs(doc).value.1, v)
   {}
 
@@ -574,8 +574,8 @@ module VerifierRules {
     ensures ParseEndorsements(pv, v2).Ok? ==> OnlyMembers(pv.members, ["format", "measurements", "machines", "policies"]) && Obj(pv.members, "machines", PolicyArtifactInvalid).Ok? && Obj(pv.members, "policies", PolicyArtifactInvalid).Ok?
                                               && (v2 ==> ParseEndorsements(pv, v2).value.measurements == [])
     ensures ParsePolicyBlock(name, v, v2).Ok? ==> v.JObject? && OnlyMembers(v.members, ["platform", "sev_snp", "tdx"])
-                                              && (ParsePolicyBlock(name, v, v2).value.1.SevBlock? ==> Str(v.members, "platform", PolicyArtifactInvalid) == Ok("sev-snp") && !Has(v.members, "tdx") && Has(v.members, "sev_snp"))
-                                              && (ParsePolicyBlock(name, v, v2).value.1.TdxBlock? ==> Str(v.members, "platform", PolicyArtifactInvalid) == Ok("tdx") && !Has(v.members, "sev_snp") && Has(v.members, "tdx"))
+                                                  && (ParsePolicyBlock(name, v, v2).value.1.SevBlock? ==> Str(v.members, "platform", PolicyArtifactInvalid) == Ok("sev-snp") && !Has(v.members, "tdx") && Has(v.members, "sev_snp"))
+                                                  && (ParsePolicyBlock(name, v, v2).value.1.TdxBlock? ==> Str(v.members, "platform", PolicyArtifactInvalid) == Ok("tdx") && !Has(v.members, "sev_snp") && Has(v.members, "tdx"))
     ensures ParseMeasurement(name, v).Ok? ==> v.JObject? && OnlyMembers(v.members, ["mrtd", "rtmr0", "shape", "stack"]) && |ParseMeasurement(name, v).value.1.mrtd| == 48 && |ParseMeasurement(name, v).value.1.rtmr0| == 48
                                               && ParseMeasurement(name, v).value.1.shape.cpus >= 1 && ParseMeasurement(name, v).value.1.shape.memoryMb >= 1 && ParseMeasurement(name, v).value.1.shape.disks >= 1
   {}
@@ -583,18 +583,18 @@ module VerifierRules {
   /** 5.2.15 "An sev_snp block has exactly the members, all required unless marked ... vmpl (integer 0..3), host_data (lowercase hex of 32 bytes) ... require_author_key and require_id_block (booleans, optional, MUST be false)" */
   lemma {:isolate_assertions} Ver_5_2_15_SevBlock(ms: Members, v2: bool)
     ensures ParseSevPolicy(ms, v2).Ok? ==> var p := ParseSevPolicy(ms, v2).value;
-                                       OnlyMembers(ms, SevPolicyMembers) && |SevPolicyMembers| == 17
-                                       && p.vmpl <= 3 && p.minBuild <= 255 && p.minGuestSvn <= 0xFFFF_FFFF && |p.hostData| == (if v2 then 0 else 32) && |p.imageId| == 16 && |p.familyId| == 16
-                                       && OptBool(ms, "require_author_key", PolicyArtifactInvalid) == Ok(false) && OptBool(ms, "require_id_block", PolicyArtifactInvalid) == Ok(false)
-                                       && (!v2 ==> HexN(ms, "host_data", 32, PolicyArtifactInvalid) == Ok(p.hostData))
-                                       && (v2 ==> OptStr(ms, "host_data", PolicyArtifactInvalid).value in [None, Some("")])
+                                           OnlyMembers(ms, SevPolicyMembers) && |SevPolicyMembers| == 17
+                                           && p.vmpl <= 3 && p.minBuild <= 255 && p.minGuestSvn <= 0xFFFF_FFFF && |p.hostData| == (if v2 then 0 else 32) && |p.imageId| == 16 && |p.familyId| == 16
+                                           && OptBool(ms, "require_author_key", PolicyArtifactInvalid) == Ok(false) && OptBool(ms, "require_id_block", PolicyArtifactInvalid) == Ok(false)
+                                           && (!v2 ==> HexN(ms, "host_data", 32, PolicyArtifactInvalid) == Ok(p.hostData))
+                                           && (v2 ==> OptStr(ms, "host_data", PolicyArtifactInvalid).value in [None, Some("")])
     ensures ParseSevPolicy(ms, v2).Err? ==> ParseSevPolicy(ms, v2).fault.code == PolicyArtifactInvalid
   {}
 
   /** 5.2.16 "A tdx block has exactly the members ... platform_measurements (required and non-empty under /v1), every element naming a key of measurements. A machines key MUST be lowercase hex, not all zeros, of 128 characters when its policy is sev-snp and 32 when tdx" */
   lemma {:isolate_assertions} Ver_5_2_16_TdxBlockAndMachines(ms: Members, v2: bool, key: string, policyName: string, policies: seq<(string, PolicyBlock)>, p: PolicyBlock, measurements: seq<(string, Measurement)>)
     ensures ParseTdxPolicy(ms, v2).Ok? ==> OnlyMembers(ms, TdxPolicyMembers) && |TdxPolicyMembers| == 7
-                                       && (|ParseTdxPolicy(ms, v2).value.platformMeasurements| > 0 <==> !v2) && |ParseTdxPolicy(ms, v2).value.qeVendorId| == 16 && |ParseTdxPolicy(ms, v2).value.mrSeam| == 48
+                                           && (|ParseTdxPolicy(ms, v2).value.platformMeasurements| > 0 <==> !v2) && |ParseTdxPolicy(ms, v2).value.qeVendorId| == 16 && |ParseTdxPolicy(ms, v2).value.mrSeam| == 48
     ensures CheckMachine(key, policyName, policies).Ok? ==> Assoc(policies, policyName).Some? && NonZeroHexKey(key) && |key| == (if Assoc(policies, policyName).value.SevBlock? then 128 else 32)
     ensures CheckPlatformMeasurements(p, measurements).Ok? && p.TdxBlock? ==> forall n <- p.tdx.platformMeasurements :: Assoc(measurements, n).Some?
   {}
@@ -604,8 +604,8 @@ module VerifierRules {
     requires p.Release?
     ensures WitnessEntry(doc, id).Ok? ==> FindId(doc.entries, id) == Some(WitnessEntry(doc, id).value) && Suffix(WitnessEntry(doc, id).value.format) == "sigstore-freshness/v1"
     ensures ReleasePassed(c, doc, policy, root, now, p) ==> WitnessEntry(doc, "code-freshness").Ok? && WitnessEntry(doc, "platform-freshness").Ok?
-                                                                && (exists v :: Passed(c, BundleBytes(WitnessEntry(doc, "code-freshness").value), root, CertPolicy(WitnessSan), p.code.artifact.digest, v))
-                                                                && (exists v :: Passed(c, BundleBytes(WitnessEntry(doc, "platform-freshness").value), root, CertPolicy(WitnessSan), p.platform.artifact.digest, v))
+                                                            && (exists v :: Passed(c, BundleBytes(WitnessEntry(doc, "code-freshness").value), root, CertPolicy(WitnessSan), p.code.artifact.digest, v))
+                                                            && (exists v :: Passed(c, BundleBytes(WitnessEntry(doc, "platform-freshness").value), root, CertPolicy(WitnessSan), p.platform.artifact.digest, v))
   {}
 
   /** 5.2.18.1 "It MUST have predicateType .../freshness-witness/v1; exactly one subject with members name and digest ({ sha256 }); a predicate with exactly the members format and endorses ({ repo, tag, commit, subject: { name, digest } })" */
@@ -660,7 +660,7 @@ module VerifierRules {
   /** 5.2.20 "An approval statement's canonical core is the statement with the predicate.freshness member removed, serialized with RFC 8785 (JCS). Its timestamp input is domain || core where domain is tinfoil-config-freshness/v1 || 0x00 ..., /v2 ..., tinfoil-artifact-freshness/v1 || 0x00" */
   lemma Ver_5_2_20_TimestampInput(domain: bytes, payload: bytes, pm: Members)
     ensures TimestampInput(domain, payload).Ok? ==> var ms := ParseObj(payload, ProvenanceStatement, "statement").value;
-                                                     TimestampInput(domain, payload).value == domain + Utf8Strict.Encode(Jcs.Serialize(JObject(CoreMembers(ms))).value)
+                                                    TimestampInput(domain, payload).value == domain + Utf8Strict.Encode(Jcs.Serialize(JObject(CoreMembers(ms))).value)
     ensures forall i :: 0 <= i < |Without(pm, "freshness")| ==> Without(pm, "freshness")[i].0 != "freshness"
     ensures ConfigDomainV1 == AsciiBytes("tinfoil-config-freshness/v1") + [0] && ConfigDomainV2 == AsciiBytes("tinfoil-config-freshness/v2") + [0] && ArtifactDomain == AsciiBytes("tinfoil-artifact-freshness/v1") + [0]
   {
@@ -681,10 +681,10 @@ module VerifierRules {
   lemma Ver_5_2_22_InnerTimestamp(c: Crypto, rt: Sigstore.Root, tsr: bytes, input: bytes, now: int, maxAge: nat, t: int)
     ensures TsaPolicyOid == "1.3.6.1.4.1.57264.2"
     ensures ApprovalTimeOk(c, rt, tsr, input, now, maxAge, t) ==> Sigstore.ParseToken(tsr).Ok?
-                                                                   && (exists i :: 0 <= i < |rt.tsas| && Sigstore.TimestampOk(c, rt.tsas[i], tsr, input))
-                                                                   && TstPolicy(Sigstore.ParseToken(tsr).value.tstInfo) == Ok(TsaPolicyOid)
-                                                                   && Sigstore.ParseToken(tsr).value.imprintAlg == Sigstore.Sha256H
-                                                                   && t == Sigstore.ParseToken(tsr).value.genTime.sec
+                                                                  && (exists i :: 0 <= i < |rt.tsas| && Sigstore.TimestampOk(c, rt.tsas[i], tsr, input))
+                                                                  && TstPolicy(Sigstore.ParseToken(tsr).value.tstInfo) == Ok(TsaPolicyOid)
+                                                                  && Sigstore.ParseToken(tsr).value.imprintAlg == Sigstore.Sha256H
+                                                                  && t == Sigstore.ParseToken(tsr).value.genTime.sec
   {}
 
   /** 5.2.23 "The approval time MUST satisfy 5.7.3" */
@@ -718,17 +718,17 @@ module VerifierRules {
               var l := ParseCert(leafDer, ProvenanceRegistryCertificate).value;
               i.spki.der in roots && i.issuer == i.subject && XLinkOk(c, i, i) && ChainOk(c, [l, i], i, t) && CheckLeafShape(l, i, roots) == Ok(id)
     ensures CheckLeafShape(l, i, roots).Ok? ==> IsRegistryId(CheckLeafShape(l, i, roots).value) && l.alg == XEcdsa256 && l.notAfter - l.notBefore <= 600
-                                               && i.notBefore <= l.notBefore && l.notAfter <= i.notAfter && l.subject == [0x30, 0x00] && !(l.spki.der in roots) && CriticalKnown(l)
-                                               && Sigstore.FindExt(l.exts, Fulcio + "1").None? && Sigstore.FindExt(l.exts, Fulcio + "8").None?
+                                                && i.notBefore <= l.notBefore && l.notAfter <= i.notAfter && l.subject == [0x30, 0x00] && !(l.spki.der in roots) && CriticalKnown(l)
+                                                && Sigstore.FindExt(l.exts, Fulcio + "1").None? && Sigstore.FindExt(l.exts, Fulcio + "8").None?
     ensures CheckLeafShape(l, i, roots).Err? ==> CheckLeafShape(l, i, roots).fault.code == ProvenanceRegistryCertificate
   {}
 
   /** 5.2.26.1 "It MUST have predicateType .../config-endorsement/v1 or /v2; exactly one subject with exactly the members name and digest, digest an object with exactly one member sha256 of lowercase hex of 32 bytes; name of the form <identity>/<revision> ...; a predicate with members from scope, runtime and freshness ... Under /v2 scope MUST be a registry id and runtime present and valid under 5.2.28; under /v1 both MUST be absent" */
   lemma Ver_5_2_26_1_ConfigStatement(st: Statement)
     ensures ParseConfigStatement(st).Ok? ==> var s := ParseConfigStatement(st).value;
-              st.predicateType == (if s.v2 then ConfigTypeV2 else ConfigTypeV1) && |st.subjects| == 1 && |s.digest| == 32 && IsIdentity(s.identity) && IsRevision(s.revision) && s.name == s.identity + "/" + s.revision
-              && st.pred.JObject? && OnlyMembers(st.pred.members, ["scope", "runtime", "freshness"]) && |s.tsr| > 0
-              && (s.v2 ==> s.scope.Some? && IsRegistryId(s.scope.value) && s.runtime.Some? && IsRuntimeRef(s.runtime.value)) && (!s.v2 ==> s.scope.None? && s.runtime.None?)
+                                             st.predicateType == (if s.v2 then ConfigTypeV2 else ConfigTypeV1) && |st.subjects| == 1 && |s.digest| == 32 && IsIdentity(s.identity) && IsRevision(s.revision) && s.name == s.identity + "/" + s.revision
+                                             && st.pred.JObject? && OnlyMembers(st.pred.members, ["scope", "runtime", "freshness"]) && |s.tsr| > 0
+                                             && (s.v2 ==> s.scope.Some? && IsRegistryId(s.scope.value) && s.runtime.Some? && IsRuntimeRef(s.runtime.value)) && (!s.v2 ==> s.scope.None? && s.runtime.None?)
     ensures ParseConfigStatement(st).Err? ==> ParseConfigStatement(st).fault.code == ProvenanceStatement
   {}
 
@@ -741,7 +741,7 @@ module VerifierRules {
   /** 5.2.26.3 "When C is absent the predicate MUST be /v2; when present H(C) MUST equal the subject digest (PROVENANCE_APPROVAL)" */
   lemma Ver_5_2_26_3_ConfigDigest(c: Crypto, doc: Doc, trust: Trust, policy: Policy, now: int, out: ConfigOut)
     ensures ConfigApprovalPassed(c, doc, trust, policy, now, out) ==> var cin := ConfigInputs(doc, trust).value;
-              (cin.config.None? ==> ConfigStatementOf(cin, trust, PinsOf(policy)).value.1.v2) && (cin.config.Some? ==> c.Sha256Of(cin.config.value) == out.id.digest)
+                                                                      (cin.config.None? ==> ConfigStatementOf(cin, trust, PinsOf(policy)).value.1.v2) && (cin.config.Some? ==> c.Sha256Of(cin.config.value) == out.id.digest)
   {}
 
   /** 5.2.27 "When C is present it MUST parse under 3.1 as a JSON object whose cvm-version member, a string, is <version>@sha256:<hex64>; the config runtime is { repo: tinfoilsh/cvmimage, tag: v || version without a leading v, digest } and MUST be valid under 5.2.28. When the predicate carries runtime and C is present the two MUST be equal. The expected runtime is the predicate's runtime when present, else the config runtime" */
@@ -783,7 +783,7 @@ module VerifierRules {
     ensures CheckEndorsementRef(ref, h).Ok? <==> ref == "sha256:" + EncodeHex(h)
     ensures CheckEndorsementRef(ref, h).Err? ==> CheckEndorsementRef(ref, h).fault.code == ProvenanceArtifactMismatch
     ensures ConfigApprovalPassed(c, doc, trust, policy, now, out) ==> var cin := ConfigInputs(doc, trust).value;
-              out.id.endorsementRef == cin.endorsementRef && cin.endorsementRef == "sha256:" + EncodeHex(c.Sha256Of(Sigstore.Pae(Sigstore.InTotoPayloadType, ConfigStatementOf(cin, trust, PinsOf(policy)).value.0.content.payload)))
+                                                                      out.id.endorsementRef == cin.endorsementRef && cin.endorsementRef == "sha256:" + EncodeHex(c.Sha256Of(Sigstore.Pae(Sigstore.InTotoPayloadType, ConfigStatementOf(cin, trust, PinsOf(policy)).value.0.content.payload)))
   {}
 
   /** 5.2.30.1 "The document MUST carry the runtime entry (PROVENANCE_COLLATERAL_MISSING)" */
@@ -795,7 +795,7 @@ module VerifierRules {
   /** 5.2.30.2 "Its repo, tag, digest MUST equal the expected runtime. The decoded manifest_base64 M MUST be non-empty, at most 1 MiB and satisfy H(M) = digest, then parse ... as an object with version (string equal to the expected tag) and igvm ({ format_version: 1, snp_launch: { measurement: hex(48) }, tdx_launch: { mrtd: hex(48), rtmr0 .. rtmr3 } } with rtmr0 to rtmr3 each exactly 96 0 characters)" */
   lemma {:isolate_assertions} Ver_5_2_30_2_RuntimeManifest(doc: Doc, expected: RuntimeRef, m: bytes, tag: string, c: Crypto, root: bytes, out: RuntimeOut)
     ensures RuntimeEntry(doc, expected).Ok? ==> var e := RuntimeEntry(doc, expected).value.0;
-              Hint(e, "repo") == expected.repo && Hint(e, "tag") == expected.tag && Hint(e, "digest") == EncodeHex(expected.digest) && 0 < |RuntimeEntry(doc, expected).value.1| <= 1024 * 1024
+                                                Hint(e, "repo") == expected.repo && Hint(e, "tag") == expected.tag && Hint(e, "digest") == EncodeHex(expected.digest) && 0 < |RuntimeEntry(doc, expected).value.1| <= 1024 * 1024
     ensures ParseManifest(m, tag).Ok? ==> |ParseManifest(m, tag).value.0| == 48 && |ParseManifest(m, tag).value.1| == 5 && ParseManifest(m, tag).value.1[1..] == [Zeros(48), Zeros(48), Zeros(48), Zeros(48)]
     ensures ParseManifest(m, tag).Err? ==> ParseManifest(m, tag).fault.code == ProvenanceArtifactMismatch
     ensures RuntimePassed(c, doc, root, expected, out) ==> c.Sha256Of(RuntimeEntry(doc, expected).value.1) == expected.digest && ParseManifest(RuntimeEntry(doc, expected).value.1, expected.tag) == Ok((out.launch, out.tdx))
@@ -819,8 +819,8 @@ module VerifierRules {
   lemma Ver_5_2_32_1_ContainerRequirements(ms: Members, config: bytes)
     ensures ContainerReqOf(ms).Ok? ==> (ContainerReqOf(ms).value.Some? <==> Has(ms, "provenance"))
     ensures ContainerReqOf(ms).Ok? && ContainerReqOf(ms).value.Some? ==> var q := ContainerReqOf(ms).value.value;
-              |q.digest| == 32 && IsRepoRef(q.repository) && IsDigits(q.repositoryId) && IsCommit(q.commit) && |q.workflow| > 0 && |q.ref| > 0
-              && Obj(ms, "provenance", ProvenanceApproval).Ok? && OnlyMembers(Obj(ms, "provenance", ProvenanceApproval).value, ["github"])
+                                                                         |q.digest| == 32 && IsRepoRef(q.repository) && IsDigits(q.repositoryId) && IsCommit(q.commit) && |q.workflow| > 0 && |q.ref| > 0
+                                                                         && Obj(ms, "provenance", ProvenanceApproval).Ok? && OnlyMembers(Obj(ms, "provenance", ProvenanceApproval).value, ["github"])
     ensures ContainerReqOf(ms).Err? ==> ContainerReqOf(ms).fault.code == ProvenanceApproval
     ensures ContainerReqs(config).Ok? ==> var ms := ParseObj(config, ProvenanceApproval, "config").value; Member(ms, "containers").None? ==> ContainerReqs(config).value == []
     ensures ContainerReqs(config).Err? ==> ContainerReqs(config).fault.code == ProvenanceApproval
@@ -836,7 +836,7 @@ module VerifierRules {
   lemma Ver_5_2_32_3_ContainerBundle(c: Crypto, doc: Doc, root: bytes, q: ContainerReq, config: bytes, digests: seq<bytes>, st: Statement, fulcio: seq<(string, string)>)
     ensures ContainerPassed(c, doc, root, q) ==> exists v :: Passed(c, BundleBytes(ContainerEntry(doc.entries, q.digest).value), root, ContainerPolicy(q), q.digest, v)
     ensures ContainersPassed(c, doc, root, config, digests) ==> ContainerReqs(config).Ok? && |digests| == |ContainerReqs(config).value|
-                                                                 && forall i :: 0 <= i < |digests| ==> digests[i] == ContainerReqs(config).value[i].digest && ContainerPassed(c, doc, root, ContainerReqs(config).value[i])
+                                                                && forall i :: 0 <= i < |digests| ==> digests[i] == ContainerReqs(config).value[i].digest && ContainerPassed(c, doc, root, ContainerReqs(config).value[i])
     ensures CheckContainerIdentity(st, q, fulcio).Ok? ==> st.predicateType == SlsaType
     ensures CheckContainerIdentity(st, q, fulcio).Err? ==> CheckContainerIdentity(st, q, fulcio).fault.code in [ProvenanceStatement, ProvenanceIdentity]
   {}
@@ -878,7 +878,7 @@ module VerifierRules {
     ensures CheckFreshnessStatement(st, kind, a).Ok? ==> ApprovalSubject(st) == Ok((a.subjectName, a.digest)) && a.repo == CvmimageRepo
                                                          && Str(st.pred.members, "kind", ProvenanceStatement) == Ok(kind) && Str(st.pred.members, "repo", ProvenanceStatement) == Ok(CvmimageRepo) && Str(st.pred.members, "tag", ProvenanceStatement) == Ok(a.tag)
     ensures FreshnessPassed(c, doc, id, a, trust, now, maxAge, t) ==> FreshnessEntry(doc, id).Ok? && t <= now + Skew && t >= now - maxAge
-                                                                       && exists v :: Passed(c, BundleBytes(FreshnessEntry(doc, id).value), trust.sigstoreRoot, KeySetPolicy(KeysOf(trust.freshnessKeys), now), a.digest, v)
+                                                                      && exists v :: Passed(c, BundleBytes(FreshnessEntry(doc, id).value), trust.sigstoreRoot, KeySetPolicy(KeysOf(trust.freshnessKeys), now), a.digest, v)
   {}
 
   /** 5.2.35 "Let W be the set of witnessed times (release profile: code and platform; config profile: config approval time, platform and runtime witnessed times). The freshness deadline is min(W) + maxAge" */
@@ -966,7 +966,7 @@ module VerifierRules {
   /** 5.3.11.1 "Chain verification (3.8.4) of [VCEK, ASK, ARK] against the ARK at now MUST succeed" */
   lemma Ver_5_3_11_1_ChainVerified(c: Crypto, doc: Doc, trust: Trust, now: int, q: Quote)
     ensures SevProven(c, doc, trust, now, q) ==> var (ask, ark) := AmdChain(trust, q.product).value; var vcek := ParseVcek(SevInputs(doc).value.0).value;
-                                                 ChainLinked(c, [vcek, ask, ark]) && XLinkOk(c, vcek, ask) && XLinkOk(c, ask, ark)
+                                                                                                     ChainLinked(c, [vcek, ask, ark]) && XLinkOk(c, vcek, ask) && XLinkOk(c, ask, ark)
   {
     if SevProven(c, doc, trust, now, q) {
       var (ask, ark) := AmdChain(trust, q.product).value;
@@ -991,7 +991,7 @@ module VerifierRules {
   /** 5.3.13.1 "The CRL DER MUST parse under 3.8.5 and verify against the ARK at now in every condition of 3.8.5 other than the window" */
   lemma Ver_5_3_13_1_CrlVerifies(c: Crypto, doc: Doc, trust: Trust, now: int, q: Quote)
     ensures SevProven(c, doc, trust, now, q) ==> var (ask, ark) := AmdChain(trust, q.product).value; var crl := ParseCrl(SevInputs(doc).value.2, QuoteCollateralInvalid).value;
-                                                 ParseCrl(SevInputs(doc).value.2, QuoteCollateralInvalid).Ok? && CrlIssuerOk(crl, ark, QuoteCollateralInvalid).Ok? && CrlSigned(c, crl, ark)
+                                                                                                     ParseCrl(SevInputs(doc).value.2, QuoteCollateralInvalid).Ok? && CrlIssuerOk(crl, ark, QuoteCollateralInvalid).Ok? && CrlSigned(c, crl, ark)
   {}
 
   /** 5.3.13.2 "now MUST lie inside [thisUpdate, nextUpdate]" */
@@ -1064,9 +1064,9 @@ module VerifierRules {
   /** 5.4.5 "64 bytes quote signature; 64 bytes attestation key; certification data type 6; size equal to the remaining length; 384 bytes QE report; 64 bytes QE report signature; authentication data size a; a bytes; type 5; size equal to the remaining length; the PCK chain bytes" */
   lemma Ver_5_4_5_SignatureData(b: bytes)
     ensures ParseTdxQuote(b).Ok? ==> var n := LE(b, 632, 4); var s := b[636 .. 636 + n]; var q := ParseTdxQuote(b).value;
-                                     |s| >= 584 && LE(s, 128, 2) == 6 && LE(s, 130, 4) == |s| - 134
-                                     && q.signature == s[0 .. 64] && q.attestationKey == s[64 .. 128] && q.qeReportBytes == s[134 .. 518] && q.qeReportSignature == s[518 .. 582]
-                                     && var a := LE(s, 582, 2); |s| >= 584 + a + 6 && q.qeAuthData == s[584 .. 584 + a] && LE(s, 584 + a, 2) == 5 && LE(s, 584 + a + 2, 4) == |s| - (584 + a + 6) && q.pckChain == s[584 + a + 6 ..]
+                                                                                         |s| >= 584 && LE(s, 128, 2) == 6 && LE(s, 130, 4) == |s| - 134
+                                                                                         && q.signature == s[0 .. 64] && q.attestationKey == s[64 .. 128] && q.qeReportBytes == s[134 .. 518] && q.qeReportSignature == s[518 .. 582]
+                                                                                         && var a := LE(s, 582, 2); |s| >= 584 + a + 6 && q.qeAuthData == s[584 .. 584 + a] && LE(s, 584 + a, 2) == 5 && LE(s, 584 + a + 2, 4) == |s| - (584 + a + 6) && q.pckChain == s[584 + a + 6 ..]
   {}
 
   /** 5.4.6 "QE report: CPUSVN 16 at 0x000; MISCSELECT LE32 at 0x010; ATTRIBUTES 16 at 0x030; MRENCLAVE 32 at 0x040; MRSIGNER 32 at 0x080; ISVPRODID LE16 at 0x100; ISVSVN LE16 at 0x102; REPORTDATA 64 at 0x140" */
@@ -1133,46 +1133,46 @@ module VerifierRules {
   lemma Ver_5_4_11_IssuerChains(resp: Response, name: string, cn: Option<string>)
     ensures HeaderValue(resp.headers, name).Ok? ==> |HeaderValues(resp.headers, name)| == 1 && |HeaderValues(resp.headers, name)[0]| == 1 && HeaderValues(resp.headers, name)[0][0] != ""
     ensures IssuerChain(resp, name, cn).Ok? ==> HeaderValue(resp.headers, name).Ok? && PercentDecode(HeaderValue(resp.headers, name).value).Ok?
-                                               && var blocks := PemBlocks(PercentDecode(HeaderValue(resp.headers, name).value).value); blocks.Some? && |blocks.value| == 2
-                                               && (cn.Some? ==> SubjectCn(IssuerChain(resp, name, cn).value.0) == cn.value && SubjectCn(IssuerChain(resp, name, cn).value.1) == CnIntelRoot)
+                                                && var blocks := PemBlocks(PercentDecode(HeaderValue(resp.headers, name).value).value); blocks.Some? && |blocks.value| == 2
+                                                                                                                                        && (cn.Some? ==> SubjectCn(IssuerChain(resp, name, cn).value.0) == cn.value && SubjectCn(IssuerChain(resp, name, cn).value.1) == CnIntelRoot)
     ensures IssuerChain(resp, name, cn).Err? ==> IssuerChain(resp, name, cn).fault.code == QuoteCollateralInvalid
   {}
 
   /** 5.4.12.1 "Both CRL bodies MUST parse under 3.8.5; the root CA CRL MUST verify against the Intel root and the PCK CRL against the PCK CA in every condition of 3.8.5 other than the window" */
   lemma Ver_5_4_12_1_CrlsVerify(c: Crypto, doc: Doc, trust: Trust, now: int, t: TdxAuth)
     ensures TdxProven(c, doc, trust, now, t) ==> var (leaf, ca, root) := PckChain(t.quote.pckChain).value; var anchor := IntelRoot(trust).value;
-                                                 var coll := Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value;
-                                                 CrlIssuerOk(coll.rootCrl, anchor, QuoteCollateralInvalid).Ok? && CrlSigned(c, coll.rootCrl, anchor) && CrlIssuerOk(coll.pckCrl, ca, QuoteCollateralInvalid).Ok? && CrlSigned(c, coll.pckCrl, ca)
+                                                                                                           var coll := Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value;
+                                                                                                           CrlIssuerOk(coll.rootCrl, anchor, QuoteCollateralInvalid).Ok? && CrlSigned(c, coll.rootCrl, anchor) && CrlIssuerOk(coll.pckCrl, ca, QuoteCollateralInvalid).Ok? && CrlSigned(c, coll.pckCrl, ca)
   {}
 
   /** 5.4.12.2 "now MUST lie inside each CRL's [thisUpdate, nextUpdate]" */
   lemma Ver_5_4_12_2_CrlWindows(c: Crypto, doc: Doc, trust: Trust, now: int, t: TdxAuth)
     ensures TdxProven(c, doc, trust, now, t) ==> var (leaf, ca, root) := PckChain(t.quote.pckChain).value; var anchor := IntelRoot(trust).value;
-                                                 var coll := Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value;
-                                                 CrlWindow(coll.rootCrl, now) && CrlWindow(coll.pckCrl, now)
+                                                                                                           var coll := Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value;
+                                                                                                           CrlWindow(coll.rootCrl, now) && CrlWindow(coll.pckCrl, now)
   {}
 
   /** 5.4.12.3 "The PCK CA's serial MUST NOT be revoked by the root CA CRL and the leaf's serial MUST NOT be revoked by the PCK CRL" */
   lemma Ver_5_4_12_3_NotRevoked(c: Crypto, doc: Doc, trust: Trust, now: int, t: TdxAuth)
     ensures TdxProven(c, doc, trust, now, t) ==> var (leaf, ca, root) := PckChain(t.quote.pckChain).value; var anchor := IntelRoot(trust).value;
-                                                 var coll := Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value;
-                                                 !Revoked(coll.rootCrl, ca.serial) && !Revoked(coll.pckCrl, leaf.serial)
+                                                                                                           var coll := Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value;
+                                                                                                           !Revoked(coll.rootCrl, ca.serial) && !Revoked(coll.pckCrl, leaf.serial)
   {}
 
   /** 5.4.13.1 "A statement response body MUST parse under 3.1 as an object with exactly two members, tcbInfo or enclaveIdentity and signature, the latter hex of either case of 64 bytes. The signed bytes are the exact bytes of the statement member's value" */
   lemma Ver_5_4_13_1_StatementBody(body: bytes, member: string)
     ensures StatementParts(body, member).Ok? ==> var ms := ParseObj(body, QuoteCollateralInvalid, member + " response").value; |ms| == 2 && Has(ms, member) && Has(ms, "signature") && |StatementParts(body, member).value.2| == 64
-                                                && Der.AsciiString(body).Some? && MemberSpan(Der.AsciiString(body).value, member).Some?
-                                                && var (i, j) := MemberSpan(Der.AsciiString(body).value, member).value; StatementParts(body, member).value.1 == AsciiBytes(Der.AsciiString(body).value[i .. j])
+                                                                                                                               && Der.AsciiString(body).Some? && MemberSpan(Der.AsciiString(body).value, member).Some?
+                                                                                                                               && var (i, j) := MemberSpan(Der.AsciiString(body).value, member).value; StatementParts(body, member).value.1 == AsciiBytes(Der.AsciiString(body).value[i .. j])
     ensures StatementParts(body, member).Err? ==> StatementParts(body, member).fault.code == QuoteCollateralInvalid
   {}
 
   /** 5.4.13.2 "For each statement, chain verification (3.8.4) of [signing, root] against the Intel root at now MUST succeed; the signing certificate's keyUsage, when present, MUST include digitalSignature or nonRepudiation" */
   lemma Ver_5_4_13_2_StatementChains(c: Crypto, doc: Doc, trust: Trust, now: int, t: TdxAuth)
     ensures TdxProven(c, doc, trust, now, t) ==> var (leaf, ca, root) := PckChain(t.quote.pckChain).value; var anchor := IntelRoot(trust).value;
-                                                 var coll := Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value;
-                                                 ChainOk(c, [coll.tcbChain.0, coll.tcbChain.1], anchor, now) && ChainOk(c, [coll.qeChain.0, coll.qeChain.1], anchor, now)
-                                                 && coll.tcbChain.1.der == anchor.der && coll.qeChain.1.der == anchor.der
+                                                                                                           var coll := Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value;
+                                                                                                           ChainOk(c, [coll.tcbChain.0, coll.tcbChain.1], anchor, now) && ChainOk(c, [coll.qeChain.0, coll.qeChain.1], anchor, now)
+                                                                                                           && coll.tcbChain.1.der == anchor.der && coll.qeChain.1.der == anchor.der
   {
     if TdxProven(c, doc, trust, now, t) {
       var (leaf, ca, root) := PckChain(t.quote.pckChain).value;
@@ -1191,16 +1191,16 @@ module VerifierRules {
   /** 5.4.13.4 "The signing certificate's serial MUST NOT be revoked by the root CA CRL" */
   lemma Ver_5_4_13_4_SigningNotRevoked(c: Crypto, doc: Doc, trust: Trust, now: int, t: TdxAuth)
     ensures TdxProven(c, doc, trust, now, t) ==> var (leaf, ca, root) := PckChain(t.quote.pckChain).value; var anchor := IntelRoot(trust).value;
-                                                 var coll := Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value;
-                                                 !Revoked(coll.rootCrl, coll.tcbChain.0.serial) && !Revoked(coll.rootCrl, coll.qeChain.0.serial)
+                                                                                                           var coll := Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value;
+                                                                                                           !Revoked(coll.rootCrl, coll.tcbChain.0.serial) && !Revoked(coll.rootCrl, coll.qeChain.0.serial)
   {}
 
   /** 5.4.13.5 "The signature, as raw r || s, MUST verify under the signing certificate's key as ECDSA P-256 over H(signed bytes)" */
   lemma Ver_5_4_13_5_StatementSignatures(c: Crypto, doc: Doc, trust: Trust, now: int, t: TdxAuth)
     ensures TdxProven(c, doc, trust, now, t) ==> var (leaf, ca, root) := PckChain(t.quote.pckChain).value; var anchor := IntelRoot(trust).value;
-                                                 var coll := Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value; var st := Statements(coll).value;
-                                                 RawSig(st.tcbSig).Some? && c.EcdsaOk(coll.tcbChain.0.spki.der, c.Sha256Of(st.tcbSigned), RawSig(st.tcbSig).value)
-                                                 && RawSig(st.qeSig).Some? && c.EcdsaOk(coll.qeChain.0.spki.der, c.Sha256Of(st.qeSigned), RawSig(st.qeSig).value)
+                                                                                                           var coll := Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value; var st := Statements(coll).value;
+                                                                                                                                                                                                                        RawSig(st.tcbSig).Some? && c.EcdsaOk(coll.tcbChain.0.spki.der, c.Sha256Of(st.tcbSigned), RawSig(st.tcbSig).value)
+                                                                                                                                                                                                                        && RawSig(st.qeSig).Some? && c.EcdsaOk(coll.qeChain.0.spki.der, c.Sha256Of(st.qeSigned), RawSig(st.qeSig).value)
   {}
 
   /** 5.4.14 "id MUST equal TDX; version 3; issueDate and nextUpdate RFC 3339 instants; fmspc and pceId hex of 6 and 2 bytes; tcbType MUST be 0 when present; tdxModule mrsigner hex(48), attributes and attributesMask hex(8); tcbLevels a non-empty array; every tcbStatus one of the seven" */
@@ -1239,8 +1239,8 @@ module VerifierRules {
   /** 5.4.17 "For each statement now MUST lie inside [issueDate, nextUpdate]" */
   lemma Ver_5_4_17_StatementWindows(c: Crypto, doc: Doc, trust: Trust, now: int, t: TdxAuth)
     ensures TdxProven(c, doc, trust, now, t) ==> var (leaf, ca, root) := PckChain(t.quote.pckChain).value; var anchor := IntelRoot(trust).value;
-                                                 var st := Statements(Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value).value;
-                                                 st.tcb.issue.sec <= now <= st.tcb.next.sec && st.qe.issue.sec <= now <= st.qe.next.sec
+                                                                                                           var st := Statements(Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value).value;
+                                                                                                           st.tcb.issue.sec <= now <= st.tcb.next.sec && st.qe.issue.sec <= now <= st.qe.next.sec
   {}
 
   /** 5.4.18 "The QE report signature MUST verify under the PCK leaf's key over H(QE report bytes). The QE report's REPORTDATA MUST equal H(attestation key || QE authentication data) || zeros(32). The quote signature MUST verify under the attestation key over H(quote[0 .. 632))" */
@@ -1289,8 +1289,8 @@ module VerifierRules {
   /** 5.4.23 "The quote's evaluation number is min(tcbInfo.tcbEvaluationDataNumber, enclaveIdentity.tcbEvaluationDataNumber)" */
   lemma Ver_5_4_23_EvaluationNumber(c: Crypto, doc: Doc, trust: Trust, now: int, t: TdxAuth)
     ensures TdxProven(c, doc, trust, now, t) ==> var (leaf, ca, root) := PckChain(t.quote.pckChain).value; var anchor := IntelRoot(trust).value;
-                                                 var st := Statements(Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value).value;
-                                                 t.evalNumber == Min(st.tcb.evalNumber, st.qe.evalNumber)
+                                                                                                           var st := Statements(Collateral(TdxInputs(doc).value, ReadPckExts(leaf).value.fmspc, CaName(ca), Cdps(anchor)).value).value;
+                                                                                                           t.evalNumber == Min(st.tcb.evalNumber, st.qe.evalNumber)
   {}
 
   /** 5.4.24 "On passing 5.4 the quote is authenticated: platform tdx, identity 5.4.9, measurement { MRTD, RTMR0, RTMR1, RTMR2, RTMR3 }" */
@@ -1445,7 +1445,7 @@ module VerifierRules {
   lemma Ver_5_5_7_PlatformRegisters(p: TdxPolicy, ms: seq<(string, Measurement)>, shape: Shape, mrtd: bytes, rtmr0: bytes, e: Endorsements, t: TdxAuth, code: CodeValues, pinned: Option<bytes>, rd: bytes, m: MShape)
     ensures ShapeMatches(m, shape) <==> m.cpus == shape.cpus && m.memoryMb == shape.memoryMb && m.disks == shape.disks && (m.gpus.Some? ==> m.gpus.value == shape.gpus)
     ensures ResolvePlatform(p, ms, shape, mrtd, rtmr0).Ok? ==> ResolvePlatform(p, ms, shape, mrtd, rtmr0).value in Candidates(Named(p.platformMeasurements, ms), shape)
-                                                                && ResolvePlatform(p, ms, shape, mrtd, rtmr0).value.mrtd == mrtd && ResolvePlatform(p, ms, shape, mrtd, rtmr0).value.rtmr0 == rtmr0
+                                                               && ResolvePlatform(p, ms, shape, mrtd, rtmr0).value.mrtd == mrtd && ResolvePlatform(p, ms, shape, mrtd, rtmr0).value.rtmr0 == rtmr0
     ensures |Candidates(Named(p.platformMeasurements, ms), shape)| == 0 ==> ResolvePlatform(p, ms, shape, mrtd, rtmr0).Err? && ResolvePlatform(p, ms, shape, mrtd, rtmr0).fault.code == PolicyUnresolved
     ensures AssembleTdx(e, t, code, pinned, rd).Ok? ==> var r := AssembleTdx(e, t, code, pinned, rd).value.registers; r[0] == t.quote.body.mrTd && r[1] == t.quote.body.rtmrs[0] && r[4] == Zeros(48)
   {}
@@ -1488,7 +1488,7 @@ module VerifierRules {
   /** 5.5.27 "The quote's QE vendor id MUST equal qe_vendor_id; MRSEAM mr_seam; TDATTRIBUTES td_attributes; XFAM xfam; MRCONFIGID the expected MRCONFIGID; MROWNER and MROWNERCONFIG zeros(48)" (and no DEBUG bit, as tinfoil-go) */
   lemma Ver_5_5_27_TdxFields(t: TdxAuth, e: ExpectedTdx)
     ensures ValidateTdx(t, e).Ok? ==> var b := t.quote.body; t.quote.qeVendorId == e.tdx.qeVendorId && b.mrSeam == e.tdx.mrSeam && b.tdAttributes == e.tdx.tdAttributes && b.xfam == e.tdx.xfam
-                                      && b.mrConfigId == e.mrConfigId && b.mrOwner == Zeros(48) && b.mrOwnerConfig == Zeros(48) && !Bit(LE(b.tdAttributes, 0, 8), 0)
+                                                             && b.mrConfigId == e.mrConfigId && b.mrOwner == Zeros(48) && b.mrOwnerConfig == Zeros(48) && !Bit(LE(b.tdAttributes, 0, 8), 0)
   {}
 
   /** 5.5.28 "MRTD, RTMR0, RTMR1, RTMR2 and RTMR3 MUST equal the expected measurement" */
