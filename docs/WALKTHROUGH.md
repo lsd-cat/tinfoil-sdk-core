@@ -155,7 +155,7 @@ counterparts are the rule tables of [sigstore.md](sigstore.md) and
 
 The JSON EHBP needs is parsed in the core too: key configurations,
 422 problem documents, tokens. The parser is `Kit.Json.ParseJson`
-(`kit/Json.dfy` [`#L325`](../shared/kit/Json.dfy#L325)). No port carries a
+(`kit/Json.dfy` [`#L336`](../shared/kit/Json.dfy#L336)). No port carries a
 JSON dependency ([core.md](core.md) section 4).
 
 ## 3. The proofs

@@ -60,33 +60,34 @@ module Kit.Pattern {
   by method {
     var n := |p|;
     var pa := new char[n](i requires 0 <= i < n => p[i]);
+    var star := new bool[n](i requires 0 <= i < n => p[i] == '*');
+    var dbl := new bool[n](i requires 0 <= i < n => Double(p, i));
     var cur := new bool[n + 1](i requires 0 <= i <= n => st[i]);
     var nxt := new bool[n + 1](_ => false);
     ghost var g := st;
     var k := j;
     while k < |s|
       invariant fresh(cur) && fresh(nxt) && cur != nxt && cur.Length == n + 1 && nxt.Length == n + 1
-      invariant j <= k <= |s| && |g| == n + 1 && cur[..] == g && pa[..] == p
+      invariant j <= k <= |s| && |g| == n + 1 && cur[..] == g && Tables(p, pa, star, dbl)
       invariant Run(p, st, s, j) == Run(p, g, s, k)
     {
       var c := s[k];
       ghost var adv := Advance(p, g, c);
       var i := 0;
       while i <= n
-        invariant i <= n + 1 && cur[..] == g && pa[..] == p
+        invariant i <= n + 1 && cur[..] == g && Tables(p, pa, star, dbl)
         invariant forall t :: 0 <= t < i ==> nxt[t] == adv[t]
       {
-        nxt[i] := (i > 0 && pa[i - 1] != '*' && pa[i - 1] == c && cur[i - 1])
-          || (i < n && pa[i] == '*' && cur[i] && ((i > 0 && pa[i - 1] == '*') || (i + 1 < n && pa[i + 1] == '*') || c != '/'));
+        nxt[i] := (i > 0 && !star[i - 1] && pa[i - 1] == c && cur[i - 1]) || (i < n && star[i] && cur[i] && (dbl[i] || c != '/'));
         i := i + 1;
       }
       i := 0;
       while i <= n
-        invariant i <= n + 1 && cur[..] == g && pa[..] == p
+        invariant i <= n + 1 && cur[..] == g && Tables(p, pa, star, dbl)
         invariant forall t :: 0 <= t < i ==> nxt[t] == Reach(p, adv, t)
         invariant forall t :: i <= t <= n ==> nxt[t] == adv[t]
       {
-        nxt[i] := nxt[i] || (i > 0 && pa[i - 1] == '*' && nxt[i - 1]);
+        nxt[i] := nxt[i] || (i > 0 && star[i - 1] && nxt[i - 1]);
         i := i + 1;
       }
       g := nxt[..];
@@ -95,6 +96,14 @@ module Kit.Pattern {
       k := k + 1;
     }
     return cur[n];
+  }
+
+  /** Proof helper for Run: the arrays hold p, its stars and its double stars. */
+  ghost predicate Tables(p: string, pa: array<char>, star: array<bool>, dbl: array<bool>)
+    reads pa, star, dbl
+  {
+    pa[..] == p && star.Length == |p| && dbl.Length == |p|
+    && forall i :: 0 <= i < |p| ==> star[i] == (p[i] == '*') && dbl[i] == Double(p, i)
   }
 
   /** The state before any input: position 0 only. */
