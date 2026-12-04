@@ -1,0 +1,3 @@
+# CI artifacts (bench_ports.py); the schema lives in ../schema.
+*
+!.gitignore

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Benchmark results of one port (conformance/tools/bench_ports.py --lang <l>; written to conformance/bench/<l>.json)",
+  "type": "object",
+  "required": ["lang", "commit", "date", "runner", "rows"],
+  "additionalProperties": false,
+  "properties": {
+    "lang": {"enum": ["go", "python", "js", "rust", "kotlin", "swift"]},
+    "commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
+    "date": {"type": "string", "format": "date"},
+    "runner": {
+      "type": "object",
+      "required": ["os", "cpus", "load"],
+      "additionalProperties": false,
+      "properties": {
+        "os": {"type": "string", "description": "platform.platform()"},
+        "cpus": {"type": "integer", "minimum": 1},
+        "load": {"type": "number", "minimum": 0, "description": "the one-minute load average when the run started"}
+      }
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["core", "workload", "metric", "value", "unit", "rounds"],
+        "additionalProperties": false,
+        "properties": {
+          "core": {"enum": ["ehbp", "sigstore", "verifier"]},
+          "workload": {"type": "string", "description": "a fixture id, `accepting bundles`, `echo-64KiB` or `upload-<n>MiB`"},
+          "metric": {"enum": ["median", "mean", "throughput", "peak_rss"]},
+          "value": {"type": "number", "minimum": 0},
+          "unit": {"enum": ["ms", "MiB/s", "MiB"]},
+          "rounds": {"type": "integer", "minimum": 1},
+          "note": {"type": "string", "description": "how the number differs from the in-process median: `whole process`, `go test -bench`"}
+        }
+      }
+    }
+  }
+}

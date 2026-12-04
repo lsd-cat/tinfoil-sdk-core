@@ -22,7 +22,9 @@ rules       the SPEC tables of core.md section 3, sigstore.md section 3 and
             and list every `Spec_*` / `Sig_*` / `Ver_*` lemma
 dead        every compiled declaration of the core is reachable from what the
             ports call or from the test and fixture programs (gen/prune.py),
-            and shared/std/KEEP is current"""
+            and shared/std/KEEP is current
+bench       every result in conformance/bench/ (bench_ports.py, a CI artifact)
+            matches conformance/schema/bench.schema.json"""
 from __future__ import annotations
 
 import json
@@ -352,8 +354,26 @@ def dead() -> bool:
     return report("dead", "std/KEEP", [] if want == have else [f"stale (+{sorted(set(want) - set(have))} -{sorted(set(have) - set(want))}): run build/prune.py --keep && shared/std/sync.sh"], f"{len(have)} kept; ") and ok
 
 
+def bench() -> bool:
+    results = sorted((ROOT / "conformance/bench").glob("*.json"))
+    if not results:
+        return report("bench", "results", [], "none in the tree (CI artifacts); ")
+    try:
+        import jsonschema
+    except ImportError:
+        return report("bench", "results", ["pip install jsonschema to validate them"])
+    schema = json.loads((ROOT / "conformance/schema/bench.schema.json").read_text())
+    ok = True
+    for path in results:
+        doc = json.loads(path.read_text())
+        problems = [f"{e.json_path}: {e.message}" for e in jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker()).iter_errors(doc)]
+        problems += [f"lang {doc.get('lang')!r} is not the file name"] if doc.get("lang") != path.stem else []
+        ok &= report("bench", path.stem, problems, f"{len(doc.get('rows', []))} rows; ")
+    return ok
+
+
 CHECKS = {"layout": layout, "bindings": bindings, "budgets": budgets, "actions": actions, "operations": operations,
-          "api": api, "generated": generated, "docs": docs, "rules": rules, "dead": dead}
+          "api": api, "generated": generated, "docs": docs, "rules": rules, "dead": dead, "bench": bench}
 
 
 def main(argv: list[str]) -> int:
