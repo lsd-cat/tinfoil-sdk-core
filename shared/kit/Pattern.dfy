@@ -4,8 +4,13 @@
 // Matches simulates the pattern as an automaton over its positions (a set of
 // reachable positions per input character, so no backtracking: the work is
 // the input length times the pattern length times the star run length); a
-// pattern with more than MaxStars stars matches nothing.
+// pattern with more than MaxStars stars matches nothing. Compile builds the
+// pattern's tables once; MatchesCompiled runs them.
+include "../std/BoundedInts.dfy"
+
 module Kit.Pattern {
+  import opened Std.BoundedInts
+
   /** A pattern with more stars than this (16) matches nothing. */
   const MaxStars: nat := 16
 
@@ -48,62 +53,95 @@ module Kit.Pattern {
       || (i < |p| && p[i] == '*' && st[i] && (Double(p, i) || c != '/')))
   }
 
-  /** Holds when s[j..] drives the automaton from st to the end of p; compiled as a loop over two position
-      arrays (the pattern copied to an array once), each step writing Advance then Reach in place, proved equal
-      to the recursive form. */
+  /** Holds when s[j..] drives the automaton from st to the end of p. */
   function Run(p: string, st: seq<bool>, s: string, j: nat): bool
     requires |st| == |p| + 1 && j <= |s|
     decreases |s| - j
   {
     if j == |s| then st[|p|] else Run(p, Closure(p, Advance(p, st, s[j])), s, j + 1)
   }
+
+  /** A pattern with its tables, built once by Compile for many MatchesCompiled calls: the code points of p,
+      its double stars (Double), and whether it has at most MaxStars stars. */
+  datatype Compiled = Compiled(p: string, codes: seq<uint32>, dbl: seq<bool>, few: bool)
+
+  /** The tables of p. */
+  function Compile(p: string): Compiled {
+    Compiled(p, seq(|p|, i requires 0 <= i < |p| => p[i] as uint32), seq(|p|, i requires 0 <= i < |p| => Double(p, i)), Stars(p, 0, 0) <= MaxStars)
+  }
+
+  /** Holds when c.p matches s (Matches); compiled as the automaton loop over c's tables: two position arrays
+      and, per input character, one Step writing Advance then Reach in place, proved equal to Run (a pattern of
+      2^28 characters or more, or an input of 4 GiB or more, takes the recursive spec). */
+  function MatchesCompiled(c: Compiled, s: string): bool
+    requires c == Compile(c.p)
+    ensures MatchesCompiled(c, s) == Matches(c.p, s)
+  {
+    c.few && Run(c.p, Closure(c.p, Initial(c.p)), s, 0)
+  }
   by method {
-    var n := |p|;
-    var pa := new char[n](i requires 0 <= i < n => p[i]);
-    var star := new bool[n](i requires 0 <= i < n => p[i] == '*');
-    var dbl := new bool[n](i requires 0 <= i < n => Double(p, i));
-    var cur := new bool[n + 1](i requires 0 <= i <= n => st[i]);
+    var p := c.p;
+    if !c.few { return false; }
+    if |p| >= 0x1000_0000 || |s| >= 0x1_0000_0000 { return Run(p, Closure(p, Initial(p)), s, 0); }
+    var n: uint32 := |p| as uint32;
+    var m: uint32 := |s| as uint32;
+    var cur := new bool[n + 1](i => i == 0);
     var nxt := new bool[n + 1](_ => false);
-    ghost var g := st;
-    var k := j;
-    while k < |s|
-      invariant fresh(cur) && fresh(nxt) && cur != nxt && cur.Length == n + 1 && nxt.Length == n + 1
-      invariant j <= k <= |s| && |g| == n + 1 && cur[..] == g && Tables(p, pa, star, dbl)
-      invariant Run(p, st, s, j) == Run(p, g, s, k)
+    assert cur[..] == Initial(p);
+    Close(c, cur);
+    ghost var g := cur[..];
+    var k: uint32 := 0;
+    while k < m
+      invariant k <= m && fresh(cur) && fresh(nxt) && cur != nxt && cur.Length == n as nat + 1 && nxt.Length == n as nat + 1 && cur[..] == g
+      invariant Run(p, Closure(p, Initial(p)), s, 0) == Run(p, g, s, k as nat)
     {
-      var c := s[k];
-      ghost var adv := Advance(p, g, c);
-      var i := 0;
-      while i <= n
-        invariant i <= n + 1 && cur[..] == g && Tables(p, pa, star, dbl)
-        invariant forall t :: 0 <= t < i ==> nxt[t] == adv[t]
-      {
-        nxt[i] := (i > 0 && !star[i - 1] && pa[i - 1] == c && cur[i - 1]) || (i < n && star[i] && cur[i] && (dbl[i] || c != '/'));
-        i := i + 1;
-      }
-      i := 0;
-      while i <= n
-        invariant i <= n + 1 && cur[..] == g && Tables(p, pa, star, dbl)
-        invariant forall t :: 0 <= t < i ==> nxt[t] == Reach(p, adv, t)
-        invariant forall t :: i <= t <= n ==> nxt[t] == adv[t]
-      {
-        nxt[i] := nxt[i] || (i > 0 && star[i - 1] && nxt[i - 1]);
-        i := i + 1;
-      }
+      Step(c, cur, nxt, s[k]);
       g := nxt[..];
-      assert g == Closure(p, adv);
       cur, nxt := nxt, cur;
       k := k + 1;
     }
     return cur[n];
   }
 
-  /** Proof helper for Run: the arrays hold p, its stars and its double stars. */
-  ghost predicate Tables(p: string, pa: array<char>, star: array<bool>, dbl: array<bool>)
-    reads pa, star, dbl
+  /** One automaton step over the tables: nxt becomes Closure(Advance(cur, ch)). */
+  method Step(c: Compiled, cur: array<bool>, nxt: array<bool>, ch: char)
+    requires c == Compile(c.p) && |c.p| < 0x1000_0000 && cur != nxt && cur.Length == |c.p| + 1 && nxt.Length == |c.p| + 1
+    modifies nxt
+    ensures nxt[..] == Closure(c.p, Advance(c.p, cur[..], ch))
   {
-    pa[..] == p && star.Length == |p| && dbl.Length == |p|
-    && forall i :: 0 <= i < |p| ==> star[i] == (p[i] == '*') && dbl[i] == Double(p, i)
+    var codes, dbl := c.codes, c.dbl;
+    var n: uint32 := |c.p| as uint32;
+    var x: uint32 := ch as uint32;
+    ghost var adv := Advance(c.p, cur[..], ch);
+    var i: uint32 := 0;
+    while i <= n
+      invariant i as nat <= n as nat + 1 && forall t :: 0 <= t < i as nat ==> nxt[t] == adv[t]
+    {
+      nxt[i] := (i > 0 && codes[i - 1] != 0x2A && codes[i - 1] == x && cur[i - 1]) || (i < n && codes[i] == 0x2A && cur[i] && (dbl[i] || x != 0x2F));
+      i := i + 1;
+    }
+    assert nxt[..] == adv;
+    Close(c, nxt);
+  }
+
+  /** Closes a in place: a becomes Closure(c.p, a). */
+  method Close(c: Compiled, a: array<bool>)
+    requires c == Compile(c.p) && |c.p| < 0x1000_0000 && a.Length == |c.p| + 1
+    modifies a
+    ensures a[..] == Closure(c.p, old(a[..]))
+  {
+    ghost var st := a[..];
+    var codes := c.codes;
+    var n: uint32 := |c.p| as uint32;
+    var i: uint32 := 0;
+    while i <= n
+      invariant i as nat <= n as nat + 1
+      invariant forall t :: 0 <= t < i as nat ==> a[t] == Reach(c.p, st, t)
+      invariant forall t :: i as nat <= t <= n as nat ==> a[t] == st[t]
+    {
+      a[i] := a[i] || (i > 0 && codes[i - 1] == 0x2A && a[i - 1]);
+      i := i + 1;
+    }
   }
 
   /** The state before any input: position 0 only. */
@@ -114,6 +152,9 @@ module Kit.Pattern {
       the star run length. */
   function Matches(p: string, s: string): bool {
     Stars(p, 0, 0) <= MaxStars && Run(p, Closure(p, Initial(p)), s, 0)
+  }
+  by method {
+    return MatchesCompiled(Compile(p), s);
   }
 
   // ---------------------------------------------------------------------------
