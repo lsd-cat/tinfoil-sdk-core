@@ -60,12 +60,12 @@ PATTERNS = {
 # the language does), the line budget per file, and the canonical names the
 # port has no need for (Swift's bytes and strings cross the FFI as they are).
 NATIVE = {
-    "go": ("ports/go/internal/native/{}.go", {"crypto": 120, "http": 170, "session": 60, "pump": 225}, set()),
-    "python": ("ports/python/src/ehbp/native/{}.py", {"crypto": 90, "http": 125, "session": 60, "pump": 155}, set()),
-    "kotlin": ("ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/{}.kt", {"crypto": 75, "http": 165, "session": 50, "pump": 160}, set()),
-    "rust": ("ports/rust/src/native/{}.rs", {"crypto": 90, "http": 165, "session": 90, "pump": 280}, set()),
-    "js": ("ports/js/src/native/{}.ts", {"crypto": 180, "http": 150, "session": 50, "pump": 195}, set()),  # crypto: EHBP's five, the Sigstore trait's six and the verifier's RSASSA-PSS
-    "swift": ("ports/swift/Sources/EHBP/Native/{}.swift", {"crypto": 50, "http": 170, "session": 40, "pump": 185}, {"seq", "bytes", "str", "string"}),
+    "go": ("ports/go/internal/native/{}.go", {"crypto": 110, "http": 180, "session": 60, "pump": 170}, set()),
+    "python": ("ports/python/src/ehbp/native/{}.py", {"crypto": 80, "http": 140, "session": 55, "pump": 105}, set()),
+    "kotlin": ("ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/{}.kt", {"crypto": 70, "http": 160, "session": 40, "pump": 125}, set()),
+    "rust": ("ports/rust/src/native/{}.rs", {"crypto": 80, "http": 190, "session": 60, "pump": 190}, set()),
+    "js": ("ports/js/src/native/{}.ts", {"crypto": 195, "http": 170, "session": 40, "pump": 145}, set()),  # crypto: EHBP's five, the Sigstore trait's six and the verifier's RSASSA-PSS
+    "swift": ("ports/swift/Sources/EHBP/Native/{}.swift", {"crypto": 45, "http": 185, "session": 35, "pump": 175}, {"seq", "bytes", "str", "string"}),
 }
 CAPITALIZED = {"kotlin", "swift"}  # Crypto.kt, Crypto.swift
 
