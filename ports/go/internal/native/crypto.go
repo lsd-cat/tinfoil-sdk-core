@@ -3,15 +3,36 @@
 // Http and Session (one Dafny trait each, docs/ports.md section 1). Http
 // holds the exchange and feeds the core's Run (section 2); the conversions
 // are the patched runtime's (build/patch-runtime.py). Nothing here decides anything.
+// SigstoreCrypto and VerifierCrypto are the trait objects of the two verifier cores.
+//
+// | method              | used by  | library                                                                 |
+// | X25519              | EHBP     | crypto/ecdh                                                             |
+// | HmacSha256          | EHBP     | crypto/hmac                                                             |
+// | AeadSeal            | EHBP     | crypto/aes with crypto/cipher                                           |
+// | AeadOpen            | EHBP     | crypto/aes with crypto/cipher                                           |
+// | RandomBytes         | EHBP     | crypto/rand                                                             |
+// | Sha256              | Sigstore | crypto/sha256                                                           |
+// | Sha384              | Sigstore | crypto/sha512                                                           |
+// | VerifyEcdsa         | Sigstore | crypto/ecdsa over the digest, P-256/P-384 by the key, DER signature (the artifact signature only) |
+// | VerifyEcdsaSha256   | Sigstore | crypto/sha256 then VerifyEcdsa                                          |
+// | VerifyEcdsaSha384   | Sigstore | crypto/sha512 then VerifyEcdsa                                          |
+// | VerifyEd25519       | Sigstore | crypto/ed25519                                                          |
+// | VerifyRsaPssSha384  | Verifier | crypto/rsa RSASSA-PSS SHA-384, MGF1-SHA-384, salt 48, over the message  |
 package native
 
 import (
+	"crypto"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/sha512"
+	"crypto/x509"
 	"errors"
 	"io"
 
@@ -102,4 +123,67 @@ func (Crypto) AeadOpen(key, nonce, ciphertext _dafny.Sequence) (bool, _dafny.Seq
 }
 func (Crypto) RandomBytes(length _dafny.Int) _dafny.Sequence {
 	return _dafny.SeqOfBytes(RandomBytes(length.Int()))
+}
+
+// Sigstore (sigstore/core.dfy, trait Crypto): the key is SPKI DER, parsed by
+// crypto/x509; any malformation is false.
+
+func Sha256(data []byte) []byte { h := sha256.Sum256(data); return h[:] }
+func Sha384(data []byte) []byte { h := sha512.Sum384(data); return h[:] }
+
+// VerifyEcdsa is ECDSA over a precomputed digest, P-256 or P-384 by the key, DER Ecdsa-Sig-Value.
+func VerifyEcdsa(spki, digest, sig []byte) bool {
+	key, err := x509.ParsePKIXPublicKey(spki)
+	ec, ok := key.(*ecdsa.PublicKey)
+	return err == nil && ok && ecdsa.VerifyASN1(ec, digest, sig)
+}
+
+func VerifyEcdsaSha256(spki, msg, sig []byte) bool { return VerifyEcdsa(spki, Sha256(msg), sig) }
+func VerifyEcdsaSha384(spki, msg, sig []byte) bool { return VerifyEcdsa(spki, Sha384(msg), sig) }
+
+// VerifyEd25519 is Ed25519 over the message, 64-byte signature; strict RFC 8032 as crypto/ed25519 verifies.
+func VerifyEd25519(spki, msg, sig []byte) bool {
+	key, err := x509.ParsePKIXPublicKey(spki)
+	ed, ok := key.(ed25519.PublicKey)
+	return err == nil && ok && len(sig) == 64 && ed25519.Verify(ed, msg, sig)
+}
+
+// Verifier (verifier/core.dfy, trait Crypto): RSASSA-PSS with SHA-384,
+// MGF1-SHA-384 and a 48-byte salt over the message.
+
+func VerifyRsaPssSha384(spki, msg, sig []byte) bool {
+	key, err := x509.ParsePKIXPublicKey(spki)
+	pub, ok := key.(*rsa.PublicKey)
+	return err == nil && ok && rsa.VerifyPSS(pub, crypto.SHA384, Sha384(msg), sig, &rsa.PSSOptions{SaltLength: 48, Hash: crypto.SHA384}) == nil
+}
+
+// SigstoreCrypto is the Sigstore core's Crypto trait: one conversion and one binding call per method.
+type SigstoreCrypto struct{}
+
+func (SigstoreCrypto) String() string { return "SigstoreCrypto" }
+func (SigstoreCrypto) Sha256(b _dafny.Sequence) _dafny.Sequence {
+	return _dafny.SeqOfBytes(Sha256(_dafny.ToByteArray(b)))
+}
+func (SigstoreCrypto) Sha384(b _dafny.Sequence) _dafny.Sequence {
+	return _dafny.SeqOfBytes(Sha384(_dafny.ToByteArray(b)))
+}
+func (SigstoreCrypto) VerifyEcdsa(spki, digest, sig _dafny.Sequence) bool {
+	return VerifyEcdsa(_dafny.ToByteArray(spki), _dafny.ToByteArray(digest), _dafny.ToByteArray(sig))
+}
+func (SigstoreCrypto) VerifyEcdsaSha256(spki, msg, sig _dafny.Sequence) bool {
+	return VerifyEcdsaSha256(_dafny.ToByteArray(spki), _dafny.ToByteArray(msg), _dafny.ToByteArray(sig))
+}
+func (SigstoreCrypto) VerifyEcdsaSha384(spki, msg, sig _dafny.Sequence) bool {
+	return VerifyEcdsaSha384(_dafny.ToByteArray(spki), _dafny.ToByteArray(msg), _dafny.ToByteArray(sig))
+}
+func (SigstoreCrypto) VerifyEd25519(spki, msg, sig _dafny.Sequence) bool {
+	return VerifyEd25519(_dafny.ToByteArray(spki), _dafny.ToByteArray(msg), _dafny.ToByteArray(sig))
+}
+
+// VerifierCrypto is the verifier core's Crypto trait: the Sigstore one plus RSASSA-PSS.
+type VerifierCrypto struct{ SigstoreCrypto }
+
+func (VerifierCrypto) String() string { return "VerifierCrypto" }
+func (VerifierCrypto) VerifyRsaPssSha384(spki, msg, sig _dafny.Sequence) bool {
+	return VerifyRsaPssSha384(_dafny.ToByteArray(spki), _dafny.ToByteArray(msg), _dafny.ToByteArray(sig))
 }

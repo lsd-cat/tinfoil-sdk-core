@@ -59,7 +59,7 @@ PATTERNS = {
 # the language does) and the line budget per file. The http file holds the
 # trait, `feed` (the call into Run), the bodies and the header conversions.
 NATIVE = {
-    "go": ("ports/go/internal/native/{}.go", {"crypto": 110, "http": 260, "session": 60}),
+    "go": ("ports/go/internal/native/{}.go", {"crypto": 190, "http": 260, "session": 60}),  # crypto: as js
     "python": ("ports/python/src/ehbp/native/{}.py", {"crypto": 190, "http": 180, "session": 55}),  # crypto: as js
     "kotlin": ("ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/{}.kt", {"crypto": 70, "http": 230, "session": 40}),
     "rust": ("ports/rust/src/native/{}.rs", {"crypto": 80, "http": 290, "session": 60}),
@@ -79,7 +79,8 @@ def native_path(lang: str, file: str) -> str:
 ROLES = {
     "go": {"client": "ports/go/client/client.go", "core": "ports/go/client/core.go",
            "errors": "ports/go/protocol/errors.go", "protocol": "ports/go/protocol/protocol.go",
-           "server": "ports/go/internal/native/server.go"},
+           "server": "ports/go/internal/native/server.go",
+           "sigstore": "ports/go/sigstore/sigstore.go", "verifier": "ports/go/verifier/verifier.go"},
     "python": {"client": "ports/python/src/ehbp/client.py", "core": "ports/python/src/ehbp/core.py",
                "errors": "ports/python/src/ehbp/errors.py", "protocol": "ports/python/src/ehbp/protocol.py",
                "sigstore": "ports/python/src/ehbp/sigstore.py", "verifier": "ports/python/src/ehbp/verifier.py"},
