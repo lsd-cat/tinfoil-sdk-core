@@ -5,7 +5,7 @@ import pytest
 
 from gen import profile, template
 
-TARGETS = ["errors", "core", "ffi"]
+TARGETS = ["errors", "core", "ffi", "bundle"]
 PAIRS = [(t, lang) for t in TARGETS for lang in importlib.import_module(f"gen.{t}").LANGS]
 
 

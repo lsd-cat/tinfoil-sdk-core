@@ -6,7 +6,7 @@ Two generators feed the tree.
 | Generator | Output | Section |
 | --- | --- | --- |
 | the Dafny compiler | the bundles under `ports/<lang>/generated/` | 2 |
-| `conformance/tools/gen.py` | the error files, the `core` accessor regions and the FFI coders, rendered from the Dafny declarations | 1 |
+| `conformance/tools/gen.py` | the error and protocol files, the `core` accessor regions, the FFI coders and the JavaScript bundle typings, rendered from the Dafny declarations | 1 |
 
 Nothing under `ports/<lang>/generated/` is edited by hand. A reviewer does not read it.
 Nothing generated is committed. CI generates everything (section 4).
@@ -31,15 +31,16 @@ It is replaced whole (`gen/markers.py`). A whole file carries a "do not edit" he
 
 | Target | Source | Output | Languages (`LANGS`) | Profile keys (`PROFILE_KEYS`) |
 | --- | --- | --- | --- | --- |
-| `errors` | `CodeString` and the typed `const` block of `ehbp/core.dfy` (`gen/dafny_decls.py`) | the whole `errors` and `protocol` files (templates `errors`, `protocol`; Rust through `rustfmt`): the error type, one class or case per code, and the mapping from the core's `CodeString` (`code`, `error`, `unwrap`) | go, python, kotlin, rust, js | `files`, `error_native` |
+| `errors` | `CodeString` and the typed `const` block of `ehbp/core.dfy` (`gen/dafny_decls.py`) | the whole `errors` and `protocol` files (templates `errors`, `protocol`; Rust through `rustfmt`): the error type, one class or case per code, and the mapping from the core's `CodeString` (`code`, `error`, `unwrap`) | all six | `files`, `error_native` |
 | `core` | `ACCESSOR` in `gen/core.py`: the ops of `OPS` (`gen/ffi.py`) that take and return bytes and strings (`ParseConfig`, `MarshalConfig`, `CheckPublicKey`, `NonceFor`, `EncodeHex`, `DecodeHex`, `FormatToken`) plus `ParseToken` (parse and `ValidateTokenFields` in one call, returning the native token type); the profile's `core` section | the `core` region of the accessor file; Swift's is every op of `OPS` over the ABI | all six | `files`, `comment`, `end_gap`, `region_indent`, `casing`, `types`, `core` |
 | `ffi` | `ROOTS` and `OPS` in `gen/ffi.py` over the datatypes of both Dafny files (`SOURCES`) | the `ffi` region of `ports/rust/ffi/src/lib.rs` and `ports/swift/Sources/EHBP/Core.swift` | rust, swift | `files`, `ffi_ty`, `ffi_name`, `ffi_enc`, `ffi_dec`, `ffi_coder` |
+| `bundle` | the roots `prune.ENTRY` and `ffi.OPS` over the modules of `build/program.dfy` (`MODULES` in `gen/bundle.py`), and every datatype their signatures reach field by field | the `bundle` region of `ports/js/src/bundle.ts`: per module the reachable datatypes (`is_<Ctor>`, `dtor_<field>`, a `create_<Ctor>` companion) and the `__default` members (a `method` with a trait parameter is a `Promise`: the asyncify pass); Sigstore and Verifier names carry the module as a prefix; the runtime's own shapes stay hand-written around the region | js | `files`, `comment` |
 
 The parsers:
 
 | Parser | Reads | Checks |
 | --- | --- | --- |
-| `gen/dafny_decls.py` | declaration lines only: datatypes with constructor and field order, aliases, newtypes, function signatures, typed consts, the `CodeString` table | every `OPS` entry exists in the core with the listed module and arity |
+| `gen/dafny_decls.py` | declaration lines only: datatypes with constructor and field order, aliases, newtypes, traits, function and method signatures (a method's `returns` as its result, ghost parameters dropped), typed consts and untyped literal ones, the `CodeString` table; `ghost` marks what the compiler leaves out | every `OPS` entry exists in the core with the listed module and arity; every `bundle` root is a function, const or datatype of its module |
 | `gen/operations_md.py` | the first two columns of the operations table (`same as X` inherits) | feeds `check.py operations` |
 
 Committed code, checked:
@@ -63,7 +64,7 @@ Gates: `python3 conformance/tools/check.py [section ...]` runs these sections.
 | `actions` | |
 | `operations` | |
 | `api` | |
-| `generated` | the `--check` of `errors`, `core` and `ffi` |
+| `generated` | the `--check` of `errors`, `core`, `ffi` and `bundle` |
 | `docs` | |
 | `rules` | |
 | `dead` | section 5 |

@@ -1,6 +1,6 @@
 // Locals inside binding bodies are `let`: the checker's JS regex reads an
 // indented `const` as a new declaration and would cut the binding's row.
-import { type Action, type BigNumber, type Bytes, type Datatype, type HeadersSeq, type State, type Str, EMPTY, Event, Seq, Stream, Tuple, _dafny, ev, int } from '../bundle.js';
+import { type Action, type BigNumber, type BodyEnd, type Bytes, type HeadersSeq, type State, type Str, EMPTY, Event, Seq, Stream, Tuple, _dafny, ev, int } from '../bundle.js';
 import { error } from '../errors.js';
 import { canStreamUpload, collect, spool } from '../spool.js';
 import { ehbpCrypto } from './crypto.js';
@@ -97,7 +97,7 @@ export class Http {
   }
 
   /** Feeds one encrypted chunk; WriteBatchBytes are enqueued at a time and awaited by the stack's pull (the backpressure); once the transport is gone the data is dropped. Last closes the upload, Aborted errors it with the code. */
-  async write(data: Uint8Array, end: Datatype): Promise<void> {
+  async write(data: Uint8Array, end: BodyEnd): Promise<void> {
     if (data.length > 0) { this.held.push(data); this.heldBytes += data.length; }
     if (end.is_More) { if (this.heldBytes >= WriteBatchBytes) await this.flush(); return; }
     await this.flush();
@@ -120,7 +120,7 @@ export class Http {
   }
 
   /** Reads once from the caller's body or the native response. The caller's body is read at most ReadChunkBytes at a time, as Go's readChunk: the core slices a chunk once per frame, so a 1 MiB native chunk would be copied 128 times. */
-  async read(stream: Datatype): Promise<[Uint8Array, boolean, boolean]> {
+  async read(stream: Stream): Promise<[Uint8Array, boolean, boolean]> {
     if (stream.is_ResponseBody) {
       let body = this.response?.body;
       if (!body) return [EMPTY, true, true];
@@ -140,7 +140,7 @@ export class Http {
   }
 
   /** Releases the native stream: the response body with the failure, if any, as the cancel reason; the caller's body. Idempotent. */
-  close(stream: Datatype): void {
+  close(stream: Stream): void {
     if (stream.is_RequestBody) return this.closeBody();
     (this.respReader ??= this.response?.body?.getReader())?.cancel(this.failure).catch(() => {});
   }
@@ -164,12 +164,12 @@ export class Http {
     let head = await this.readHead();
     return head ? [true, int(head[0]), headerSeq(head[1]), head[2]] : [false, int(0), headerSeq(new Headers()), false];
   }
-  Write(data: Bytes, end: Datatype): Promise<void> { return this.write(data.toBytes(), end); }
-  async Read(stream: Datatype): Promise<[boolean, Bytes, boolean]> {
+  Write(data: Bytes, end: BodyEnd): Promise<void> { return this.write(data.toBytes(), end); }
+  async Read(stream: Stream): Promise<[boolean, Bytes, boolean]> {
     let [data, eof, ok] = await this.read(stream);
     return [ok, new _dafny.Bytes(data), eof];
   }
-  Close(stream: Datatype): void { this.close(stream); }
+  Close(stream: Stream): void { this.close(stream); }
   EmitPlaintext(data: Bytes): void { this.plain.push(data.toBytes()); }
 }
 

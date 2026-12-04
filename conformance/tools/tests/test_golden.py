@@ -7,7 +7,7 @@ import pytest
 from gen import ROOT, markers, profile
 from gen import errors as errors_target
 
-REGIONS = ["core", "ffi"]
+REGIONS = ["core", "ffi", "bundle"]
 
 
 def rendered(target: str, lang: str) -> tuple[str, str]:

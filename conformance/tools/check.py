@@ -15,7 +15,7 @@ operations  every operation of the conformance.md table named in every
             adapter's dispatch
 api         every member of the ports.md section 3 table spelled in the port's
             shim files
-generated   `gen.py --check` of errors, core and ffi (what is still rendered)
+generated   `gen.py --check` of errors, core, ffi and bundle (what is rendered)
 docs        every path the documents under docs/ name exists
 rules       the SPEC tables of core.md section 3, sigstore.md section 3 and
             verifier.md section 3 name lemmas, fixtures and tests that exist,
@@ -31,7 +31,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from gen import core, errors, ffi, operations_md, prune
+from gen import bundle, core, errors, ffi, operations_md, prune
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS_DIR = ROOT / "docs"
@@ -215,7 +215,7 @@ def api() -> bool:
 
 def generated() -> bool:
     ok = True
-    for target in (errors, core, ffi):
+    for target in (errors, core, ffi, bundle):
         ok &= report("generated", target.__name__.split(".")[-1], [] if target.main(["--check"]) == 0 else ["drift: python3 conformance/tools/gen.py " + target.__name__.split(".")[-1]])
     return ok
 

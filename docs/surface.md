@@ -16,6 +16,7 @@ for the codes.
 | the kit | `shared/kit/` | translated with the core; the modules a core includes |
 | the error codes and constants | the core's code list and constants | rendered into the port's `errors` and `protocol` files by `conformance/tools/gen.py` |
 | the `core` accessor region | the core's byte and string operations | rendered into the port's `core` file by `conformance/tools/gen.py` |
+| the bundle typings (JavaScript) | the declarations the port reaches | rendered into the `bundle` region of `ports/js/src/bundle.ts` by `conformance/tools/gen.py` |
 | the Swift C ABI | `ports/rust/ffi/` | the coders are rendered; the xcframework is built by `ports/swift/build-core.sh` ([swift-ffi.md](swift-ffi.md)) |
 
 Nothing generated is committed. After a checkout run

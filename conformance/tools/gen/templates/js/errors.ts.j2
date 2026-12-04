@@ -1,5 +1,5 @@
 /** EHBP errors: one subclass per canonical, cross-SDK error class (SPEC 5.5), and the mapping from the core's codes. {{ header }}. */
-import { type Code as CoreCode, type Result, core } from './bundle.js';
+import { type Code as CoreCode, type Fault, type Result, core } from './bundle.js';
 
 export type Code = {% for c in codes %}'{{ c.value }}'{{ " | " if not loop.last }}{% endfor %};
 export const Code = {
@@ -48,7 +48,7 @@ export function error(c: CoreCode, message: string, cause?: unknown): Error {
 }
 
 /** The value of a core Result, or its Fault thrown as the coded error. */
-export function unwrap<T>(r: Result<T>, cause?: unknown): T {
+export function unwrap<T>(r: Result<T, Fault>, cause?: unknown): T {
   if (r.is_Failure) throw error(r.dtor_error.dtor_code, r.dtor_error.dtor_message.toVerbatimString(false), cause);
   return r.dtor_value;
 }

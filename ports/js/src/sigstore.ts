@@ -3,7 +3,7 @@
 // Verify awaited over the WebCrypto trait object (build/patch-runtime.py
 // makes the core's methods asynchronous), the result back to native values. Every decision about the bundle, the root and the policy is the
 // core's; this file converts and throws.
-import { type Str, Option, Seq, Sigstore, Tuple, _dafny, int, kitHex, num } from './bundle.js';
+import { type Option as Opt, type Sigstore_Root, type Sigstore_SigFault, type Str, Option, Seq, Sigstore, Tuple, _dafny, int, kitHex, num } from './bundle.js';
 import { sigstoreCrypto } from './native/crypto.js';
 
 /** The policy of sigstore/SPEC.md 3.5, in the shape of the conformance fixtures (conformance/schema/sigstore-fixture.schema.json). */
@@ -38,7 +38,7 @@ export class SigstoreError extends Error {
 
 const invalid = (detail: string): never => { throw new SigstoreError('INVALID_POLICY', detail); };
 const list = <T>(xs: T[]) => Seq.of(...xs);
-const opt = <T>(v: T | undefined) => (v === undefined ? Option.create_None() : Option.create_Some(v));
+const opt = <T>(v: T | undefined): Opt<T> => (v === undefined ? Option.create_None<T>() : Option.create_Some(v));
 const hex = (h: string, what: string) => { const o = kitHex.DecodeHex(Seq.UnicodeFromString(h)); return o.is_Some ? o.dtor_value : invalid(`${what}: not hex`); };
 const nat = (n: number, what: string) => (Number.isInteger(n) && n >= 0 ? int(n) : invalid(`${what}: not a natural number`));
 const instant = (s: string, what: string) => { const o = Sigstore.__default.ParseTimestamp(Seq.UnicodeFromString(s)); return o.is_Some ? o.dtor_value : invalid(`${what}: not an RFC 3339 timestamp`); };
@@ -51,7 +51,7 @@ function policyOf(p: SigstorePolicy, now: number | undefined) {
     if ((id.san === undefined) === (id.san_pattern === undefined)) invalid('exactly one of san and san_pattern');
     const sanType = S.SanType[`create_${id.san_type}`];
     if (!sanType) invalid('san_type: unknown');
-    const exts = list(id.extensions.map((e) => Tuple.of(Seq.UnicodeFromString(e.oid), Seq.UnicodeFromString(e.value))));
+    const exts = list(id.extensions.map((e) => Tuple.of(Seq.UnicodeFromString(e.oid), Seq.UnicodeFromString(e.value)) as [Str, Str]));
     kind = S.PolicyKind.create_CertIdentity(S.Identity.create_Identity(id.san !== undefined ? S.SanSpec.create_Exact(Seq.UnicodeFromString(id.san)) : S.SanSpec.create_Pat(Seq.UnicodeFromString(id.san_pattern!)), sanType(), Seq.UnicodeFromString(id.issuer), exts));
   } else {
     kind = S.PolicyKind.create_KeySet(list((p.keys ?? []).map((k) => {
@@ -74,7 +74,7 @@ function policyOf(p: SigstorePolicy, now: number | undefined) {
 /** A trusted root the core has parsed and checked (section 4) once, for many verifyBundle calls. */
 export class TrustedRoot {
   /** @internal the core's Root */
-  constructor(readonly root: unknown) {}
+  constructor(readonly root: Sigstore_Root) {}
 }
 
 /** Parses and checks a trusted root (exact JSON bytes) once; throws SigstoreError (INVALID_TRUSTED_ROOT). */
@@ -92,9 +92,11 @@ export async function loadTrustedRoot(trustedRootJson: Uint8Array): Promise<Trus
 export async function verifyBundle(bundleJson: Uint8Array, trustedRoot: Uint8Array | TrustedRoot, policy: SigstorePolicy, artifact: SigstoreArtifact, now?: number): Promise<SigstoreResult> {
   const input = Sigstore.ArtifactInput.create_ArtifactInput(opt('bytes' in artifact ? new _dafny.Bytes(artifact.bytes) : undefined), opt('digest' in artifact ? new _dafny.Bytes(artifact.digest) : undefined));
   const r = await (trustedRoot instanceof TrustedRoot
-    ? Sigstore.__default.VerifyWithRoot(sigstoreCrypto, new _dafny.Bytes(bundleJson), trustedRoot.root as never, policyOf(policy, now), input)
+    ? Sigstore.__default.VerifyWithRoot(sigstoreCrypto, new _dafny.Bytes(bundleJson), trustedRoot.root, policyOf(policy, now), input)
     : Sigstore.__default.Verify(sigstoreCrypto, new _dafny.Bytes(bundleJson), new _dafny.Bytes(trustedRoot), policyOf(policy, now), input));
-  if (r.is_Failure) throw new SigstoreError(Sigstore.__default.CodeString(r.dtor_error.dtor_code).toVerbatimString(false), r.dtor_error.dtor_message.toVerbatimString(false));
+  // Verify answers a Result, VerifyWithRoot the core's Chk: Err carries the fault.
+  const fault: Sigstore_SigFault | undefined = 'is_Err' in r ? (r.is_Err ? r.dtor_fault : undefined) : r.is_Failure ? r.dtor_error : undefined;
+  if (fault) throw new SigstoreError(Sigstore.__default.CodeString(fault.dtor_code).toVerbatimString(false), fault.dtor_message.toVerbatimString(false));
   const v = r.dtor_value, s = v.dtor_signer;
   return {
     signer: s.is_KeyOut ? { hint: s.dtor_hint.toVerbatimString(false) } : {

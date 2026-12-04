@@ -3,10 +3,13 @@ ehbp/events.dfy) and the vendored Std modules it builds on
 (shared/std): datatypes with their constructor and field order (a datatype's
 member block is skipped),
 type aliases (a subset type keeps its base), newtypes, generic types, the
-signatures of functions and predicates, typed consts (a const is a nullary
-function) and the `CodeString` table. Only declaration lines are read;
-bodies are skipped. A type is a str (a primitive, newtype, datatype or alias
-name) or ("seq", t), ("tuple", [t..]), ("app", name, [t..])."""
+signatures of functions, predicates and methods (a method's `returns` list
+is its result, a tuple when it has several; ghost parameters are dropped,
+as the compiler drops them), typed consts (a const is a nullary function)
+and the `CodeString` table. Only declaration lines are read; bodies are
+skipped. A type is a str (a primitive, newtype, datatype or alias name) or
+("seq", t), ("tuple", [t..]), ("app", name, [t..]), ("fn", [t..], t).
+`ghost` marks a declaration the compiler leaves out."""
 from __future__ import annotations
 
 import re
@@ -22,6 +25,7 @@ class Datatype:
     name: str
     params: list[str]
     ctors: list[tuple[str, list[tuple[str, Type]]]]
+    ghost: bool = False
 
 
 @dataclass
@@ -30,6 +34,8 @@ class Function:
     name: str
     params: list[tuple[str, Type]]
     result: Type
+    method: bool = False  # a `method`: in the JavaScript bundle it may be asynchronous (docs/generated.md section 2)
+    ghost: bool = False
 
 
 @dataclass
@@ -39,6 +45,7 @@ class Decls:
     newtypes: dict[str, Type] = field(default_factory=dict)
     functions: dict[str, Function] = field(default_factory=dict)
     consts: dict[str, str] = field(default_factory=dict)  # name -> the literal after `:=` on the same line
+    traits: set[str] = field(default_factory=set)  # the trait names: a port's native objects, no shape of their own
 
 
 class ParseError(ValueError):
@@ -49,6 +56,15 @@ class ParseError(ValueError):
 
 
 def _type(s: str) -> tuple[Type, str]:
+    t, s = _atom(s)
+    s = s.lstrip()
+    if s.startswith("->"):  # a function type: its arguments are the atom (a tuple when several)
+        r, s = _type(s[2:])
+        return ("fn", t[1] if isinstance(t, tuple) and t[0] == "tuple" else [t], r), s
+    return t, s
+
+
+def _atom(s: str) -> tuple[Type, str]:
     s = s.lstrip()
     if s.startswith("()"):
         return ("tuple", []), s[2:]
@@ -112,6 +128,8 @@ def _params(s: str) -> list[tuple[str, Type]]:
             if ":" not in item:
                 raise ParseError(f"field without a type: {item.strip()!r}")
             name, typ = item.split(":", 1)
+            if name.strip().startswith("ghost "):
+                continue
             out.append((name.strip(), parse_type(typ)))
     return out
 
@@ -141,7 +159,7 @@ def strip_comment(line: str) -> str:
     return line
 
 
-_DECL = re.compile(r"\s*(?:ghost |opaque |static )*(module|datatype|type|newtype|const|function|predicate|lemma|method)\b(?:\s*\{:[^}]*\})*\s*(.*)$")
+_DECL = re.compile(r"\s*((?:ghost |opaque |static )*)(module|datatype|type|newtype|const|function|predicate|lemma|method|trait)\b(?:\s*\{:[^}]*\})*\s*(.*)$")
 
 
 def parse(text: str, decls: Decls | None = None, modules: tuple[str, ...] | None = None) -> Decls:
@@ -156,7 +174,8 @@ def parse(text: str, decls: Decls | None = None, modules: tuple[str, ...] | None
         m = _DECL.match(line)
         if not m:
             continue
-        kind, rest = m.groups()
+        mods, kind, rest = m.groups()
+        ghost = "ghost" in mods
         try:
             if kind == "module":
                 module = re.match(r"[\w.]+", rest).group()
@@ -165,11 +184,13 @@ def parse(text: str, decls: Decls | None = None, modules: tuple[str, ...] | None
             elif kind in ("type", "newtype"):
                 _alias(decls, kind, rest)
             elif kind == "datatype":
-                i = _datatype(decls, module, rest, lines, i)
+                i = _datatype(decls, module, rest, lines, i, ghost)
             elif kind == "const":
                 _const(decls, module, rest)
-            elif kind in ("function", "predicate"):
-                _function(decls, module, kind, rest)
+            elif kind in ("function", "predicate", "method"):
+                _function(decls, module, kind, rest, ghost)
+            elif kind == "trait":
+                decls.traits.add(re.match(r"\w+", rest).group())
         except ParseError as err:
             raise ParseError(f"line {i}: {line.strip()!r}: {err}") from None
     return decls
@@ -184,7 +205,7 @@ def _alias(decls: Decls, kind: str, rest: str) -> None:
     (decls.newtypes if kind == "newtype" else decls.aliases)[name] = base
 
 
-def _datatype(decls: Decls, module: str, rest: str, lines: list[str], i: int) -> int:
+def _datatype(decls: Decls, module: str, rest: str, lines: list[str], i: int, ghost: bool = False) -> int:
     """Reads the constructor list, which continues while parentheses are open
     or the next non-blank line is another `|` constructor, then skips the
     `{ .. }` member block if there is one; returns the index of the line
@@ -218,33 +239,42 @@ def _datatype(decls: Decls, module: str, rest: str, lines: list[str], i: int) ->
             raise ParseError(f"bad constructor {c.strip()!r}")
         ctors.append((m.group(1), _params(m.group(2) or "")))
     params = [re.sub(r"^[+\-*!]+|\(.*\)$", "", x.strip()) for x in params.split(",")] if params else []  # Std marks variance: <+T>
-    decls.datatypes[name] = Datatype(module, name, params, ctors)
+    decls.datatypes[name] = Datatype(module, name, params, ctors, ghost)
     return i
 
 
 def _const(decls: Decls, module: str, rest: str) -> None:
     m = re.match(r"(\w+)\s*:\s*([^:]+?)\s*:=\s*(.*)$", rest)
-    if m:  # an untyped const is not a declaration the generators read
+    if m:
         name, typ, value = m.groups()
         decls.functions[name] = Function(module, name, [], parse_type(typ))
         decls.consts[name] = value.strip()
+        return
+    m = re.match(r"(\w+)\s*:=\s*(\".*\"|\d+)\s*$", rest)  # untyped: a string or integer literal says its type
+    if m:
+        name, value = m.groups()
+        decls.functions[name] = Function(module, name, [], "string" if value.startswith('"') else "int")
+        decls.consts[name] = value
 
 
-def _function(decls: Decls, module: str, kind: str, rest: str) -> None:
+def _function(decls: Decls, module: str, kind: str, rest: str, ghost: bool = False) -> None:
     m = re.match(r"(\w+)\s*(?:<[^>]*>)?\s*(\(.*)$", rest)
     if not m:
         raise ParseError(f"bad {kind} declaration")
     name = m.group(1)
     params, after = _balanced(m.group(2))
     result: Type = "bool"
+    after = re.split(r"\{|\b(?:requires|ensures|reads|modifies|decreases)\b", after, maxsplit=1)[0].strip()
     if kind == "function":
-        after = re.split(r"\{|\b(?:requires|ensures|reads|decreases)\b", after, maxsplit=1)[0].strip()
         if not after.startswith(":"):
             raise ParseError(f"function {name} has no result type")
         result_text = after[1:].strip()
         named = re.fullmatch(r"\((\w+)\s*:\s*(.+)\)", result_text)  # `: (r: T)` names the result
         result = parse_type(named.group(2) if named else result_text)
-    decls.functions[name] = Function(module, name, _params(params), result)
+    elif kind == "method":  # `returns (a: A, b: B)`: one result, or a tuple of them; none is ()
+        returns = [t for _, t in _params(_balanced(after[len("returns"):].lstrip())[0])] if after.startswith("returns") else []
+        result = returns[0] if len(returns) == 1 else ("tuple", returns)
+    decls.functions[name] = Function(module, name, _params(params), result, kind == "method", ghost)
 
 
 def parse_files(paths: list[Path], modules: tuple[str, ...] | None = None) -> Decls:

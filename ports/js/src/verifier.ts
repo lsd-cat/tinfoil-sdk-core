@@ -4,7 +4,7 @@
 // (build/patch-runtime.py makes the core's methods asynchronous), the Outcome
 // back to native values. Every decision about the document, the quote and
 // the policy is the core's; this file converts and throws.
-import { type Bytes, type Datatype, Option, Seq, Sigstore, Verifier, _dafny, int, kitHex, num } from './bundle.js';
+import { type Bytes, type Verifier_Chk, type Verifier_VerFault, Option, Seq, Sigstore, Verifier, _dafny, int, kitHex, num } from './bundle.js';
 import { verifierCrypto } from './native/crypto.js';
 
 /** The Tinfoil key sets of SPEC 3.6.6 as SPKI DER; absent: the signing key of 4.4.1 for each (registry roots empty when the config keys are replaced). */
@@ -45,12 +45,12 @@ export class VerifierError extends Error {
 const opt = <T>(v: T | undefined): Option<T> => (v === undefined ? Option.create_None() : Option.create_Some(v));
 const regs = (rs: Iterable<Bytes>) => Array.from(rs, (r) => r.toBytes());
 /** The core's VerFault as a VerifierError: the message is its FaultString. */
-function fault(f: Datatype): VerifierError {
+function fault(f: Verifier_VerFault): VerifierError {
   const cause = f.dtor_cause.is_Some ? Sigstore.__default.CodeString(f.dtor_cause.dtor_value).toVerbatimString(false) : undefined;
   return new VerifierError(Verifier.__default.CodeString(f.dtor_code).toVerbatimString(false), (cause === undefined ? '' : `${cause}: `) + f.dtor_message.toVerbatimString(false), cause);
 }
 /** The value of a Chk, or its fault thrown. */
-const chk = (r: Datatype) => { if (r.is_Err) throw fault(r.dtor_fault); return r.dtor_value; };
+const chk = <T>(r: Verifier_Chk<T>): T => { if (r.is_Err) throw fault(r.dtor_fault); return r.dtor_value; };
 const hex = (b: Uint8Array): string => kitHex.EncodeHex(new _dafny.Bytes(b)).toVerbatimString(false);
 const keysOf = (k?: Uint8Array[]) => (k === undefined ? Verifier.__default.DefaultKeys : Seq.of(...k.map((b) => new _dafny.Bytes(b))));
 const trustOf = (t: VerifierTrust) => Verifier.Trust.create_Trust(new _dafny.Bytes(t.sigstoreRoot), Seq.of(...t.amdChains.map((b) => new _dafny.Bytes(b))), new _dafny.Bytes(t.intelRootPem),
@@ -73,7 +73,7 @@ export async function verifyAttestation(document: Uint8Array, nonce: Uint8Array,
     code: { repo: o.dtor_code.dtor_repo.toVerbatimString(false), tag: o.dtor_code.dtor_tag.toVerbatimString(false), commit: o.dtor_code.dtor_commit.toVerbatimString(false), subjectName: o.dtor_code.dtor_subjectName.toVerbatimString(false) },
     config: cfg && { name: cfg.dtor_name.toVerbatimString(false), digest: cfg.dtor_digest.toBytes(), endorsementRef: cfg.dtor_endorsementRef.toVerbatimString(false), signingKeyHint: cfg.dtor_signingKeyHint.toVerbatimString(false), registryId: cfg.dtor_registryId.toVerbatimString(false), approvalTime: num(cfg.dtor_approvalTime) },
     containers: regs(o.dtor_containers),
-    items: Array.from(o.dtor_items as Datatype[], (i) => ({ id: i.dtor_id.toVerbatimString(false), format: i.dtor_format.toVerbatimString(false), data: i.dtor_data.toVerbatimString(false) })),
+    items: Array.from(o.dtor_items, (i) => ({ id: i.dtor_id.toVerbatimString(false), format: i.dtor_format.toVerbatimString(false), data: i.dtor_data.toVerbatimString(false) })),
     codeMeasurement: regs(o.dtor_codeMeasurement),
     enclaveMeasurement: regs(o.dtor_enclaveMeasurement),
     tlsKeyFingerprint: o.dtor_tlsKey.toBytes(),

@@ -13,7 +13,7 @@ def run(*args):
 def test_check_all_is_in_sync():
     done = run(TOOLS / "gen.py", "--check", "all")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "core in sync" in done.stdout and "ffi in sync" in done.stdout
+    assert "core in sync" in done.stdout and "ffi in sync" in done.stdout and "bundle in sync" in done.stdout
 
 
 def test_unknown_target():

@@ -1,11 +1,14 @@
 // Typed view of the Dafny-generated bundle (ports/js/generated/ehbp.js, one
-// program of both cores, copied to ./gen by the build, runtime patches
+// program of the three cores, copied to ./gen by the build, runtime patches
 // included): the pure module `core` (EHBP), the event-driven module `ev`
 // (EHBPEvents), the Sigstore verifier (`Sigstore`, driven by sigstore.ts), the
-// attestation verifier (`Verifier`, driven by verifier.ts) and the kit modules `kit` (Kit_Bytes), `kitHex` (Kit_Hex) and `hkdf` (Kit_Hkdf).
-// Every protocol decision is made there; the conversions between JS and Dafny
-// values are the patched runtime's (build/patch-runtime.py): `new _dafny.Bytes`,
-// `toBytes`, `Seq.UnicodeFromString`, `toVerbatimString`.
+// attestation verifier (`Verifier`, driven by verifier.ts) and the kit modules
+// `kit` (Kit_Bytes), `kitHex` (Kit_Hex) and `hkdf` (Kit_Hkdf). Every protocol
+// decision is made there. The modules' types are the `bundle` region, rendered
+// from the Dafny declarations by conformance/tools/gen_bundle.py; the runtime's
+// own shapes (Seq, Bytes, BigNumber) are typed by hand below, and its
+// conversions are `new _dafny.Bytes`, `toBytes`, `Seq.UnicodeFromString`
+// and `toVerbatimString` (build/patch-runtime.py).
 // @ts-expect-error the generated CommonJS module has no declarations; the parts used are typed below.
 import gen from './gen/ehbp.cjs';
 
@@ -13,66 +16,8 @@ export type Seq<T> = T[] & { toVerbatimString(asLiteral: boolean): string; toByt
 export type Bytes = Seq<number>;
 export type Str = Seq<unknown>;
 export type HeadersSeq = Seq<[Str, Str]>;
-export interface Code { $tag: number }
-export interface Option<T> { is_Some: boolean; is_None: boolean; dtor_value: T }
-export interface Fault { dtor_code: Code; dtor_message: Str }
-export interface Result<T> { is_Success: boolean; is_Failure: boolean; dtor_value: T; dtor_error: Fault }
-export interface Origin { dtor_scheme: Str; dtor_host: Str; dtor_port: BigNumber }
-export interface Token { dtor_exportedSecret: Bytes; dtor_requestEnc: Bytes }
-/** A generated datatype value: `is_<Ctor>` tests and `dtor_<field>` accessors. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export interface Datatype { readonly [k: `is_${string}`]: boolean; readonly [k: `dtor_${string}`]: any }
-export type Event = Datatype;
-export type Action = Datatype;
-export type State = Datatype;
-export type Job = Datatype;
-export interface SessionStore { dtor_generation: BigNumber; dtor_token: Option<Token> }
-
-interface KitBytes { Ascii(s: Str): Bytes }
-interface KitHex {
-  DecodeHex(s: Str): Option<Bytes>;
-  EncodeHex(b: Bytes): Str;
-}
-interface KitHkdf {
-  Extract(salt: Bytes, ikm: Bytes): Job;
-  Expand(prk: Bytes, info: Bytes, length: BigNumber): Job;
-  JobStep(j: Job, mac: Bytes): Datatype;
-}
-interface Core {
-  ComputeNonce(nonceBase: Bytes, seqNo: BigNumber): Bytes;
-  NonceFor(nonceBase: Bytes, seqNo: BigNumber): Result<Bytes>;
-  CheckPublicKey(b: Bytes): Result<Bytes>;
-  ParseConfig(data: Bytes): Result<Bytes>;
-  MarshalConfig(publicKey: Bytes): Result<Bytes>;
-  ValidToken(t: Token): boolean;
-  ValidateTokenFields(exportedSecretHex: Option<Str>, requestEncHex: Option<Str>): Result<Token>;
-  MakeOrigin(scheme: Str, host: Str, port: Option<BigNumber>, hasUserinfo: boolean): Result<Origin>;
-  ValidateRequest(origin: Origin, target: Result<Origin>, headers: HeadersSeq): Result<unknown>;
-  OriginUrl(origin: Origin): Str;
-  /** The canonical spelling of a code ("" for Transport) and every code that has one. */
-  CodeString(c: Code): Str;
-  Codes: Seq<Code>;
-  KemX25519: number; KdfHkdfSha256: number; AeadAes256Gcm: number;
-  PublicKeyLength: BigNumber; RequestEncLength: BigNumber; ExportLength: BigNumber; ResponseNonceLength: BigNumber;
-  KeyLength: BigNumber; NonceLength: BigNumber; RequestFrameBytes: number;
-  HpkeRequestInfo: Str; ExportLabel: Str; ResponseKeyLabel: Str; ResponseNonceLabel: Str;
-  EncapsulatedKeyHeader: Str; ResponseNonceHeader: Str; KeysPath: Str;
-  KeysMediaType: Str; ProblemJsonMediaType: Str; KeyConfigProblemType: Str;
-}
-interface Events {
-  Initial(origin: Origin, publicKey: Bytes): State;
-  Step(s: State, e: Event): [State, Seq<Action>];
-  NewSession: SessionStore;
-  SessionApply(store: SessionStore, action: Datatype): SessionStore;
-  /** The loop over Step and Perform (docs/ports.md section 2) and the self-check over the crypto trait; both asynchronous (asyncify in build/patch-runtime.py), the trait objects are native/crypto.ts, native/http.ts and native/session.ts. */
-  Run(c: unknown, h: unknown, s: unknown, state: State, e: Event): Promise<[State, Option<Action>]>;
-  SelfCheck(c: unknown): Promise<Seq<Str>>;
-  JobAction(j: Job): Action;
-  ParseToken(json: Str): [Option<Str>, Option<Str>];
-  FormatToken(exportedSecretHex: Str, requestEncHex: Str): Str;
-  BasePoint: Bytes;
-  NoCtx: Datatype;
-}
+/** The core's integer: the bigint-backed BigNumber that build/patch-runtime.py inlines into the generated module; the port only converts it with int() and num(). */
+export interface BigNumber { toNumber(): number; toString(): string }
 interface SeqClass {
   new <T>(length?: number): Seq<T>;
   of<T>(...items: T[]): Seq<T>;
@@ -80,74 +25,400 @@ interface SeqClass {
   Concat<T>(a: Seq<T>, b: Seq<T>): Seq<T>;
   prototype: { slice(start?: unknown, end?: unknown): unknown };
 }
-/** The Sigstore core's entry point and the two parsers its native glue and shim reuse (docs/sigstore.md); the methods are asynchronous (asyncify in build/patch-runtime.py). */
-interface SigstoreCore {
-  Verify(c: unknown, bundle: Bytes, root: Bytes, policy: Datatype, artifact: Datatype): Promise<Result<Datatype>>;
-  LoadRoot(c: unknown, root: Bytes): Promise<Datatype>;
-  VerifyWithRoot(c: unknown, bundle: Bytes, root: Datatype, policy: Datatype, artifact: Datatype): Promise<Result<Datatype>>;
-  CodeString(c: Code): Str;
-  ParseSpki(der: Bytes): Datatype;
-  ParseTimestamp(s: Str): Option<Datatype>;
-}
-/** The verifier core's entry point, the block entry points of the conformance stages and the code accessors (docs/verifier.md). */
-interface VerifierCore {
-  Verify(c: unknown, document: Bytes, nonce: Bytes, trust: Datatype, policy: Datatype, now: BigNumber): Promise<{ is_Failure: boolean; dtor_value: Datatype; dtor_error: Datatype }>;
-  CheckEnvelope(c: unknown, raw: Bytes, nonce: Option<Bytes>): Promise<Datatype>;
-  ParsePin(s: Str): Datatype;
-  ParsePinOf(s: Str, project: boolean): Datatype;
-  AuthenticateCode(c: unknown, doc: Datatype, pin: Datatype, root: Bytes): Promise<Datatype>;
-  AuthenticatePlatform(c: unknown, doc: Datatype, root: Bytes): Promise<Datatype>;
-  AuthenticateSev(c: unknown, doc: Datatype, trust: Datatype, now: BigNumber): Promise<Datatype>;
-  AuthenticateTdx(c: unknown, doc: Datatype, trust: Datatype, now: BigNumber): Promise<Datatype>;
-  Registers(q: Datatype): Seq<Bytes>;
-  CodeString(c: Code): Str;
-  SevFormat: Str; TdxFormat: Str; DefaultKeys: Seq<Bytes>;
-}
-type Ctors = Record<string, (...args: unknown[]) => Datatype>;
-export const { EHBP, EHBPEvents, Sigstore, Verifier, Kit_Bytes, Kit_Hex, Kit_Hkdf, Std_Wrappers, _dafny } = gen as {
-  Kit_Bytes: { __default: KitBytes };
-  Kit_Hex: { __default: KitHex };
-  Kit_Hkdf: { __default: KitHkdf };
-  Std_Wrappers: {
-    Result: { create_Failure(error: Fault): Result<never> };
-    Option: { create_Some<T>(v: T): Option<T>; create_None<T>(): Option<T> };
-  };
-  EHBP: {
-    __default: Core;
-    Fault: { create_Fault(code: Code, message: Str): Fault };
-    Token: { create_Token(exportedSecret: Bytes, requestEnc: Bytes): Token };
-    Code: { create_InvalidInput(): Code; create_HpkeSetupFailed(): Code };
-  };
-  EHBPEvents: {
-    __default: Events;
-    Event: {
-      create_Start(verb: Str, url: Str, scheme: Str, host: Str, port: BigNumber, hasPort: boolean, hasUserinfo: boolean, headers: HeadersSeq, hasBody: boolean): Event;
-      create_DiscoverStart(): Event;
-      create_SessionBegun(generation: BigNumber): Event;
-      create_RandomResult(data: Bytes): Event;
-      create_X25519Result(point: Bytes): Event;
-      create_HmacResult(mac: Bytes): Event;
-      create_AeadSealResult(ciphertext: Bytes): Event;
-      create_AeadOpenResult(ok: boolean, plaintext: Bytes): Event;
-      create_ResponseHead(status: BigNumber, headers: HeadersSeq, redirected: boolean): Event;
-      create_Chunk(stream: Datatype, data: Bytes, eof: boolean): Event;
-      create_StreamFailed(stream: Datatype): Event;
-      create_CallerRead(): Event;
-      create_CallerClose(): Event;
-    };
-    Stream: { create_RequestBody(): Datatype; create_ResponseBody(): Datatype };
-    SessionAction: { create_Begin(): Datatype; create_Publish(generation: BigNumber, token: Token): Datatype; create_Clear(generation: BigNumber): Datatype };
-    State: { create_State(phase: Datatype, origin: Origin, publicKey: Bytes, verb: Str, url: Str, headers: HeadersSeq, generation: BigNumber, published: boolean, token: Token, ctx: Datatype): State };
-    Phase: Ctors; Upload: Ctors; Response: Ctors;
-  };
-  Sigstore: {
-    __default: SigstoreCore;
-    Policy: Ctors; PolicyKind: Ctors; Identity: Ctors; SanSpec: Ctors; SanType: Ctors; TrustedKey: Ctors;
-    Selector: Ctors; Instant: Ctors; Window: Ctors; ArtifactInput: Ctors;
-  };
-  Verifier: { __default: VerifierCore; Pin: Ctors; Policy: Ctors; Trust: Ctors };
+interface Runtime {
   _dafny: { Seq: SeqClass; Bytes: new (b: Uint8Array | number) => Bytes; Tuple: { of<T>(...items: T[]): T[] }; CodePoint: new (value: number) => unknown };
-};
+}
+
+// bundle:begin (generated by conformance/tools/gen_bundle.py from the Dafny declarations; do not edit)
+// Std_Wrappers
+export interface Option<T> { is_None: boolean; is_Some: boolean; dtor_value: T }
+export interface OptionCtors { create_None<T>(): Option<T>; create_Some<T>(value: T): Option<T> }
+export interface Result<R, E> { is_Success: boolean; is_Failure: boolean; dtor_value: R; dtor_error: E }
+export interface ResultCtors { create_Success<R, E>(value: R): Result<R, E>; create_Failure<R, E>(error: E): Result<R, E> }
+export interface Std_WrappersModule {
+  __default: {
+  };
+  Option: OptionCtors;
+  Result: ResultCtors;
+}
+// Kit_Bytes
+export interface Kit_BytesModule {
+  __default: {
+    Ascii(s: Str): Bytes;
+  };
+}
+// Kit_Hex
+export interface Kit_HexModule {
+  __default: {
+    EncodeHex(b: Bytes): Str;
+    DecodeHex(s: Str): Option<Bytes>;
+  };
+}
+// Kit_Hkdf
+export interface Job { is_JExtract: boolean; is_JExpand: boolean; dtor_salt: Bytes; dtor_ikm: Bytes; dtor_prk: Bytes; dtor_info: Bytes; dtor_length: BigNumber; dtor_acc: Bytes; dtor_prev: Bytes; dtor_i: number }
+export interface JobCtors { create_JExtract(salt: Bytes, ikm: Bytes): Job; create_JExpand(prk: Bytes, info: Bytes, length: BigNumber, acc: Bytes, prev: Bytes, i: number): Job }
+export interface JobOut { is_Pending: boolean; is_Output: boolean; is_JobFailed: boolean; dtor_job: Job; dtor_data: Bytes; dtor_message: Str }
+export interface JobOutCtors { create_Pending(job: Job): JobOut; create_Output(data: Bytes): JobOut; create_JobFailed(message: Str): JobOut }
+export interface Kit_HkdfModule {
+  __default: {
+    Extract(salt: Bytes, ikm: Bytes): Job;
+    Expand(prk: Bytes, info: Bytes, length: BigNumber): Job;
+    JobStep(j: Job, mac: Bytes): JobOut;
+  };
+  Job: JobCtors;
+  JobOut: JobOutCtors;
+}
+// EHBP
+export interface Code { is_InvalidKeyConfig: boolean; is_UnsupportedSuite: boolean; is_InvalidEncapsulatedKey: boolean; is_HpkeSetupFailed: boolean; is_MissingResponseNonce: boolean; is_UnexpectedRedirect: boolean; is_InvalidResponseNonce: boolean; is_DuplicateResponseNonce: boolean; is_KeyConfigMismatch: boolean; is_FramingTruncated: boolean; is_ChunkTooLarge: boolean; is_AeadDecryptFailed: boolean; is_SequenceOverflow: boolean; is_InvalidToken: boolean; is_InvalidInput: boolean; is_Transport: boolean }
+export interface CodeCtors { create_InvalidKeyConfig(): Code; create_UnsupportedSuite(): Code; create_InvalidEncapsulatedKey(): Code; create_HpkeSetupFailed(): Code; create_MissingResponseNonce(): Code; create_UnexpectedRedirect(): Code; create_InvalidResponseNonce(): Code; create_DuplicateResponseNonce(): Code; create_KeyConfigMismatch(): Code; create_FramingTruncated(): Code; create_ChunkTooLarge(): Code; create_AeadDecryptFailed(): Code; create_SequenceOverflow(): Code; create_InvalidToken(): Code; create_InvalidInput(): Code; create_Transport(): Code }
+export interface Fault { dtor_code: Code; dtor_message: Str }
+export interface FaultCtors { create_Fault(code: Code, message: Str): Fault }
+export interface Token { dtor_exportedSecret: Bytes; dtor_requestEnc: Bytes }
+export interface TokenCtors { create_Token(exportedSecret: Bytes, requestEnc: Bytes): Token }
+export interface Framed { dtor_seqNo: BigNumber; dtor_ciphertext: Bytes }
+export interface FramedCtors { create_Framed(seqNo: BigNumber, ciphertext: Bytes): Framed }
+export interface Origin { dtor_scheme: Str; dtor_host: Str; dtor_port: BigNumber }
+export interface OriginCtors { create_Origin(scheme: Str, host: Str, port: BigNumber): Origin }
+export interface EHBPModule {
+  __default: {
+    RequestFrameBytes: number;
+    ComputeNonce(nonceBase: Bytes, seqNo: BigNumber): Bytes;
+    ValidToken(t: Token): boolean;
+    Codes: Seq<Code>;
+    ValidateRequest(origin: Origin, target: Result<Origin, Fault>, headers: Seq<[Str, Str]>): Result<unknown, Fault>;
+    OriginUrl(origin: Origin): Str;
+    KeyLength: BigNumber;
+    NonceLength: BigNumber;
+    ResponseKeyLabel: Str;
+    ResponseNonceLabel: Str;
+    ResponseNonceLength: BigNumber;
+    ExportLabel: Str;
+    HpkeRequestInfo: Str;
+    ParseConfig(data: Bytes): Result<Bytes, Fault>;
+    MarshalConfig(publicKey: Bytes): Result<Bytes, Fault>;
+    CheckPublicKey(b: Bytes): Result<Bytes, Fault>;
+    MakeOrigin(scheme: Str, host: Str, port: Option<BigNumber>, hasUserinfo: boolean): Result<Origin, Fault>;
+    ValidateTokenFields(exportedSecretHex: Option<Str>, requestEncHex: Option<Str>): Result<Token, Fault>;
+    NonceFor(nonceBase: Bytes, seqNo: BigNumber): Result<Bytes, Fault>;
+    CodeString(c: Code): Str;
+  };
+  Code: CodeCtors;
+  Fault: FaultCtors;
+  Token: TokenCtors;
+  Framed: FramedCtors;
+  Origin: OriginCtors;
+}
+// EHBPEvents
+export interface Stream { is_RequestBody: boolean; is_ResponseBody: boolean }
+export interface StreamCtors { create_RequestBody(): Stream; create_ResponseBody(): Stream }
+export interface BodyEnd { is_More: boolean; is_Last: boolean; is_Aborted: boolean; dtor_code: Code }
+export interface BodyEndCtors { create_More(): BodyEnd; create_Last(): BodyEnd; create_Aborted(code: Code): BodyEnd }
+export interface Event { is_Start: boolean; is_DiscoverStart: boolean; is_SessionBegun: boolean; is_RandomResult: boolean; is_X25519Result: boolean; is_HmacResult: boolean; is_AeadSealResult: boolean; is_AeadOpenResult: boolean; is_ResponseHead: boolean; is_Chunk: boolean; is_StreamFailed: boolean; is_CallerRead: boolean; is_CallerClose: boolean; dtor_verb: Str; dtor_url: Str; dtor_scheme: Str; dtor_host: Str; dtor_port: BigNumber; dtor_hasPort: boolean; dtor_hasUserinfo: boolean; dtor_headers: Seq<[Str, Str]>; dtor_hasBody: boolean; dtor_generation: BigNumber; dtor_data: Bytes; dtor_point: Bytes; dtor_mac: Bytes; dtor_ciphertext: Bytes; dtor_ok: boolean; dtor_plaintext: Bytes; dtor_status: BigNumber; dtor_redirected: boolean; dtor_stream: Stream; dtor_eof: boolean }
+export interface EventCtors { create_Start(verb: Str, url: Str, scheme: Str, host: Str, port: BigNumber, hasPort: boolean, hasUserinfo: boolean, headers: Seq<[Str, Str]>, hasBody: boolean): Event; create_DiscoverStart(): Event; create_SessionBegun(generation: BigNumber): Event; create_RandomResult(data: Bytes): Event; create_X25519Result(point: Bytes): Event; create_HmacResult(mac: Bytes): Event; create_AeadSealResult(ciphertext: Bytes): Event; create_AeadOpenResult(ok: boolean, plaintext: Bytes): Event; create_ResponseHead(status: BigNumber, headers: Seq<[Str, Str]>, redirected: boolean): Event; create_Chunk(stream: Stream, data: Bytes, eof: boolean): Event; create_StreamFailed(stream: Stream): Event; create_CallerRead(): Event; create_CallerClose(): Event }
+export interface Action { is_BeginSession: boolean; is_PublishToken: boolean; is_ClearToken: boolean; is_RandomBytes: boolean; is_X25519: boolean; is_HmacSha256: boolean; is_AeadSeal: boolean; is_AeadOpen: boolean; is_Send: boolean; is_ReadHead: boolean; is_Write: boolean; is_Read: boolean; is_Close: boolean; is_EmitPlaintext: boolean; is_Passthrough: boolean; is_Done: boolean; is_Finished: boolean; is_Discovered: boolean; is_Fail: boolean; dtor_generation: BigNumber; dtor_exportedSecret: Bytes; dtor_requestEnc: Bytes; dtor_length: BigNumber; dtor_scalar: Bytes; dtor_point: Bytes; dtor_key: Bytes; dtor_data: Bytes; dtor_nonce: Bytes; dtor_plaintext: Bytes; dtor_ciphertext: Bytes; dtor_verb: Str; dtor_url: Str; dtor_headers: Seq<[Str, Str]>; dtor_hasBody: boolean; dtor_end: BodyEnd; dtor_stream: Stream; dtor_status: BigNumber; dtor_prefix: Bytes; dtor_publicKey: Bytes; dtor_code: Code; dtor_message: Str }
+export interface ActionCtors { create_BeginSession(): Action; create_PublishToken(generation: BigNumber, exportedSecret: Bytes, requestEnc: Bytes): Action; create_ClearToken(generation: BigNumber): Action; create_RandomBytes(length: BigNumber): Action; create_X25519(scalar: Bytes, point: Bytes): Action; create_HmacSha256(key: Bytes, data: Bytes): Action; create_AeadSeal(key: Bytes, nonce: Bytes, plaintext: Bytes): Action; create_AeadOpen(key: Bytes, nonce: Bytes, ciphertext: Bytes): Action; create_Send(verb: Str, url: Str, headers: Seq<[Str, Str]>, hasBody: boolean): Action; create_ReadHead(): Action; create_Write(data: Bytes, end: BodyEnd): Action; create_Read(stream: Stream): Action; create_Close(stream: Stream): Action; create_EmitPlaintext(data: Bytes): Action; create_Passthrough(status: BigNumber, headers: Seq<[Str, Str]>, prefix: Bytes): Action; create_Done(status: BigNumber, headers: Seq<[Str, Str]>): Action; create_Finished(): Action; create_Discovered(publicKey: Bytes): Action; create_Fail(code: Code, message: Str): Action }
+export interface Performed { is_Quiet: boolean; is_Got: boolean; dtor_e: Event }
+export interface PerformedCtors { create_Quiet(): Performed; create_Got(e: Event): Performed }
+export interface Ctx { dtor_key: Bytes; dtor_baseNonce: Bytes; dtor_exporterSecret: Bytes; dtor_seqNo: BigNumber }
+export interface CtxCtors { create_Ctx(key: Bytes, baseNonce: Bytes, exporterSecret: Bytes, seqNo: BigNumber): Ctx }
+export interface Hpke { is_HRandom: boolean; is_HEnc: boolean; is_HDh: boolean; is_HSchedule: boolean; dtor_pkR: Bytes; dtor_info: Bytes; dtor_skE: Bytes; dtor_enc: Bytes; dtor_stage: BigNumber; dtor_job: Job; dtor_shared: Bytes; dtor_pskIdHash: Bytes; dtor_infoHash: Bytes; dtor_secret: Bytes; dtor_key: Bytes; dtor_baseNonce: Bytes }
+export interface HpkeCtors { create_HRandom(pkR: Bytes, info: Bytes): Hpke; create_HEnc(skE: Bytes, pkR: Bytes, info: Bytes): Hpke; create_HDh(enc: Bytes, pkR: Bytes, info: Bytes): Hpke; create_HSchedule(stage: BigNumber, job: Job, enc: Bytes, pkR: Bytes, info: Bytes, shared: Bytes, pskIdHash: Bytes, infoHash: Bytes, secret: Bytes, key: Bytes, baseNonce: Bytes): Hpke }
+export interface HpkeOut { is_HContinue: boolean; is_HReady: boolean; is_HFailed: boolean; dtor_h: Hpke; dtor_action: Action; dtor_ctx: Ctx; dtor_enc: Bytes; dtor_code: Code; dtor_message: Str }
+export interface HpkeOutCtors { create_HContinue(h: Hpke, action: Action): HpkeOut; create_HReady(ctx: Ctx, enc: Bytes): HpkeOut; create_HFailed(code: Code, message: Str): HpkeOut }
+export interface RespKdf { dtor_stage: BigNumber; dtor_job: Job; dtor_prk: Bytes; dtor_key: Bytes }
+export interface RespKdfCtors { create_RespKdf(stage: BigNumber, job: Job, prk: Bytes, key: Bytes): RespKdf }
+export interface SessionStore { dtor_generation: BigNumber; dtor_token: Option<Token> }
+export interface SessionStoreCtors { create_SessionStore(generation: BigNumber, token: Option<Token>): SessionStore }
+export interface SessionAction { is_Begin: boolean; is_Publish: boolean; is_Clear: boolean; dtor_generation: BigNumber; dtor_token: Token }
+export interface SessionActionCtors { create_Begin(): SessionAction; create_Publish(generation: BigNumber, token: Token): SessionAction; create_Clear(generation: BigNumber): SessionAction }
+export interface Dec { dtor_pending: Bytes; dtor_next: BigNumber; dtor_framed: boolean; dtor_requireFrame: boolean }
+export interface DecCtors { create_Dec(pending: Bytes, next: BigNumber, framed: boolean, requireFrame: boolean): Dec }
+export interface Upload { is_NoUpload: boolean; is_Sealing: boolean; is_UpReading: boolean; is_UpDone: boolean; dtor_plaintext: Bytes; dtor_offset: number; dtor_eof: boolean; dtor_empty: BigNumber }
+export interface UploadCtors { create_NoUpload(): Upload; create_Sealing(plaintext: Bytes, offset: number, eof: boolean): Upload; create_UpReading(empty: BigNumber): Upload; create_UpDone(): Upload }
+export interface Response { is_AwaitHead: boolean; is_ProblemReading: boolean; is_AwaitKeys: boolean; is_Body: boolean; is_BodyReading: boolean; is_Opening: boolean; is_RespEnded: boolean; dtor_encrypted: boolean; dtor_status: BigNumber; dtor_headers: Seq<[Str, Str]>; dtor_data: Bytes; dtor_requireFrame: boolean; dtor_kdf: RespKdf; dtor_keys: Ctx; dtor_dec: Dec; dtor_done: boolean; dtor_frames: Seq<Framed>; dtor_chunks: Seq<Bytes>; dtor_eof: boolean }
+export interface ResponseCtors { create_AwaitHead(encrypted: boolean): Response; create_ProblemReading(status: BigNumber, headers: Seq<[Str, Str]>, data: Bytes): Response; create_AwaitKeys(status: BigNumber, headers: Seq<[Str, Str]>, requireFrame: boolean, kdf: RespKdf): Response; create_Body(keys: Ctx, dec: Dec, done: boolean): Response; create_BodyReading(keys: Ctx, dec: Dec): Response; create_Opening(keys: Ctx, dec: Dec, frames: Seq<Framed>, chunks: Seq<Bytes>, eof: boolean): Response; create_RespEnded(): Response }
+export interface Phase { is_Idle: boolean; is_AwaitSession: boolean; is_Peeking: boolean; is_AwaitSetup: boolean; is_AwaitExport: boolean; is_Exchanging: boolean; is_DiscAwaitHead: boolean; is_DiscReading: boolean; is_Ended: boolean; dtor_hasBody: boolean; dtor_empty: BigNumber; dtor_first: Bytes; dtor_firstEof: boolean; dtor_hpke: Hpke; dtor_enc: Bytes; dtor_job: Job; dtor_upload: Upload; dtor_response: Response; dtor_data: Bytes }
+export interface PhaseCtors { create_Idle(): Phase; create_AwaitSession(hasBody: boolean): Phase; create_Peeking(empty: BigNumber): Phase; create_AwaitSetup(first: Bytes, firstEof: boolean, hpke: Hpke): Phase; create_AwaitExport(first: Bytes, firstEof: boolean, enc: Bytes, job: Job): Phase; create_Exchanging(upload: Upload, response: Response): Phase; create_DiscAwaitHead(): Phase; create_DiscReading(data: Bytes): Phase; create_Ended(): Phase }
+export interface State { dtor_phase: Phase; dtor_origin: Origin; dtor_publicKey: Bytes; dtor_verb: Str; dtor_url: Str; dtor_headers: Seq<[Str, Str]>; dtor_generation: BigNumber; dtor_published: boolean; dtor_token: Token; dtor_ctx: Ctx }
+export interface StateCtors { create_State(phase: Phase, origin: Origin, publicKey: Bytes, verb: Str, url: Str, headers: Seq<[Str, Str]>, generation: BigNumber, published: boolean, token: Token, ctx: Ctx): State }
+export interface EHBPEventsModule {
+  __default: {
+    Step(s: State, e: Event): [State, Seq<Action>];
+    Run(c: unknown, h: unknown, s: unknown, state: State, e: Event): Promise<[State, Option<Action>]>;
+    SelfCheck(c: unknown): Promise<Seq<Str>>;
+    PerformCrypto(c: unknown, a: Action): Promise<Performed>;
+    Initial(origin: Origin, publicKey: Bytes): State;
+    ResponseOnly(origin: Origin, token: Token): State;
+    DecryptStart(token: Token, status: BigNumber, headers: Seq<[Str, Str]>): [State, Event];
+    DeriveStart(token: Token, responseNonce: Bytes): [State, Event];
+    KeysOf(s: State): Option<[Bytes, Bytes]>;
+    NoOrigin: Origin;
+    JobAction(j: Job): Action;
+    Push(d: Dec, data: Bytes): [Seq<Framed>, Dec, Option<Code>];
+    Finish(d: Dec): Option<Code>;
+    HpkeStep(h: Hpke, e: Event): HpkeOut;
+    SenderStart(pkR: Bytes, info: Bytes): [Hpke, Action];
+    SealAction(ctx: Ctx, plaintext: Bytes): Action;
+    OpenAction(ctx: Ctx, ciphertext: Bytes): Action;
+    ParseToken(json: Str): [Option<Str>, Option<Str>];
+    FormatToken(exportedSecretHex: Str, requestEncHex: Str): Str;
+    SessionApply(store: SessionStore, action: SessionAction): SessionStore;
+    NewSession: SessionStore;
+  };
+  Stream: StreamCtors;
+  BodyEnd: BodyEndCtors;
+  Event: EventCtors;
+  Action: ActionCtors;
+  Performed: PerformedCtors;
+  Ctx: CtxCtors;
+  Hpke: HpkeCtors;
+  HpkeOut: HpkeOutCtors;
+  RespKdf: RespKdfCtors;
+  SessionStore: SessionStoreCtors;
+  SessionAction: SessionActionCtors;
+  Dec: DecCtors;
+  Upload: UploadCtors;
+  Response: ResponseCtors;
+  Phase: PhaseCtors;
+  State: StateCtors;
+}
+// Sigstore
+export interface Sigstore_SigCode { is_InvalidBundle: boolean; is_UnsupportedBundleVersion: boolean; is_InvalidTrustedRoot: boolean; is_InvalidPolicy: boolean; is_UnsupportedAlgorithm: boolean; is_CertificateInvalid: boolean; is_CertificateExpired: boolean; is_IdentityMismatch: boolean; is_KeyNotTrusted: boolean; is_KeyExpired: boolean; is_SctMissing: boolean; is_SctInvalid: boolean; is_SctDuplicateLog: boolean; is_LogNotTrusted: boolean; is_TlogEntryInvalid: boolean; is_CheckpointInvalid: boolean; is_InclusionProofInvalid: boolean; is_SetInvalid: boolean; is_TlogInsufficient: boolean; is_TimestampInvalid: boolean; is_NoObserverTime: boolean; is_TimeInFuture: boolean; is_PayloadTypeUnsupported: boolean; is_SignatureInvalid: boolean; is_InvalidStatement: boolean; is_DigestMismatch: boolean }
+export interface Sigstore_SigCodeCtors { create_InvalidBundle(): Sigstore_SigCode; create_UnsupportedBundleVersion(): Sigstore_SigCode; create_InvalidTrustedRoot(): Sigstore_SigCode; create_InvalidPolicy(): Sigstore_SigCode; create_UnsupportedAlgorithm(): Sigstore_SigCode; create_CertificateInvalid(): Sigstore_SigCode; create_CertificateExpired(): Sigstore_SigCode; create_IdentityMismatch(): Sigstore_SigCode; create_KeyNotTrusted(): Sigstore_SigCode; create_KeyExpired(): Sigstore_SigCode; create_SctMissing(): Sigstore_SigCode; create_SctInvalid(): Sigstore_SigCode; create_SctDuplicateLog(): Sigstore_SigCode; create_LogNotTrusted(): Sigstore_SigCode; create_TlogEntryInvalid(): Sigstore_SigCode; create_CheckpointInvalid(): Sigstore_SigCode; create_InclusionProofInvalid(): Sigstore_SigCode; create_SetInvalid(): Sigstore_SigCode; create_TlogInsufficient(): Sigstore_SigCode; create_TimestampInvalid(): Sigstore_SigCode; create_NoObserverTime(): Sigstore_SigCode; create_TimeInFuture(): Sigstore_SigCode; create_PayloadTypeUnsupported(): Sigstore_SigCode; create_SignatureInvalid(): Sigstore_SigCode; create_InvalidStatement(): Sigstore_SigCode; create_DigestMismatch(): Sigstore_SigCode }
+export interface Sigstore_SigFault { dtor_code: Sigstore_SigCode; dtor_message: Str }
+export interface Sigstore_SigFaultCtors { create_SigFault(code: Sigstore_SigCode, message: Str): Sigstore_SigFault }
+export interface Sigstore_Chk<T> { is_Ok: boolean; is_Err: boolean; dtor_value: T; dtor_fault: Sigstore_SigFault }
+export interface Sigstore_ChkCtors { create_Ok<T>(value: T): Sigstore_Chk<T>; create_Err<T>(fault: Sigstore_SigFault): Sigstore_Chk<T> }
+export interface Sigstore_Instant { dtor_sec: BigNumber; dtor_nanos: BigNumber }
+export interface Sigstore_InstantCtors { create_Instant(sec: BigNumber, nanos: BigNumber): Sigstore_Instant }
+export interface Sigstore_Window { dtor_start: Sigstore_Instant; dtor_end: Option<Sigstore_Instant> }
+export interface Sigstore_WindowCtors { create_Window(start: Sigstore_Instant, end: Option<Sigstore_Instant>): Sigstore_Window }
+export interface Sigstore_KeyKind { is_P256: boolean; is_P384: boolean; is_Ed25519: boolean; is_OtherKey: boolean }
+export interface Sigstore_KeyKindCtors { create_P256(): Sigstore_KeyKind; create_P384(): Sigstore_KeyKind; create_Ed25519(): Sigstore_KeyKind; create_OtherKey(): Sigstore_KeyKind }
+export interface Sigstore_SigAlg { is_EcdsaSha256: boolean; is_EcdsaSha384: boolean; is_OtherSig: boolean }
+export interface Sigstore_SigAlgCtors { create_EcdsaSha256(): Sigstore_SigAlg; create_EcdsaSha384(): Sigstore_SigAlg; create_OtherSig(): Sigstore_SigAlg }
+export interface Sigstore_Spki { dtor_der: Bytes; dtor_kind: Sigstore_KeyKind; dtor_point: Bytes }
+export interface Sigstore_SpkiCtors { create_Spki(der: Bytes, kind: Sigstore_KeyKind, point: Bytes): Sigstore_Spki }
+export interface Sigstore_Ext { dtor_oid: Str; dtor_critical: boolean; dtor_value: Bytes; dtor_raw: Bytes }
+export interface Sigstore_ExtCtors { create_Ext(oid: Str, critical: boolean, value: Bytes, raw: Bytes): Sigstore_Ext }
+export interface Sigstore_Cert { dtor_der: Bytes; dtor_tbs: Bytes; dtor_tbsBeforeExts: Bytes; dtor_serial: Bytes; dtor_sigAlg: Sigstore_SigAlg; dtor_issuer: Bytes; dtor_notBefore: BigNumber; dtor_notAfter: BigNumber; dtor_subject: Bytes; dtor_spki: Sigstore_Spki; dtor_exts: Seq<Sigstore_Ext>; dtor_hasExts: boolean; dtor_signature: Bytes }
+export interface Sigstore_CertCtors { create_Cert(der: Bytes, tbs: Bytes, tbsBeforeExts: Bytes, serial: Bytes, sigAlg: Sigstore_SigAlg, issuer: Bytes, notBefore: BigNumber, notAfter: BigNumber, subject: Bytes, spki: Sigstore_Spki, exts: Seq<Sigstore_Ext>, hasExts: boolean, signature: Bytes): Sigstore_Cert }
+export interface Sigstore_SanType { is_URI: boolean; is_EMAIL: boolean; is_OTHER_NAME: boolean }
+export interface Sigstore_SanTypeCtors { create_URI(): Sigstore_SanType; create_EMAIL(): Sigstore_SanType; create_OTHER_NAME(): Sigstore_SanType }
+export interface Sigstore_San { dtor_sanType: Sigstore_SanType; dtor_value: Str }
+export interface Sigstore_SanCtors { create_San(sanType: Sigstore_SanType, value: Str): Sigstore_San }
+export interface Sigstore_ArtifactInput { dtor_data: Option<Bytes>; dtor_digest: Option<Bytes> }
+export interface Sigstore_ArtifactInputCtors { create_ArtifactInput(data: Option<Bytes>, digest: Option<Bytes>): Sigstore_ArtifactInput }
+export interface Sigstore_SanSpec { is_Exact: boolean; is_Pat: boolean; dtor_value: Str; dtor_pattern: Str }
+export interface Sigstore_SanSpecCtors { create_Exact(value: Str): Sigstore_SanSpec; create_Pat(pattern: Str): Sigstore_SanSpec }
+export interface Sigstore_Identity { dtor_san: Sigstore_SanSpec; dtor_sanType: Sigstore_SanType; dtor_issuer: Str; dtor_extensions: Seq<[Str, Str]> }
+export interface Sigstore_IdentityCtors { create_Identity(san: Sigstore_SanSpec, sanType: Sigstore_SanType, issuer: Str, extensions: Seq<[Str, Str]>): Sigstore_Identity }
+export interface Sigstore_TrustedKey { is_TrustedKey: boolean; is_PinnedCert: boolean; dtor_spki: Bytes; dtor_keyDetails: Str; dtor_hint: Option<Str>; dtor_validFor: Option<Sigstore_Window>; dtor_der: Bytes }
+export interface Sigstore_TrustedKeyCtors { create_TrustedKey(spki: Bytes, keyDetails: Str, hint: Option<Str>, validFor: Option<Sigstore_Window>): Sigstore_TrustedKey; create_PinnedCert(der: Bytes, hint: Option<Str>, validFor: Option<Sigstore_Window>): Sigstore_TrustedKey }
+export interface Sigstore_PolicyKind { is_CertIdentity: boolean; is_KeySet: boolean; dtor_id: Sigstore_Identity; dtor_keys: Seq<Sigstore_TrustedKey> }
+export interface Sigstore_PolicyKindCtors { create_CertIdentity(id: Sigstore_Identity): Sigstore_PolicyKind; create_KeySet(keys: Seq<Sigstore_TrustedKey>): Sigstore_PolicyKind }
+export interface Sigstore_Selector { is_Any: boolean; is_First: boolean; is_Named: boolean; dtor_name: Str }
+export interface Sigstore_SelectorCtors { create_Any(): Sigstore_Selector; create_First(): Sigstore_Selector; create_Named(name: Str): Sigstore_Selector }
+export interface Sigstore_Policy { dtor_kind: Sigstore_PolicyKind; dtor_tlogThreshold: BigNumber; dtor_sctThreshold: BigNumber; dtor_selector: Sigstore_Selector; dtor_requireObserverTime: boolean; dtor_now: Option<Sigstore_Instant> }
+export interface Sigstore_PolicyCtors { create_Policy(kind: Sigstore_PolicyKind, tlogThreshold: BigNumber, sctThreshold: BigNumber, selector: Sigstore_Selector, requireObserverTime: boolean, now: Option<Sigstore_Instant>): Sigstore_Policy }
+export interface Sigstore_LogInstance { dtor_host: Str; dtor_keyDetails: Str; dtor_spki: Option<Sigstore_Spki>; dtor_logId: Bytes; dtor_window: Sigstore_Window; dtor_ckid: Option<Bytes>; dtor_operator: Option<Str> }
+export interface Sigstore_LogInstanceCtors { create_LogInstance(host: Str, keyDetails: Str, spki: Option<Sigstore_Spki>, logId: Bytes, window: Sigstore_Window, ckid: Option<Bytes>, operator: Option<Str>): Sigstore_LogInstance }
+export interface Sigstore_Authority { dtor_chain: Seq<Sigstore_Cert>; dtor_window: Sigstore_Window; dtor_operator: Option<Str>; dtor_supported: boolean }
+export interface Sigstore_AuthorityCtors { create_Authority(chain: Seq<Sigstore_Cert>, window: Sigstore_Window, operator: Option<Str>, supported: boolean): Sigstore_Authority }
+export interface Sigstore_Root { dtor_v02: boolean; dtor_tlogs: Seq<Sigstore_LogInstance>; dtor_cas: Seq<Sigstore_Authority>; dtor_ctlogs: Seq<Sigstore_LogInstance>; dtor_tsas: Seq<Sigstore_Authority> }
+export interface Sigstore_RootCtors { create_Root(v02: boolean, tlogs: Seq<Sigstore_LogInstance>, cas: Seq<Sigstore_Authority>, ctlogs: Seq<Sigstore_LogInstance>, tsas: Seq<Sigstore_Authority>): Sigstore_Root }
+export interface Sigstore_SignerOut { is_IdentityOut: boolean; is_KeyOut: boolean; dtor_san: Sigstore_San; dtor_issuer: Option<Str>; dtor_fulcio: Seq<[Str, Str]>; dtor_hint: Str }
+export interface Sigstore_SignerOutCtors { create_IdentityOut(san: Sigstore_San, issuer: Option<Str>, fulcio: Seq<[Str, Str]>): Sigstore_SignerOut; create_KeyOut(hint: Str): Sigstore_SignerOut }
+export interface Sigstore_Verified { dtor_signer: Sigstore_SignerOut; dtor_observerTimes: Seq<Sigstore_Instant>; dtor_logs: BigNumber; dtor_ctlogs: BigNumber; dtor_statement: Option<Bytes> }
+export interface Sigstore_VerifiedCtors { create_Verified(signer: Sigstore_SignerOut, observerTimes: Seq<Sigstore_Instant>, logs: BigNumber, ctlogs: BigNumber, statement: Option<Bytes>): Sigstore_Verified }
+export interface SigstoreModule {
+  __default: {
+    Verify(c: unknown, bundle: Bytes, root: Bytes, policy: Sigstore_Policy, artifact: Sigstore_ArtifactInput): Promise<Result<Sigstore_Verified, Sigstore_SigFault>>;
+    LoadRoot(c: unknown, raw: Bytes): Promise<Sigstore_Chk<Sigstore_Root>>;
+    VerifyWithRoot(c: unknown, bundle: Bytes, rt: Sigstore_Root, policy: Sigstore_Policy, artifact: Sigstore_ArtifactInput): Promise<Sigstore_Chk<Sigstore_Verified>>;
+    CodeString(c: Sigstore_SigCode): Str;
+    Codes: Seq<Sigstore_SigCode>;
+    ParseSpki(der: Bytes): Sigstore_Chk<Sigstore_Spki>;
+    ParseTimestamp(s: Str): Option<Sigstore_Instant>;
+  };
+  SigCode: Sigstore_SigCodeCtors;
+  SigFault: Sigstore_SigFaultCtors;
+  Chk: Sigstore_ChkCtors;
+  Instant: Sigstore_InstantCtors;
+  Window: Sigstore_WindowCtors;
+  KeyKind: Sigstore_KeyKindCtors;
+  SigAlg: Sigstore_SigAlgCtors;
+  Spki: Sigstore_SpkiCtors;
+  Ext: Sigstore_ExtCtors;
+  Cert: Sigstore_CertCtors;
+  SanType: Sigstore_SanTypeCtors;
+  San: Sigstore_SanCtors;
+  ArtifactInput: Sigstore_ArtifactInputCtors;
+  SanSpec: Sigstore_SanSpecCtors;
+  Identity: Sigstore_IdentityCtors;
+  TrustedKey: Sigstore_TrustedKeyCtors;
+  PolicyKind: Sigstore_PolicyKindCtors;
+  Selector: Sigstore_SelectorCtors;
+  Policy: Sigstore_PolicyCtors;
+  LogInstance: Sigstore_LogInstanceCtors;
+  Authority: Sigstore_AuthorityCtors;
+  Root: Sigstore_RootCtors;
+  SignerOut: Sigstore_SignerOutCtors;
+  Verified: Sigstore_VerifiedCtors;
+}
+// Verifier
+export interface Verifier_VerCode { is_EnvelopeInvalid: boolean; is_EnvelopeUnsupportedFormat: boolean; is_EnvelopeNonceMismatch: boolean; is_EnvelopeHashMismatch: boolean; is_EnvelopeReportDataMismatch: boolean; is_EnvelopeKeyMissing: boolean; is_EnvelopeKeyInvalid: boolean; is_CollateralInvalid: boolean; is_CollateralConflict: boolean; is_ProvenanceCollateralMissing: boolean; is_ProvenancePinMismatch: boolean; is_ProvenanceBundle: boolean; is_ProvenanceIdentity: boolean; is_ProvenanceSubject: boolean; is_ProvenanceStatement: boolean; is_PolicyArtifactInvalid: boolean; is_ProvenanceArtifactMismatch: boolean; is_ProvenanceApproval: boolean; is_ProvenanceTimestamp: boolean; is_ProvenanceRegistryCertificate: boolean; is_FreshnessMissing: boolean; is_FreshnessFuture: boolean; is_FreshnessStale: boolean; is_QuoteCollateralMissing: boolean; is_QuoteInvalid: boolean; is_QuoteUnsupported: boolean; is_QuoteCollateralInvalid: boolean; is_QuoteChainInvalid: boolean; is_QuoteCollateralExpired: boolean; is_QuoteRevoked: boolean; is_QuoteSignatureInvalid: boolean; is_QuoteIdentityInvalid: boolean; is_QuoteTcbStatus: boolean; is_PolicyNotEndorsed: boolean; is_PolicyPlatformMismatch: boolean; is_PolicyUnresolved: boolean; is_PolicyPinConflict: boolean; is_PolicyReportDataMismatch: boolean; is_PolicyMeasurementMismatch: boolean; is_PolicyFieldMismatch: boolean; is_PolicyFloor: boolean; is_PolicySigner: boolean; is_InvalidInput: boolean; is_Internal: boolean }
+export interface Verifier_VerCodeCtors { create_EnvelopeInvalid(): Verifier_VerCode; create_EnvelopeUnsupportedFormat(): Verifier_VerCode; create_EnvelopeNonceMismatch(): Verifier_VerCode; create_EnvelopeHashMismatch(): Verifier_VerCode; create_EnvelopeReportDataMismatch(): Verifier_VerCode; create_EnvelopeKeyMissing(): Verifier_VerCode; create_EnvelopeKeyInvalid(): Verifier_VerCode; create_CollateralInvalid(): Verifier_VerCode; create_CollateralConflict(): Verifier_VerCode; create_ProvenanceCollateralMissing(): Verifier_VerCode; create_ProvenancePinMismatch(): Verifier_VerCode; create_ProvenanceBundle(): Verifier_VerCode; create_ProvenanceIdentity(): Verifier_VerCode; create_ProvenanceSubject(): Verifier_VerCode; create_ProvenanceStatement(): Verifier_VerCode; create_PolicyArtifactInvalid(): Verifier_VerCode; create_ProvenanceArtifactMismatch(): Verifier_VerCode; create_ProvenanceApproval(): Verifier_VerCode; create_ProvenanceTimestamp(): Verifier_VerCode; create_ProvenanceRegistryCertificate(): Verifier_VerCode; create_FreshnessMissing(): Verifier_VerCode; create_FreshnessFuture(): Verifier_VerCode; create_FreshnessStale(): Verifier_VerCode; create_QuoteCollateralMissing(): Verifier_VerCode; create_QuoteInvalid(): Verifier_VerCode; create_QuoteUnsupported(): Verifier_VerCode; create_QuoteCollateralInvalid(): Verifier_VerCode; create_QuoteChainInvalid(): Verifier_VerCode; create_QuoteCollateralExpired(): Verifier_VerCode; create_QuoteRevoked(): Verifier_VerCode; create_QuoteSignatureInvalid(): Verifier_VerCode; create_QuoteIdentityInvalid(): Verifier_VerCode; create_QuoteTcbStatus(): Verifier_VerCode; create_PolicyNotEndorsed(): Verifier_VerCode; create_PolicyPlatformMismatch(): Verifier_VerCode; create_PolicyUnresolved(): Verifier_VerCode; create_PolicyPinConflict(): Verifier_VerCode; create_PolicyReportDataMismatch(): Verifier_VerCode; create_PolicyMeasurementMismatch(): Verifier_VerCode; create_PolicyFieldMismatch(): Verifier_VerCode; create_PolicyFloor(): Verifier_VerCode; create_PolicySigner(): Verifier_VerCode; create_InvalidInput(): Verifier_VerCode; create_Internal(): Verifier_VerCode }
+export interface Verifier_VerFault { dtor_code: Verifier_VerCode; dtor_message: Str; dtor_cause: Option<Sigstore_SigCode> }
+export interface Verifier_VerFaultCtors { create_VerFault(code: Verifier_VerCode, message: Str, cause: Option<Sigstore_SigCode>): Verifier_VerFault }
+export interface Verifier_Chk<T> { is_Ok: boolean; is_Err: boolean; dtor_value: T; dtor_fault: Verifier_VerFault }
+export interface Verifier_ChkCtors { create_Ok<T>(value: T): Verifier_Chk<T>; create_Err<T>(fault: Verifier_VerFault): Verifier_Chk<T> }
+export interface Verifier_Pin { dtor_repo: Str; dtor_tag: Option<Str>; dtor_digest: Option<Bytes>; dtor_project: boolean }
+export interface Verifier_PinCtors { create_Pin(repo: Str, tag: Option<Str>, digest: Option<Bytes>, project: boolean): Verifier_Pin }
+export interface Verifier_Policy { dtor_pin: Verifier_Pin; dtor_maxAge: BigNumber; dtor_pinnedLaunch: Option<Bytes>; dtor_registryIds: Seq<Str> }
+export interface Verifier_PolicyCtors { create_Policy(pin: Verifier_Pin, maxAge: BigNumber, pinnedLaunch: Option<Bytes>, registryIds: Seq<Str>): Verifier_Policy }
+export interface Verifier_Trust { dtor_sigstoreRoot: Bytes; dtor_amdChains: Seq<Bytes>; dtor_intelRootPem: Bytes; dtor_configKeys: Seq<Bytes>; dtor_freshnessKeys: Seq<Bytes>; dtor_registryRoots: Seq<Bytes> }
+export interface Verifier_TrustCtors { create_Trust(sigstoreRoot: Bytes, amdChains: Seq<Bytes>, intelRootPem: Bytes, configKeys: Seq<Bytes>, freshnessKeys: Seq<Bytes>, registryRoots: Seq<Bytes>): Verifier_Trust }
+export interface Verifier_Item { dtor_id: Str; dtor_format: Str; dtor_data: Str }
+export interface Verifier_ItemCtors { create_Item(id: Str, format: Str, data: Str): Verifier_Item }
+export interface Verifier_Entry { dtor_id: Str; dtor_role: Str; dtor_format: Str; dtor_subjects: Seq<Str>; dtor_data: Seq<[Str, unknown]> }
+export interface Verifier_EntryCtors { create_Entry(id: Str, role: Str, format: Str, subjects: Seq<Str>, data: Seq<[Str, unknown]>): Verifier_Entry }
+export interface Verifier_Doc { dtor_nonceHex: Str; dtor_reportDataHex: Str; dtor_cpuFormat: Str; dtor_quote: Bytes; dtor_cmHash: Bytes; dtor_deHash: Bytes; dtor_cmBytes: Bytes; dtor_deBytes: Bytes; dtor_items: Seq<Verifier_Item>; dtor_config: boolean; dtor_entries: Seq<Verifier_Entry> }
+export interface Verifier_DocCtors { create_Doc(nonceHex: Str, reportDataHex: Str, cpuFormat: Str, quote: Bytes, cmHash: Bytes, deHash: Bytes, cmBytes: Bytes, deBytes: Bytes, items: Seq<Verifier_Item>, config: boolean, entries: Seq<Verifier_Entry>): Verifier_Doc }
+export interface Verifier_Env { dtor_doc: Verifier_Doc; dtor_cmHash: Bytes; dtor_deHash: Bytes; dtor_reportData: Option<Bytes> }
+export interface Verifier_EnvCtors { create_Env(doc: Verifier_Doc, cmHash: Bytes, deHash: Bytes, reportData: Option<Bytes>): Verifier_Env }
+export interface Verifier_Artifact { dtor_repo: Str; dtor_tag: Str; dtor_commit: Str; dtor_subjectName: Str; dtor_digest: Bytes }
+export interface Verifier_ArtifactCtors { create_Artifact(repo: Str, tag: Str, commit: Str, subjectName: Str, digest: Bytes): Verifier_Artifact }
+export interface Verifier_Shape { dtor_cpus: BigNumber; dtor_memoryMb: BigNumber; dtor_gpus: BigNumber; dtor_disks: BigNumber }
+export interface Verifier_ShapeCtors { create_Shape(cpus: BigNumber, memoryMb: BigNumber, gpus: BigNumber, disks: BigNumber): Verifier_Shape }
+export interface Verifier_CodeValues { dtor_launch: Bytes; dtor_rtmr1: Bytes; dtor_rtmr2: Bytes; dtor_shape: Verifier_Shape }
+export interface Verifier_CodeValuesCtors { create_CodeValues(launch: Bytes, rtmr1: Bytes, rtmr2: Bytes, shape: Verifier_Shape): Verifier_CodeValues }
+export interface Verifier_CodeOut { dtor_artifact: Verifier_Artifact; dtor_values: Verifier_CodeValues }
+export interface Verifier_CodeOutCtors { create_CodeOut(artifact: Verifier_Artifact, values: Verifier_CodeValues): Verifier_CodeOut }
+export interface Verifier_MShape { dtor_cpus: BigNumber; dtor_memoryMb: BigNumber; dtor_disks: BigNumber; dtor_gpus: Option<BigNumber> }
+export interface Verifier_MShapeCtors { create_MShape(cpus: BigNumber, memoryMb: BigNumber, disks: BigNumber, gpus: Option<BigNumber>): Verifier_MShape }
+export interface Verifier_Measurement { dtor_mrtd: Bytes; dtor_rtmr0: Bytes; dtor_shape: Verifier_MShape }
+export interface Verifier_MeasurementCtors { create_Measurement(mrtd: Bytes, rtmr0: Bytes, shape: Verifier_MShape): Verifier_Measurement }
+export interface Verifier_TcbSpec { dtor_fmc: Option<BigNumber>; dtor_bl: BigNumber; dtor_tee: BigNumber; dtor_snp: BigNumber; dtor_ucode: BigNumber }
+export interface Verifier_TcbSpecCtors { create_TcbSpec(fmc: Option<BigNumber>, bl: BigNumber, tee: BigNumber, snp: BigNumber, ucode: BigNumber): Verifier_TcbSpec }
+export interface Verifier_GuestPolicy { dtor_debug: boolean; dtor_smt: boolean; dtor_migrateMa: boolean; dtor_singleSocket: boolean; dtor_cxlAllowed: boolean; dtor_memAes256Xts: boolean; dtor_raplDis: boolean; dtor_ciphertextHidingDram: boolean; dtor_pageSwapDisable: boolean }
+export interface Verifier_GuestPolicyCtors { create_GuestPolicy(debug: boolean, smt: boolean, migrateMa: boolean, singleSocket: boolean, cxlAllowed: boolean, memAes256Xts: boolean, raplDis: boolean, ciphertextHidingDram: boolean, pageSwapDisable: boolean): Verifier_GuestPolicy }
+export interface Verifier_PlatformInfo { dtor_smtEnabled: boolean; dtor_tsmeEnabled: boolean; dtor_eccEnabled: boolean; dtor_raplDisabled: boolean; dtor_ciphertextHidingDram: boolean; dtor_aliasCheckComplete: boolean; dtor_iommuWriteSafe: boolean; dtor_tioEnabled: boolean }
+export interface Verifier_PlatformInfoCtors { create_PlatformInfo(smtEnabled: boolean, tsmeEnabled: boolean, eccEnabled: boolean, raplDisabled: boolean, ciphertextHidingDram: boolean, aliasCheckComplete: boolean, iommuWriteSafe: boolean, tioEnabled: boolean): Verifier_PlatformInfo }
+export interface Verifier_SevPolicy { dtor_minBuild: BigNumber; dtor_minApi: BigNumber; dtor_minAbi: BigNumber; dtor_minGuestSvn: BigNumber; dtor_minTcb: Verifier_TcbSpec; dtor_minLaunchTcb: Verifier_TcbSpec; dtor_guestPolicy: Verifier_GuestPolicy; dtor_platformInfo: Verifier_PlatformInfo; dtor_permitProvisional: boolean; dtor_vmpl: BigNumber; dtor_hostData: Bytes; dtor_imageId: Bytes; dtor_familyId: Bytes; dtor_minLaunchMit: BigNumber; dtor_minCurrentMit: BigNumber }
+export interface Verifier_SevPolicyCtors { create_SevPolicy(minBuild: BigNumber, minApi: BigNumber, minAbi: BigNumber, minGuestSvn: BigNumber, minTcb: Verifier_TcbSpec, minLaunchTcb: Verifier_TcbSpec, guestPolicy: Verifier_GuestPolicy, platformInfo: Verifier_PlatformInfo, permitProvisional: boolean, vmpl: BigNumber, hostData: Bytes, imageId: Bytes, familyId: Bytes, minLaunchMit: BigNumber, minCurrentMit: BigNumber): Verifier_SevPolicy }
+export interface Verifier_TdxPolicy { dtor_qeVendorId: Bytes; dtor_minTeeTcbSvn: Bytes; dtor_mrSeam: Bytes; dtor_tdAttributes: Bytes; dtor_xfam: Bytes; dtor_minTcbEval: BigNumber; dtor_platformMeasurements: Seq<Str> }
+export interface Verifier_TdxPolicyCtors { create_TdxPolicy(qeVendorId: Bytes, minTeeTcbSvn: Bytes, mrSeam: Bytes, tdAttributes: Bytes, xfam: Bytes, minTcbEval: BigNumber, platformMeasurements: Seq<Str>): Verifier_TdxPolicy }
+export interface Verifier_PolicyBlock { is_SevBlock: boolean; is_TdxBlock: boolean; dtor_sev: Verifier_SevPolicy; dtor_tdx: Verifier_TdxPolicy }
+export interface Verifier_PolicyBlockCtors { create_SevBlock(sev: Verifier_SevPolicy): Verifier_PolicyBlock; create_TdxBlock(tdx: Verifier_TdxPolicy): Verifier_PolicyBlock }
+export interface Verifier_Endorsements { dtor_measurements: Seq<[Str, Verifier_Measurement]>; dtor_machines: Seq<[Str, Str]>; dtor_policies: Seq<[Str, Verifier_PolicyBlock]> }
+export interface Verifier_EndorsementsCtors { create_Endorsements(measurements: Seq<[Str, Verifier_Measurement]>, machines: Seq<[Str, Str]>, policies: Seq<[Str, Verifier_PolicyBlock]>): Verifier_Endorsements }
+export interface Verifier_PlatformOut { dtor_artifact: Verifier_Artifact; dtor_endorsements: Verifier_Endorsements }
+export interface Verifier_PlatformOutCtors { create_PlatformOut(artifact: Verifier_Artifact, endorsements: Verifier_Endorsements): Verifier_PlatformOut }
+export interface Verifier_Prov { is_Release: boolean; is_ConfigProv: boolean; dtor_code: Verifier_CodeOut; dtor_platform: Verifier_PlatformOut; dtor_witnessed: Seq<BigNumber>; dtor_config: Verifier_ConfigOut; dtor_runtime: Verifier_RuntimeOut; dtor_containers: Seq<Bytes> }
+export interface Verifier_ProvCtors { create_Release(code: Verifier_CodeOut, platform: Verifier_PlatformOut, witnessed: Seq<BigNumber>): Verifier_Prov; create_ConfigProv(config: Verifier_ConfigOut, runtime: Verifier_RuntimeOut, containers: Seq<Bytes>, platform: Verifier_PlatformOut, witnessed: Seq<BigNumber>): Verifier_Prov }
+export interface Verifier_Product { is_Genoa: boolean; is_Turin: boolean }
+export interface Verifier_ProductCtors { create_Genoa(): Verifier_Product; create_Turin(): Verifier_Product }
+export interface Verifier_Tcb { dtor_fmc: BigNumber; dtor_bl: BigNumber; dtor_tee: BigNumber; dtor_snp: BigNumber; dtor_spl4: BigNumber; dtor_spl5: BigNumber; dtor_spl6: BigNumber; dtor_spl7: BigNumber; dtor_ucode: BigNumber }
+export interface Verifier_TcbCtors { create_Tcb(fmc: BigNumber, bl: BigNumber, tee: BigNumber, snp: BigNumber, spl4: BigNumber, spl5: BigNumber, spl6: BigNumber, spl7: BigNumber, ucode: BigNumber): Verifier_Tcb }
+export interface Verifier_Report { dtor_version: BigNumber; dtor_guestSvn: BigNumber; dtor_policy: BigNumber; dtor_familyId: Bytes; dtor_imageId: Bytes; dtor_vmpl: BigNumber; dtor_sigAlgo: BigNumber; dtor_currentTcb: BigNumber; dtor_platformInfo: BigNumber; dtor_signerInfo: BigNumber; dtor_reportData: Bytes; dtor_measurement: Bytes; dtor_hostData: Bytes; dtor_idKeyDigest: Bytes; dtor_authorKeyDigest: Bytes; dtor_reportedTcb: BigNumber; dtor_famId: BigNumber; dtor_modId: BigNumber; dtor_step: BigNumber; dtor_chipId: Bytes; dtor_committedTcb: BigNumber; dtor_currentBuild: BigNumber; dtor_currentMinor: BigNumber; dtor_currentMajor: BigNumber; dtor_committedBuild: BigNumber; dtor_committedMinor: BigNumber; dtor_committedMajor: BigNumber; dtor_launchTcb: BigNumber; dtor_launchMit: BigNumber; dtor_currentMit: BigNumber; dtor_r: BigNumber; dtor_s: BigNumber }
+export interface Verifier_ReportCtors { create_Report(version: BigNumber, guestSvn: BigNumber, policy: BigNumber, familyId: Bytes, imageId: Bytes, vmpl: BigNumber, sigAlgo: BigNumber, currentTcb: BigNumber, platformInfo: BigNumber, signerInfo: BigNumber, reportData: Bytes, measurement: Bytes, hostData: Bytes, idKeyDigest: Bytes, authorKeyDigest: Bytes, reportedTcb: BigNumber, famId: BigNumber, modId: BigNumber, step: BigNumber, chipId: Bytes, committedTcb: BigNumber, currentBuild: BigNumber, currentMinor: BigNumber, currentMajor: BigNumber, committedBuild: BigNumber, committedMinor: BigNumber, committedMajor: BigNumber, launchTcb: BigNumber, launchMit: BigNumber, currentMit: BigNumber, r: BigNumber, s: BigNumber): Verifier_Report }
+export interface Verifier_Tcbs { dtor_reported: Verifier_Tcb; dtor_current: Verifier_Tcb; dtor_committed: Verifier_Tcb; dtor_launch: Verifier_Tcb }
+export interface Verifier_TcbsCtors { create_Tcbs(reported: Verifier_Tcb, current: Verifier_Tcb, committed: Verifier_Tcb, launch: Verifier_Tcb): Verifier_Tcbs }
+export interface Verifier_Quote { dtor_report: Verifier_Report; dtor_product: Verifier_Product; dtor_tcbs: Verifier_Tcbs; dtor_vcekTcb: Verifier_Tcb; dtor_hwid: Bytes; dtor_deadline: BigNumber }
+export interface Verifier_QuoteCtors { create_Quote(report: Verifier_Report, product: Verifier_Product, tcbs: Verifier_Tcbs, vcekTcb: Verifier_Tcb, hwid: Bytes, deadline: BigNumber): Verifier_Quote }
+export interface Verifier_TdBody { dtor_teeTcbSvn: Bytes; dtor_mrSeam: Bytes; dtor_mrSignerSeam: Bytes; dtor_seamAttributes: Bytes; dtor_tdAttributes: Bytes; dtor_xfam: Bytes; dtor_mrTd: Bytes; dtor_mrConfigId: Bytes; dtor_mrOwner: Bytes; dtor_mrOwnerConfig: Bytes; dtor_rtmrs: Seq<Bytes>; dtor_reportData: Bytes }
+export interface Verifier_TdBodyCtors { create_TdBody(teeTcbSvn: Bytes, mrSeam: Bytes, mrSignerSeam: Bytes, seamAttributes: Bytes, tdAttributes: Bytes, xfam: Bytes, mrTd: Bytes, mrConfigId: Bytes, mrOwner: Bytes, mrOwnerConfig: Bytes, rtmrs: Seq<Bytes>, reportData: Bytes): Verifier_TdBody }
+export interface Verifier_QeReport { dtor_cpuSvn: Bytes; dtor_miscSelect: Bytes; dtor_attributes: Bytes; dtor_mrEnclave: Bytes; dtor_mrSigner: Bytes; dtor_isvProdId: BigNumber; dtor_isvSvn: BigNumber; dtor_reportData: Bytes }
+export interface Verifier_QeReportCtors { create_QeReport(cpuSvn: Bytes, miscSelect: Bytes, attributes: Bytes, mrEnclave: Bytes, mrSigner: Bytes, isvProdId: BigNumber, isvSvn: BigNumber, reportData: Bytes): Verifier_QeReport }
+export interface Verifier_TdxQuote { dtor_qeVendorId: Bytes; dtor_body: Verifier_TdBody; dtor_signature: Bytes; dtor_attestationKey: Bytes; dtor_qeReportBytes: Bytes; dtor_qeReport: Verifier_QeReport; dtor_qeReportSignature: Bytes; dtor_qeAuthData: Bytes; dtor_pckChain: Bytes }
+export interface Verifier_TdxQuoteCtors { create_TdxQuote(qeVendorId: Bytes, body: Verifier_TdBody, signature: Bytes, attestationKey: Bytes, qeReportBytes: Bytes, qeReport: Verifier_QeReport, qeReportSignature: Bytes, qeAuthData: Bytes, pckChain: Bytes): Verifier_TdxQuote }
+export interface Verifier_TdxAuth { dtor_quote: Verifier_TdxQuote; dtor_identity: Str; dtor_evalNumber: BigNumber; dtor_deadline: BigNumber }
+export interface Verifier_TdxAuthCtors { create_TdxAuth(quote: Verifier_TdxQuote, identity: Str, evalNumber: BigNumber, deadline: BigNumber): Verifier_TdxAuth }
+export interface Verifier_RuntimeRef { dtor_repo: Str; dtor_tag: Str; dtor_digest: Bytes }
+export interface Verifier_RuntimeRefCtors { create_RuntimeRef(repo: Str, tag: Str, digest: Bytes): Verifier_RuntimeRef }
+export interface Verifier_RuntimeOut { dtor_artifact: Verifier_Artifact; dtor_launch: Bytes; dtor_tdx: Seq<Bytes> }
+export interface Verifier_RuntimeOutCtors { create_RuntimeOut(artifact: Verifier_Artifact, launch: Bytes, tdx: Seq<Bytes>): Verifier_RuntimeOut }
+export interface Verifier_ConfigId { dtor_name: Str; dtor_digest: Bytes; dtor_endorsementRef: Str; dtor_signingKeyHint: Str; dtor_registryId: Str; dtor_approvalTime: BigNumber }
+export interface Verifier_ConfigIdCtors { create_ConfigId(name: Str, digest: Bytes, endorsementRef: Str, signingKeyHint: Str, registryId: Str, approvalTime: BigNumber): Verifier_ConfigId }
+export interface Verifier_ConfigOut { dtor_id: Verifier_ConfigId; dtor_config: Option<Bytes>; dtor_runtime: Verifier_RuntimeRef }
+export interface Verifier_ConfigOutCtors { create_ConfigOut(id: Verifier_ConfigId, config: Option<Bytes>, runtime: Verifier_RuntimeRef): Verifier_ConfigOut }
+export interface Verifier_Outcome { dtor_platform: Str; dtor_enclaveMeasurement: Seq<Bytes>; dtor_expectedMeasurement: Seq<Bytes>; dtor_codeMeasurement: Seq<Bytes>; dtor_items: Seq<Verifier_Item>; dtor_tlsKey: Bytes; dtor_hpkeKey: Bytes; dtor_expiry: BigNumber; dtor_now: BigNumber; dtor_code: Verifier_Artifact; dtor_config: Option<Verifier_ConfigId>; dtor_containers: Seq<Bytes> }
+export interface Verifier_OutcomeCtors { create_Outcome(platform: Str, enclaveMeasurement: Seq<Bytes>, expectedMeasurement: Seq<Bytes>, codeMeasurement: Seq<Bytes>, items: Seq<Verifier_Item>, tlsKey: Bytes, hpkeKey: Bytes, expiry: BigNumber, now: BigNumber, code: Verifier_Artifact, config: Option<Verifier_ConfigId>, containers: Seq<Bytes>): Verifier_Outcome }
+export interface VerifierModule {
+  __default: {
+    Verify(c: unknown, document: Bytes, nonce: Bytes, trust: Verifier_Trust, policy: Verifier_Policy, now: BigNumber): Promise<Result<Verifier_Outcome, Verifier_VerFault>>;
+    CheckEnvelope(c: unknown, raw: Bytes, nonce: Option<Bytes>): Promise<Verifier_Chk<Verifier_Env>>;
+    AuthenticateCode(c: unknown, doc: Verifier_Doc, pin: Verifier_Pin, root: Bytes): Promise<Verifier_Chk<Verifier_CodeOut>>;
+    AuthenticatePlatform(c: unknown, doc: Verifier_Doc, root: Bytes): Promise<Verifier_Chk<Verifier_PlatformOut>>;
+    AuthenticateProvenance(c: unknown, doc: Verifier_Doc, policy: Verifier_Policy, trust: Verifier_Trust, now: BigNumber): Promise<Verifier_Chk<Verifier_Prov>>;
+    AuthenticateSev(c: unknown, doc: Verifier_Doc, trust: Verifier_Trust, now: BigNumber): Promise<Verifier_Chk<Verifier_Quote>>;
+    AuthenticateTdx(c: unknown, doc: Verifier_Doc, trust: Verifier_Trust, now: BigNumber): Promise<Verifier_Chk<Verifier_TdxAuth>>;
+    CodeString(c: Verifier_VerCode): Str;
+    Codes: Seq<Verifier_VerCode>;
+    Layer(c: Verifier_VerCode): Str;
+    FaultString(f: Verifier_VerFault): Str;
+    ParsePin(s: Str): Verifier_Chk<Verifier_Pin>;
+    ParsePinOf(s: Str, project: boolean): Verifier_Chk<Verifier_Pin>;
+    Registers(q: Verifier_TdxQuote): Seq<Bytes>;
+    SevFormat: Str;
+    TdxFormat: Str;
+    DefaultKeys: Seq<Bytes>;
+  };
+  VerCode: Verifier_VerCodeCtors;
+  VerFault: Verifier_VerFaultCtors;
+  Chk: Verifier_ChkCtors;
+  Pin: Verifier_PinCtors;
+  Policy: Verifier_PolicyCtors;
+  Trust: Verifier_TrustCtors;
+  Item: Verifier_ItemCtors;
+  Entry: Verifier_EntryCtors;
+  Doc: Verifier_DocCtors;
+  Env: Verifier_EnvCtors;
+  Artifact: Verifier_ArtifactCtors;
+  Shape: Verifier_ShapeCtors;
+  CodeValues: Verifier_CodeValuesCtors;
+  CodeOut: Verifier_CodeOutCtors;
+  MShape: Verifier_MShapeCtors;
+  Measurement: Verifier_MeasurementCtors;
+  TcbSpec: Verifier_TcbSpecCtors;
+  GuestPolicy: Verifier_GuestPolicyCtors;
+  PlatformInfo: Verifier_PlatformInfoCtors;
+  SevPolicy: Verifier_SevPolicyCtors;
+  TdxPolicy: Verifier_TdxPolicyCtors;
+  PolicyBlock: Verifier_PolicyBlockCtors;
+  Endorsements: Verifier_EndorsementsCtors;
+  PlatformOut: Verifier_PlatformOutCtors;
+  Prov: Verifier_ProvCtors;
+  Product: Verifier_ProductCtors;
+  Tcb: Verifier_TcbCtors;
+  Report: Verifier_ReportCtors;
+  Tcbs: Verifier_TcbsCtors;
+  Quote: Verifier_QuoteCtors;
+  TdBody: Verifier_TdBodyCtors;
+  QeReport: Verifier_QeReportCtors;
+  TdxQuote: Verifier_TdxQuoteCtors;
+  TdxAuth: Verifier_TdxAuthCtors;
+  RuntimeRef: Verifier_RuntimeRefCtors;
+  RuntimeOut: Verifier_RuntimeOutCtors;
+  ConfigId: Verifier_ConfigIdCtors;
+  ConfigOut: Verifier_ConfigOutCtors;
+  Outcome: Verifier_OutcomeCtors;
+}
+/** The bundle's modules, as build/generate-events.sh exports them. */
+export interface Modules {
+  Std_Wrappers: Std_WrappersModule;
+  Kit_Bytes: Kit_BytesModule;
+  Kit_Hex: Kit_HexModule;
+  Kit_Hkdf: Kit_HkdfModule;
+  EHBP: EHBPModule;
+  EHBPEvents: EHBPEventsModule;
+  Sigstore: SigstoreModule;
+  Verifier: VerifierModule;
+}
+// bundle:end
+
+export const { EHBP, EHBPEvents, Sigstore, Verifier, Kit_Bytes, Kit_Hex, Kit_Hkdf, Std_Wrappers, _dafny } = gen as Modules & Runtime;
 export const core = EHBP.__default;
 export const ev = EHBPEvents.__default;
 export const kit = Kit_Bytes.__default;
@@ -157,8 +428,6 @@ export const { Option } = Std_Wrappers;
 export const { Token } = EHBP;
 export const { Event, SessionAction, Stream } = EHBPEvents;
 export const { Seq, Tuple } = _dafny;
-/** The core's integer: the bigint-backed BigNumber that build/patch-runtime.py inlines into the generated module; the port only converts it with int() and num(). */
-export interface BigNumber { toNumber(): number; toString(): string }
 const Big = (core.NonceLength as BigNumber).constructor as new (v: number | string) => BigNumber;
 
 export const EMPTY: Uint8Array = new Uint8Array(0);

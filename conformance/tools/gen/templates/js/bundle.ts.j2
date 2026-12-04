@@ -1,0 +1,23 @@
+{% for m in modules %}
+// {{ m.js }}
+{% for d in m.datatypes %}
+export interface {{ d.name }}{{ d.generic }} { {{ d.lines|join('; ') }} }
+export interface {{ d.name }}Ctors { {% for c in d.ctors %}create_{{ c.name }}{{ d.generic }}({{ c.params }}): {{ d.name }}{{ d.generic }}{{ '; ' if not loop.last }}{% endfor %} }
+{% endfor %}
+export interface {{ m.ts }} {
+  __default: {
+{% for f in m.members %}
+    {{ f.sig }};
+{% endfor %}
+  };
+{% for d in m.datatypes %}
+  {{ d.dafny }}: {{ d.name }}Ctors;
+{% endfor %}
+}
+{% endfor %}
+/** The bundle's modules, as build/generate-events.sh exports them. */
+export interface Modules {
+{% for m in modules %}
+  {{ m.js }}: {{ m.ts }};
+{% endfor %}
+}

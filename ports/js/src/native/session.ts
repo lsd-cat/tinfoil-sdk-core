@@ -1,4 +1,4 @@
-import { type BigNumber, type Bytes, type Datatype, type SessionStore, type Token as CoreToken, SessionAction, Token, _dafny, ev } from '../bundle.js';
+import { type BigNumber, type Bytes, type SessionStore, type Token as CoreToken, SessionAction, Token, _dafny, ev } from '../bundle.js';
 
 // session: one SessionStore value; every rule is SessionApply. JS is
 // single-threaded, so no lock is needed around it.
@@ -6,7 +6,7 @@ import { type BigNumber, type Bytes, type Datatype, type SessionStore, type Toke
 export class Session {
   private store: SessionStore = ev.NewSession;
 
-  private apply(a: Datatype): SessionStore {
+  private apply(a: SessionAction): SessionStore {
     return (this.store = ev.SessionApply(this.store, a));
   }
 

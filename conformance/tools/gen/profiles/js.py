@@ -5,6 +5,7 @@ casing = "camel"  # a core name as a member: parseConfig
 comment = "//"
 end_gap = ""
 files = dict(
+    bundle="ports/js/src/bundle.ts",
     core="ports/js/src/core.ts",
     errors="ports/js/src/errors.ts",
     protocol="ports/js/src/protocol.ts",

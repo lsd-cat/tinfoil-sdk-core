@@ -3,7 +3,7 @@
 
     gen.py [--check] [target ...]
 
-Targets: errors, core, ffi, all (the default).
+Targets: errors, core, ffi, bundle, all (the default).
 A target is one module of the `gen` package; the per-language spellings are
 `gen/profiles/<lang>.py` and the code templates `gen/templates/<lang>/`.
 Exit 1 on drift with --check, or on a target that cannot render."""
@@ -12,7 +12,7 @@ from __future__ import annotations
 import importlib
 import sys
 
-TARGETS = ["errors", "core", "ffi"]
+TARGETS = ["errors", "core", "ffi", "bundle"]
 
 
 def main(argv: list[str]) -> int:

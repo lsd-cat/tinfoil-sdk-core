@@ -2,7 +2,7 @@
 // fetch-shaped calls in, every exchange one native Http fed to the core's
 // Run, the terminal action back out as a Response. Every protocol decision
 // is the core's. The surface is docs/ports.md section 3 and nothing else.
-import { type Origin, type Result, type State, EHBP, EHBPEvents, EMPTY, Event, Option, Seq, Std_Wrappers, Token, _dafny, core, ev, int } from './bundle.js';
+import { type Fault, type Origin, type Result, type State, EHBP, EHBPEvents, EMPTY, Event, Option, Seq, Std_Wrappers, Token, _dafny, core, ev, int } from './bundle.js';
 import { Http, decrypted, headerPairs, headerSeq, prefixed } from './native/http.js';
 import { ehbpCrypto } from './native/crypto.js';
 import { Session } from './native/session.js';
@@ -61,7 +61,7 @@ export type ResolvedKeys = { config: Uint8Array } | { publicKey: Uint8Array };
 export type KeySource = ResolvedKeys | { discover: true };
 
 /** The parsed parts of a URL for MakeOrigin; a URL the platform cannot parse is InvalidInput. */
-function originOf(url: string, base?: string): Result<Origin> {
+function originOf(url: string, base?: string): Result<Origin, Fault> {
   let u: URL;
   try { u = new URL(url, base); } catch { return Std_Wrappers.Result.create_Failure(EHBP.Fault.create_Fault(EHBP.Code.create_InvalidInput(), Seq.UnicodeFromString(`invalid URL: ${url}`))); }
   return core.MakeOrigin(Seq.UnicodeFromString(u.protocol.slice(0, -1)), Seq.UnicodeFromString(u.hostname), u.port ? Option.create_Some(int(Number(u.port))) : Option.create_None(), Boolean(u.username || u.password));
