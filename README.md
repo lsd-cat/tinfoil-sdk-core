@@ -24,6 +24,35 @@ Start with [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). The same material is a si
 | `build/` | the generate scripts and the runtime patches |
 | `docs/` | the walkthrough, the design documents, the site builder |
 
+## The residue per language
+
+Everything a port writes by hand sits in `ports/<lang>/native/` plus one shim
+per core. The native files bind the four things a core cannot do itself:
+crypto, HTTP, the session store and the pump that drives the core. The core
+decides; the residue converts bytes and performs calls. Each crypto file
+carries a table of its methods and the core that uses them
+([docs/ports.md](docs/ports.md) section 1).
+
+| Port | EHBP crypto: X25519, HMAC-SHA-256, AES-256-GCM, random | Sigstore and verifier crypto: SHA-256/384, ECDSA P-256/P-384, Ed25519, RSA-PSS | HTTP | Native lines |
+| --- | --- | --- | --- | --- |
+| Go | `crypto/ecdh`, `crypto/hmac`, `crypto/aes` with `crypto/cipher`, `crypto/rand` | not ported yet | `net/http` | 827 (with the server glue) |
+| JavaScript | `@noble/curves` X25519; WebCrypto HMAC, AES-GCM, `getRandomValues` | WebCrypto, asynchronous; `@noble/curves` only for the digest-form artifact signature and as the Ed25519 fallback | `fetch` | 522 |
+| Python | `cryptography`: X25519, HMAC, AESGCM; `os.urandom` | not ported yet | `httpx` | 365 |
+| Rust | `x25519-dalek`, `hmac` with `sha2`, `aes-gcm`, `rand` OsRng | not ported yet | `reqwest` | 544 |
+| Kotlin | BouncyCastle X25519 and HMAC (Android API 21); JDK AES-GCM and `SecureRandom` | not ported yet | OkHttp | 382 |
+| Swift | CryptoKit `Curve25519`, `HMAC<SHA256>`, `AES.GCM`, `SystemRandomNumberGenerator` | not ported yet | `URLSession` | 382 |
+
+The session file is a lock around one `SessionStore` value; every change
+goes through the core's `SessionApply` (JavaScript needs no lock). The pump
+is the loop that feeds the core's actions to these three and returns the
+results. Swift reaches the core through the C ABI of `ports/rust/ffi`, so its
+pump calls these functions directly instead of through a trait object.
+
+The natives validate nothing the core can check: an all-zero X25519 output,
+a wrong key or nonce length and a malformed signature are refused by the core
+or by the primitive itself, and a native failure is an empty result the core
+rejects by length.
+
 ## Build
 
 Generated code is not committed. CI generates it on every push. Locally:

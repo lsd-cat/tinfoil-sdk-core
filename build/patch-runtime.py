@@ -413,6 +413,8 @@ SPREAD, UNSPREAD = "_dafny.Seq.of(...(", "_dafny.Seq.from(("
 
 
 def unspread(path: Path) -> None:
+    if not path.exists():  # generate.sh runs before the JS bundle exists
+        return
     text = path.read_text()
     if SPREAD not in text and UNSPREAD not in text:
         sys.exit(f"{path}: no array-to-seq conversion found; the Dafny backend changed, update build/patch-runtime.py")
@@ -432,6 +434,8 @@ TRAIT_CALL = re.compile(r"\(\w+\)\.(" + "|".join(TRAIT_METHODS) + r")\(")
 
 
 def asyncify(path: Path) -> None:
+    if not path.exists():  # generate.sh runs before the JS bundle exists
+        return
     lines = path.read_text().split("\n")
     # The __default class of each async module: (module, name) -> [first line, last line).
     members, module, start = {}, None, None
