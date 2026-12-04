@@ -69,11 +69,11 @@ kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 
 tasks.test { useJUnitPlatform() }
 
-// The golden-happy bench of src/test/kotlin/sh/tinfoil/ehbp/Bench.kt.
+// The golden-happy bench of src/test/kotlin/sh/tinfoil/ehbp/Bench.kt; -Pbench=sigstore for the Sigstore one.
 tasks.register<JavaExec>("bench") {
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("sh.tinfoil.ehbp.BenchKt")
-    args(providers.gradleProperty("rounds").getOrElse("5"))
+    args(providers.gradleProperty("rounds").getOrElse("5"), providers.gradleProperty("bench").getOrElse("verifier"))
 }
 
 // Reproducible archives: fixed entry timestamps and order, so two clean builds

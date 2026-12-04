@@ -42,6 +42,9 @@ def adapters(tree: Path, venv: Path, java_home: str | None):
     kt = tree / "conformance/adapters/kotlin/build/install/ehbp-adapter/bin/ehbp-adapter"
     if kt.exists() and (java_home or env.get("JAVA_HOME")):
         out["kotlin"] = ([str(kt)], env)
+    sw = tree / "conformance/adapters/swift/.build/release/ehbp-adapter"
+    if sw.exists():
+        out["swift"] = ([str(sw)], env)
     return out
 
 
@@ -76,9 +79,10 @@ def main() -> int:
     ap.add_argument("--echo-iterations", type=int, default=20)
     ap.add_argument("--out", default=None)
     ap.add_argument("--oracle-tree", default=None, help="build the oracle from another checkout")
+    ap.add_argument("--adapter", action="append", default=None, help="only these adapters (default: every built one)")
     args = ap.parse_args()
     tree = Path(args.tree).resolve()
-    adapters_ = adapters(tree, Path(args.venv), args.java_home)
+    adapters_ = {k: v for k, v in adapters(tree, Path(args.venv), args.java_home).items() if not args.adapter or k in args.adapter}
     proc, oracle = start_oracle(Path(args.oracle_tree).resolve() if args.oracle_tree else tree)
     try:
         rows = []

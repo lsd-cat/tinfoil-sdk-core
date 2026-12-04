@@ -32,22 +32,10 @@ class SigstoreTest {
     private val vectors = File("../../conformance/vectors/sigstore")
     private val fixtures = Json.parseToJsonElement(vectors.resolve("synthetic.json").readText()).jsonArray.map { it.jsonObject }.associateBy { it["id"]!!.jsonPrimitive.content }
 
-    /** The fixture's policy (the schema shape) as the shim's [SigstorePolicy]. */
-    private fun policy(p: JsonObject): SigstorePolicy {
-        fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.content
-        return SigstorePolicy(
-            tlogThreshold = p["tlog_threshold"]!!.jsonPrimitive.long, sctThreshold = p["sct_threshold"]!!.jsonPrimitive.long,
-            requireObserverTime = p["require_observer_time"]!!.jsonPrimitive.boolean, subjectSelector = p.str("subject_selector")!!,
-            identity = p["identity"]?.jsonObject?.let { i -> SigstoreIdentity(i.str("san_type")!!, i.str("issuer")!!, i.str("san"), i.str("san_pattern"), i["extensions"]!!.jsonArray.map { e -> e.jsonObject.str("oid")!! to e.jsonObject.str("value")!! }) },
-            keys = p["keys"]?.jsonArray?.map { k -> k.jsonObject.let { SigstoreTrustedKey(it.str("spki_hex"), it.str("algorithm"), it.str("certificate_der_hex"), it.str("hint")) } } ?: emptyList(),
-            now = p["now"]?.jsonPrimitive?.long,
-        )
-    }
-
     private fun inputs(id: String): Array<Any> {
         val i = fixtures[id]!!["inputs"]!!.jsonObject
         val root = vectors.resolve("roots/${i["trusted_root_ref"]!!.jsonPrimitive.content}.json").readBytes()
-        return arrayOf(Base64.getDecoder().decode(i["bundle_json"]!!.jsonPrimitive.content), root, policy(i["policy"]!!.jsonObject), SigstoreArtifact(digest = hex(i["digest_hex"]!!.jsonPrimitive.content)))
+        return arrayOf(Base64.getDecoder().decode(i["bundle_json"]!!.jsonPrimitive.content), root, fixturePolicy(i["policy"]!!.jsonObject), SigstoreArtifact(digest = hex(i["digest_hex"]!!.jsonPrimitive.content)))
     }
 
     private fun verify(id: String): SigstoreResult = inputs(id).let { (b, r, p, a) -> verifyBundle(b as ByteArray, r as ByteArray, p as SigstorePolicy, a as SigstoreArtifact) }
@@ -99,4 +87,16 @@ class SigstoreTest {
         assertTrue(verifyEd25519(spki, ByteArray(0), sig))
         assertFalse(verifyEd25519(spki, byteArrayOf(1), sig))
     }
+}
+
+/** The fixture's policy (the schema shape) as the shim's [SigstorePolicy]. */
+internal fun fixturePolicy(p: JsonObject): SigstorePolicy {
+    fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.content
+    return SigstorePolicy(
+        tlogThreshold = p["tlog_threshold"]!!.jsonPrimitive.long, sctThreshold = p["sct_threshold"]!!.jsonPrimitive.long,
+        requireObserverTime = p["require_observer_time"]!!.jsonPrimitive.boolean, subjectSelector = p.str("subject_selector")!!,
+        identity = p["identity"]?.jsonObject?.let { i -> SigstoreIdentity(i.str("san_type")!!, i.str("issuer")!!, i.str("san"), i.str("san_pattern"), i["extensions"]!!.jsonArray.map { e -> e.jsonObject.str("oid")!! to e.jsonObject.str("value")!! }) },
+        keys = p["keys"]?.jsonArray?.map { k -> k.jsonObject.let { SigstoreTrustedKey(it.str("spki_hex"), it.str("algorithm"), it.str("certificate_der_hex"), it.str("hint")) } } ?: emptyList(),
+        now = p["now"]?.jsonPrimitive?.long,
+    )
 }

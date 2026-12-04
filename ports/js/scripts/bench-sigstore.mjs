@@ -52,4 +52,5 @@ console.log(JSON.stringify({
   total_ms: +sorted.reduce((a, b) => a + b, 0).toFixed(1),
   median_ms: +median(sorted).toFixed(1), p90_ms: +sorted[Math.floor(sorted.length * 0.9)].toFixed(1),
   slowest: { id: slowest.id, ms: +slowest.ms.toFixed(1) },
+  per_fixture: Object.fromEntries(per.map((p) => [p.id, +p.ms.toFixed(2)])),
 }));

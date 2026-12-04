@@ -21,11 +21,15 @@ var vectors = filepath.Join("..", "..", "..", "conformance", "vectors", "sigstor
 type fixture struct {
 	ID     string `json:"id"`
 	Inputs struct {
-		BundleJSON     string `json:"bundle_json"`
-		TrustedRootRef string `json:"trusted_root_ref"`
-		DigestHex      string `json:"digest_hex"`
-		Policy         Policy `json:"policy"`
+		BundleJSON      string `json:"bundle_json"`
+		TrustedRootRef  string `json:"trusted_root_ref"`
+		TrustedRootJSON string `json:"trusted_root_json"`
+		DigestHex       string `json:"digest_hex"`
+		Policy          Policy `json:"policy"`
 	} `json:"inputs"`
+	Expect struct {
+		Outcome string `json:"outcome"`
+	} `json:"expect"`
 }
 
 func inputs(t *testing.T, id string) ([]byte, []byte, Policy, Artifact) {
@@ -52,6 +56,46 @@ func inputs(t *testing.T, id string) ([]byte, []byte, Policy, Artifact) {
 	}
 	t.Fatalf("no fixture %s", id)
 	return nil, nil, Policy{}, Artifact{}
+}
+
+// BenchmarkAccepting times VerifyWithRoot over every accepting fixture of the family, the root loaded
+// once per fixture; conformance/tools/bench_ports.py reads each sub-benchmark's ns/op.
+func BenchmarkAccepting(b *testing.B) {
+	for _, file := range []string{"synthetic.json", "tinfoil.json", "upstream.json"} {
+		raw, err := os.ReadFile(filepath.Join(vectors, file))
+		if err != nil {
+			b.Fatal(err)
+		}
+		var fixtures []fixture
+		if err := json.Unmarshal(raw, &fixtures); err != nil {
+			b.Fatal(err)
+		}
+		for _, f := range fixtures {
+			if f.Expect.Outcome != "ok" {
+				continue
+			}
+			root, err := base64.StdEncoding.DecodeString(f.Inputs.TrustedRootJSON)
+			if f.Inputs.TrustedRootRef != "" {
+				root, err = os.ReadFile(filepath.Join(vectors, "roots", f.Inputs.TrustedRootRef+".json"))
+			}
+			if err != nil {
+				b.Fatal(err)
+			}
+			loaded, err := LoadTrustedRoot(root)
+			if err != nil {
+				b.Fatal(f.ID, err)
+			}
+			bundle, _ := base64.StdEncoding.DecodeString(f.Inputs.BundleJSON)
+			digest, _ := hex.DecodeString(f.Inputs.DigestHex)
+			b.Run(f.ID, func(b *testing.B) {
+				for b.Loop() {
+					if _, err := VerifyWithRoot(bundle, loaded, f.Inputs.Policy, Artifact{Digest: digest}); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
+	}
 }
 
 func TestVerifyBundleAcceptsThePinnedCertificateFixture(t *testing.T) {
