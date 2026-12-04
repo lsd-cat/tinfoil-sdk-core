@@ -44,10 +44,11 @@ FIXTURE_DIR = ROOT / "conformance/vectors" / "conformance"
 # loaded through load_sigstore(): its cases become crypto-category fixtures of
 # the one operation sigstore_verify; the verifier family
 # (conformance/schema/verifier-fixture.schema.json) through load_verifier():
-# one operation verifier_stage. Both run on the JavaScript adapters only
-# (JS_RUNNERS), so every other adapter sees them as not applicable.
+# one operation verifier_stage. Both run on the adapters whose port carries
+# the two cores (CORE_RUNNERS: JavaScript and Python), so every other adapter
+# sees them as not applicable.
 FAMILIES = {"conformance": "conformance", "sigstore": "sigstore", "verifier": "verifier"}
-JS_RUNNERS = ["js", "js-chromium", "js-firefox"]
+CORE_RUNNERS = ["js", "js-chromium", "js-firefox", "python"]
 SIGSTORE_SCHEMA = ROOT / "conformance/schema/sigstore-fixture.schema.json"
 VERIFIER_SPEC = ROOT / "verifier/SPEC.md"
 NEEDS_CLOCK_NOW = 1768435200  # verifier/NOTES.md section 6: inside every synthetic window of the needs-clock cases
@@ -310,7 +311,7 @@ def load_sigstore(fixture):
         inputs["trusted_root_json"] = base64.b64encode(root.read_bytes()).decode()
     expect = {k: v for k, v in fixture["expect"].items() if k in ("outcome", "error_code")}
     return {"id": fixture["id"], "category": "crypto", "operation": "sigstore_verify", "inputs": inputs,
-            "expect": expect, "runners": fixture.get("runners", JS_RUNNERS)}
+            "expect": expect, "runners": fixture.get("runners", CORE_RUNNERS)}
 
 
 def load_verifier(fixture):
@@ -343,7 +344,7 @@ def load_verifier(fixture):
             expect["cause"] = exp["cause"]
     elif exp["tinfoil_code"] in VERIFIER_LAYER_OF:
         expect["error_layer"] = VERIFIER_LAYER_OF[exp["tinfoil_code"]]
-    return {"id": fixture["id"], "category": "crypto", "operation": "verifier_stage", "inputs": inputs, "expect": expect, "runners": JS_RUNNERS}
+    return {"id": fixture["id"], "category": "crypto", "operation": "verifier_stage", "inputs": inputs, "expect": expect, "runners": CORE_RUNNERS}
 
 
 def load_fixtures(family="conformance"):

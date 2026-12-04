@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Runs every Sigstore fixture (conformance/vectors/sigstore/*.json) through the Dafny
 core: sigstore/fixtures.dfy is translated to Python (cached under
-sigstore/fixtures-py, rebuilt when a source is newer), the Crypto trait is
-implemented here with `cryptography` (NOTES section 5: SHA-256/384, ECDSA over
-a digest, Ed25519 over the message), and RunFixture's outcome is compared with
-the fixture's expectation. Exit 1 on any divergence.
+sigstore/fixtures-py, rebuilt when a source is newer), the Crypto trait is the
+Python port's (ports/python/src/ehbp/native/crypto.py: `cryptography`, NOTES
+section 5), and RunFixture's outcome is compared with the fixture's
+expectation. Exit 1 on any divergence.
 
     conformance/.venv/bin/python conformance/tools/sigstore_run.py [--only id-substring] [-v]
 """
@@ -13,16 +13,10 @@ from __future__ import annotations
 import argparse
 import base64
 import collections
-import hashlib
 import json
 import subprocess
 import sys
 from pathlib import Path
-
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, ed25519
-from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "sigstore/fixtures-py"
@@ -50,44 +44,9 @@ def load():
 
 
 def make_crypto(_dafny, Sigstore):
-    def seq(b: bytes):
-        return _dafny.Seq(b)
-
-    class PyCrypto(Sigstore.Crypto):
-        def Sha256(self, b):
-            return seq(hashlib.sha256(bytes(b)).digest())
-
-        def Sha384(self, b):
-            return seq(hashlib.sha384(bytes(b)).digest())
-
-        def VerifyEcdsa(self, spki, digest, sig):
-            try:
-                key = serialization.load_der_public_key(bytes(spki))
-                if not isinstance(key, ec.EllipticCurvePublicKey):
-                    return False
-                h = {32: hashes.SHA256(), 48: hashes.SHA384()}[len(digest)]
-                key.verify(bytes(sig), bytes(digest), ec.ECDSA(Prehashed(h)))
-                return True
-            except (InvalidSignature, ValueError, KeyError, TypeError):
-                return False
-
-        def VerifyEcdsaSha256(self, spki, msg, sig):
-            return self.VerifyEcdsa(spki, hashlib.sha256(bytes(msg)).digest(), sig)
-
-        def VerifyEcdsaSha384(self, spki, msg, sig):
-            return self.VerifyEcdsa(spki, hashlib.sha384(bytes(msg)).digest(), sig)
-
-        def VerifyEd25519(self, spki, msg, sig):
-            try:
-                key = serialization.load_der_public_key(bytes(spki))
-                if not isinstance(key, ed25519.Ed25519PublicKey) or len(sig) != 64:
-                    return False
-                key.verify(bytes(sig), bytes(msg))
-                return True
-            except (InvalidSignature, ValueError, TypeError):
-                return False
-
-    return PyCrypto()
+    """The port's trait object (ports/python/src/ehbp/native/crypto.py): the same cryptography bindings the SDK ships."""
+    from ehbp.native.crypto import SigstoreCrypto
+    return SigstoreCrypto()
 
 
 def fixtures() -> list[dict]:
