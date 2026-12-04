@@ -23,7 +23,8 @@ from types import SimpleNamespace as _NS  # noqa: E402
 
 from gen import ffi as _model  # noqa: E402
 
-ffi_module = {"EHBP": "core", "EHBPEvents": "ev", "Std.Wrappers": "wrappers", "Kit.Hex": "hex"}  # Dafny module -> the alias lib.rs imports it under
+ffi_module = {"EHBP": "core", "EHBPEvents": "ev", "Std.Wrappers": "wrappers", "Kit.Hex": "hex", "Sigstore": "sigstore", "Verifier": "verifier"}  # Dafny module -> the alias lib.rs imports it under
+ffi_crypto = {"Sigstore": "cs", "Verifier": "cv"}  # the trait object `method` hands a core's method
 _ffi_prim_ty = {"bool": "bool", "int": "DafnyInt", "nat": "DafnyInt", "uint64": "u64", "string": "Sequence<DafnyChar>"}
 _ffi_prim_io = {"bool": "bool", "uint64": "u64", "string": "str", "int": "int", "nat": "int"}
 _ffi_prim_sample = {"bool": "true", "int": "DafnyInt::from(7i64)", "nat": "DafnyInt::from(7i64)", "uint64": "7u64", "string": 'string_of("héllo")'}
@@ -40,8 +41,8 @@ def ffi_name(t) -> str:
 
 
 def ffi_path(t) -> str:
-    name = t[1] if isinstance(t, tuple) else t
-    return f"{ffi_module[_model.module_of(t)]}::{name}"
+    d = _model.datatypes()[t[1] if isinstance(t, tuple) else t]
+    return f"{ffi_module[d.module]}::{d.name}"
 
 
 def ffi_ty(t, arc: bool = True) -> str:
@@ -133,12 +134,12 @@ def ffi_coder(t):
     return _NS(writer="\n".join(writer), reader="\n".join(reader), sample="\n".join(sample))
 
 
-def ffi_op(op) -> str:
-    """The body of one `call` arm: decode the arguments, call, encode the result."""
+def ffi_op(op, trait: bool = False) -> str:
+    """The body of one `call` (or, with `trait`, `method`) arm: decode the arguments, call, encode the result."""
     fn, module, args, res = op
     args = [_model.parse_type(t) for _, t in args]
     lines = [f"let a{k} = {ffi_dec(a)};" for k, a in enumerate(args)]
-    call = ", ".join(f"a{k}" if _model.resolve(a) in ("bool", "uint64") else f"&a{k}" for k, a in enumerate(args))
+    call = ", ".join([ffi_crypto[module]] if trait else []) + ", " * (trait and bool(args)) + ", ".join([f"a{k}" if _model.resolve(a) in ("bool", "uint64") else f"&a{k}" for k, a in enumerate(args)])
     lines.append(f"let out = {ffi_module[module]}::_default::{fn}({call});")
     return "\n".join(lines + ffi_enc("&out", _model.parse_type(res)))
 

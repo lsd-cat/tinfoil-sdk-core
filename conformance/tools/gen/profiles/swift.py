@@ -33,8 +33,25 @@ def _ind(lines: list[str]) -> list[str]:
     return [("    " + line) if line else line for line in lines]
 
 
+_KEYWORDS = {"any", "internal", "default", "public", "private", "static", "import", "init", "self", "in", "is", "as", "for", "if", "else", "repeat", "where", "true", "false", "nil"}
+
+
 def ffi_case(name: str) -> str:
+    """A constructor as a case: lowerCamel (OTHER_NAME -> otherName)."""
+    if name.isupper():
+        head, *tail = name.lower().split("_")
+        return head + "".join(p.capitalize() for p in tail)
     return name[0].lower() + name[1:]
+
+
+def _case_decl(name: str) -> str:
+    c = ffi_case(name)
+    return f"`{c}`" if c in _KEYWORDS else c
+
+
+def _pub(t) -> str:
+    """The Sigstore and verifier types are the shims' surface, so they are public."""
+    return "public " if _model.module_of(t) in _model.CORES else ""
 
 
 def ffi_name(t) -> str:
@@ -95,17 +112,19 @@ def ffi_decl(t) -> list[str]:
         return [f"typealias {t} = {ffi_ty(_model.aliases()[t])}"]
     if isinstance(t, tuple):
         return []  # Option<T> is T?, Result<T> is T or a throw
-    ctors = _model.target(t)
+    ctors, pub = _model.target(t), _pub(t)
     if len(ctors) == 1:
         (c, fields), = ctors
-        if c != t:
+        if c != _model.datatypes()[t].name:
             raise SystemExit(f"{t}'s one constructor is {c}; a struct needs the type's name")
-        return [f"struct {t} {{ let " + ", ".join(f"{f}: {ffi_ty(ft)}" for f, ft in fields) + " }"]
+        lets = f"{pub}let " + ", ".join(f"{f}: {ffi_ty(ft)}" for f, ft in fields)
+        init = f"; public init({', '.join(f'{f}: {ffi_ty(ft)}' for f, ft in fields)}) {{ {'; '.join(f'self.{f} = {f}' for f, _ in fields)} }}" if pub else ""
+        return [f"{pub}struct {t} {{ {lets}{init} }}"]
     if all(not fields for _, fields in ctors):
-        lines = _textwrap.wrap(", ".join(ffi_case(c) for c, _ in ctors), 100)
-        return [f"enum {t}: UInt8 {{", f"    case {lines[0]}", *["         " + line for line in lines[1:]], "}"]
-    cases = [f"    case {ffi_case(c)}" + (f"({', '.join(f'{f}: {ffi_ty(ft)}' for f, ft in fields)})" if fields else "") for c, fields in ctors]
-    return [f"enum {t} {{", *cases, "}"]
+        lines = _textwrap.wrap(", ".join(_case_decl(c) for c, _ in ctors), 100)
+        return [f"{pub}enum {t}: UInt8 {{", f"    case {lines[0]}", *["         " + line for line in lines[1:]], "}"]
+    cases = [f"    case {_case_decl(c)}" + (f"({', '.join(f'{f}: {ffi_ty(ft)}' for f, ft in fields)})" if fields else "") for c, fields in ctors]
+    return [f"{pub}enum {t} {{", *cases, "}"]
 
 
 def ffi_coder(t):
@@ -134,7 +153,7 @@ def ffi_coder(t):
             raise SystemExit("Result is Success(value) | Failure(error)")
         return _NS(decl=decl, writer="",
                    reader="\n".join([f"mutating func {name}() throws -> {ffi_ty(ok[0][1])} {{", "    switch u8() {", f"    case {tags['Success']}: return {ffi_dec(ok[0][1])}",
-                                     f"    case {tags['Failure']}: let e = {ffi_dec(err[0][1])}; throw error(e.code, e.message, nil)",
+                                     f"    case {tags['Failure']}: throw error({ffi_dec(err[0][1])})",
                                      '    default: preconditionFailure("core: bad Result tag")', "    }", "}"]))
     if len(ctors) == 1:
         (c, fields), = ctors

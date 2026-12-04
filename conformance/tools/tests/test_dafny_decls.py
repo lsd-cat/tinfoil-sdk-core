@@ -101,10 +101,10 @@ def test_real_core_parses():
 
 
 def test_every_op_exists_with_its_arity():
-    d = ffi.decls()
-    for name, module, args, _ in ffi.OPS:
-        f = d.functions[name]
-        assert (f.module, len(f.params)) == (module, len(args)), name
+    for name, module, args, _ in ffi.OPS + ffi.METHODS:
+        f = ffi.function(name, module)
+        trait = (name, module) in {(n, m) for n, m, _, _ in ffi.METHODS}  # a method's first parameter is the Crypto
+        assert (f.module, len(f.params)) == (module, len(args) + trait), name
 
 
 def test_an_op_with_the_wrong_arity_fails(monkeypatch):

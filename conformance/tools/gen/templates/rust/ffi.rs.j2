@@ -37,6 +37,24 @@ pub fn call(op: u32, input: &[u8]) -> Result<Option<Vec<u8>>, Bad> {
     Ok(Some(w.0))
 }
 
+/// The trait-taking methods of the Sigstore and verifier cores by op number (swift-ffi.md) over
+/// the two trait objects behind the callback: decoded arguments in, encoded result out; None for
+/// an unknown op.
+pub fn method(op: u32, input: &[u8], cs: &Object<dyn sigstore::Crypto>, cv: &Object<dyn verifier::Crypto>) -> Result<Option<Vec<u8>>, Bad> {
+    let mut r = Reader(input);
+    let mut w = Writer(Vec::new());
+    match op {
+{% for op in methods %}
+        {{ op.index }} => {
+            {{ op.body|indent(12) }}
+        }
+{% endfor %}
+        _ => return Ok(None),
+    }
+    r.done()?;
+    Ok(Some(w.0))
+}
+
 #[cfg(test)]
 mod generated {
     use super::*;

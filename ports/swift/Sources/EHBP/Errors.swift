@@ -66,3 +66,5 @@ func error(_ c: Code, _ message: String, _ cause: Error?) -> Error {
     case (nil, nil): return EHBPError.network(message)
     }
 }
+
+func error(_ f: Fault) -> Error { error(f.code, f.message, nil) }

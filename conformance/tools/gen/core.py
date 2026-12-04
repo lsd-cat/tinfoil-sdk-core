@@ -55,12 +55,12 @@ def member(lang: str, op: tuple) -> SimpleNamespace:
 def swift_op(op: tuple) -> SimpleNamespace:
     """One `Core` static func over the ABI: encode the arguments, call, decode the result."""
     S = profile("swift")
-    fn, _, args, res = op
+    fn, module, args, res = op
     t = ffi.parse_type(res)
     throws = isinstance(t, tuple) and t[0] == "app" and t[1] == "Result"
     enc = "; ".join(sum((S.ffi_enc(a, ffi.parse_type(at), "w") for a, at in args), []))
     return SimpleNamespace(
-        name=S.ffi_case(fn), throws=throws, ret=S.ffi_ty(t[2][0] if throws else t),
+        name=S.ffi_case((module if module in ffi.CORES else "") + fn), throws=throws, ret=S.ffi_ty(t[2][0] if throws else t),
         params=", ".join(f"_ {a}: {S.ffi_ty(ffi.parse_type(at))}" for a, at in args),
         setup="var w = Writer(); " + enc if enc else "let w = Writer()",
         result="try r." + S.ffi_name(t) + "()" if throws else S.ffi_dec(t, "r."),
@@ -70,7 +70,7 @@ def swift_op(op: tuple) -> SimpleNamespace:
 def render(lang: str) -> str:
     P = profile(lang)
     if lang == "swift":
-        body = template(lang, "core").render(ops=[swift_op(op) for op in ffi.OPS])
+        body = template(lang, "core").render(ops=[swift_op(op) for op in ffi.OPS], methods=[swift_op(op) for op in ffi.METHODS])
     else:
         body = template(lang, "core").render(members=[member(lang, op) for op in ACCESSOR])
     return markers.wrap(P.comment, "core", GEN, body.removesuffix("\n"), P.region_indent.get("core", ""), P.end_gap)

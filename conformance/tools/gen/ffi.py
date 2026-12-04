@@ -1,14 +1,15 @@
 """The coders of the C ABI between the Rust bundle of the core and the Swift
 SDK (docs/swift-ffi.md), rendered from the Dafny datatype
 declarations (`dafny_decls`) into the `ffi:begin`..`ffi:end` region of
-ports/rust/ffi/src/lib.rs (the Rust encoder and decoder, the `call` op table, a
-test that round-trips every constructor) and ports/swift/Sources/EHBP/Core.swift
-(the Swift types and their coders). What crosses the ABI is ROOTS plus the
-signatures in OPS; the closure over their field types gets a coder, in
-declaration order, and a type the coders cannot encode fails loudly. Every
-op must exist in the core with the listed arity. This module is the type
-model; the profiles' `ffi_*` helpers spell one language each, and
-`templates/<lang>/ffi.*.j2` is the file skeleton."""
+ports/rust/ffi/src/lib.rs (the Rust encoder and decoder, the `call` and
+`method` op tables, a test that round-trips every constructor) and
+ports/swift/Sources/EHBP/Core.swift (the Swift types and their coders). What
+crosses the ABI is ROOTS plus the signatures in OPS and METHODS; the closure
+over their field types gets a coder, in declaration order, and a type the
+coders cannot encode fails loudly. Every op must exist in the core with the
+listed arity. The Sigstore and verifier types carry the module as a prefix
+(CORES). This module is the type model; the profiles' `ffi_*` helpers spell
+one language each, and `templates/<lang>/ffi.*.j2` is the file skeleton."""
 from __future__ import annotations
 
 import sys
@@ -22,6 +23,10 @@ LANGS = ["rust", "swift"]
 PROFILE_KEYS = ["files", "ffi_ty", "ffi_name", "ffi_enc", "ffi_dec", "ffi_coder"]
 SOURCES = ["shared/std/Wrappers.dfy", "shared/std/BoundedInts.dfy", "shared/kit/Hex.dfy", "ehbp/core.dfy", "ehbp/events.dfy"]
 MODULES = ("Std.Wrappers", "Std.BoundedInts", "Kit.Hex", "EHBP", "EHBPEvents")  # the modules whose types cross the ABI, and the kit module with ops
+# The two verifier cores, parsed on their own (a name declared in two modules keeps both) and
+# keyed with the module as a prefix (SigstorePolicy, VerifierTrust), as the JS bundle spells
+# them; a bare name inside one resolves through the modules listed.
+CORES = {"Sigstore": ("Sigstore",), "Verifier": ("Verifier", "Sigstore")}
 
 # The pure helpers of ehbp_call, in op order: (Dafny function, module, named argument types, result type).
 OPS = [
@@ -38,9 +43,19 @@ OPS = [
     ("CodeString", "EHBP", [("code", "Code")], "string"),
     ("SessionApply", "EHBPEvents", [("store", "SessionStore"), ("action", "SessionAction")], "SessionStore"),
     ("NewSession", "EHBPEvents", [], "SessionStore"),
+    ("CodeString", "Sigstore", [("code", "SigstoreSigCode")], "string"),
+    ("CodeString", "Verifier", [("code", "VerifierVerCode")], "string"),
+    ("DefaultKeys", "Verifier", [], "seq<bytes>"),
 ]
-# What else crosses: ehbp_state_new's constructor arguments, Run's event and outcome, KeysOf's result.
-ROOTS = ["Origin", "bytes", "Token", "Event", "Option<Action>", "Option<(bytes, bytes)>"]
+# The trait-taking methods of the two cores, in op order of ehbp_method: (Dafny method, module, the
+# arguments after the Crypto one, result). The Crypto is the callback (swift-ffi.md).
+METHODS = [
+    ("Verify", "Sigstore", [("bundle", "bytes"), ("root", "bytes"), ("policy", "SigstorePolicy"), ("artifact", "SigstoreArtifactInput")], "Result<SigstoreVerified, SigstoreSigFault>"),
+    ("Verify", "Verifier", [("document", "bytes"), ("nonce", "bytes"), ("trust", "VerifierTrust"), ("policy", "VerifierPolicy"), ("now", "int")], "Result<VerifierOutcome, VerifierVerFault>"),
+]
+# What else crosses: ehbp_state_new's constructor arguments, Run's event and outcome, KeysOf's result,
+# the stage function's outcome (ehbp_verifier_stage).
+ROOTS = ["Origin", "bytes", "Token", "Event", "Option<Action>", "Option<(bytes, bytes)>", "Result<string, VerifierVerFault>"]
 
 PRIMITIVES = {"bool", "int", "nat", "uint64", "string"}
 BYTES = ("seq", "uint8")
@@ -48,15 +63,42 @@ parse_type = dafny_decls.parse_type
 
 
 @cache
+def cores() -> dict[str, dafny_decls.Decls]:
+    return {m: dafny_decls.parse_files([ROOT / f"{m.lower()}/core.dfy"], (m,)) for m in CORES}
+
+
+def key(module: str, name: str) -> str:
+    """The model's name of a bare type name seen from `module`: prefixed when a core declares it."""
+    return next((f"{m}{name}" for m in CORES.get(module, ()) if name in cores()[m].datatypes), name)
+
+
+def qualify(module: str, t):
+    if isinstance(t, str):
+        return key(module, t)
+    if t[0] == "app":
+        return ("app", key(module, t[1]), [qualify(module, x) for x in t[2]])
+    return (t[0], [qualify(module, x) for x in t[1]] if t[0] == "tuple" else qualify(module, t[1]))
+
+
+@cache
 def decls() -> dafny_decls.Decls:
     d = dafny_decls.parse_files([ROOT / rel for rel in SOURCES], MODULES)
-    for name, module, args, _ in OPS:
-        f = d.functions.get(name)
+    for module in CORES:
+        for name, dt in cores()[module].datatypes.items():
+            d.datatypes[key(module, name)] = dafny_decls.Datatype(module, name, dt.params, [(c, [(f, qualify(module, ft)) for f, ft in fs]) for c, fs in dt.ctors], dt.ghost)
+    for name, module, args, _ in OPS + METHODS:
+        f = (cores()[module] if module in CORES else d).functions.get(name)
         if f is None:
-            raise SystemExit(f"ffi: op {name} is not a function or const of {', '.join(MODULES)}")
-        if f.module != module or len(f.params) != len(args):
-            raise SystemExit(f"ffi: op {name} is {f.module}.{name}/{len(f.params)} in the core, listed as {module}.{name}/{len(args)}")
+            raise SystemExit(f"ffi: op {name} is not a function or const of {module}")
+        trait = (name, module) in {(n, m) for n, m, _, _ in METHODS}  # a method takes the Crypto first
+        if f.module != module or len(f.params) != len(args) + trait or (trait and not f.method):
+            raise SystemExit(f"ffi: op {name} is {f.module}.{name}/{len(f.params)} in the core, listed as {module}.{name}/{len(args) + trait}")
     return d
+
+
+def function(name: str, module: str) -> dafny_decls.Function | None:
+    """The core declaration behind an op of OPS or METHODS."""
+    return (cores()[module] if module in CORES else decls()).functions.get(name)
 
 
 def datatypes() -> dict[str, dafny_decls.Datatype]:
@@ -159,7 +201,7 @@ def coders() -> list:
     seen: list = []
     for t in ROOTS:
         collect(parse_type(t), seen)
-    for _, _, args, res in OPS:
+    for _, _, args, res in OPS + METHODS:
         for a in [t for _, t in args] + [res]:
             collect(parse_type(a), seen)
     order = list(aliases()) + list(datatypes())
@@ -198,6 +240,7 @@ def render(lang: str) -> str:
         aliases=[SimpleNamespace(name=t, ty=P.ffi_ty(aliases()[t])) for t in types if is_alias(t)],
         coders=[P.ffi_coder(t) for t in types],
         ops=[SimpleNamespace(index=i, body=P.ffi_op(op)) for i, op in enumerate(OPS)] if hasattr(P, "ffi_op") else [],
+        methods=[SimpleNamespace(index=i, body=P.ffi_op(op, trait=True)) for i, op in enumerate(METHODS)] if hasattr(P, "ffi_op") else [],
     )
     return body.removesuffix("\n")
 

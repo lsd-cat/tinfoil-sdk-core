@@ -1,9 +1,10 @@
 # The Swift SDK over the C ABI
 
 Swift has no Dafny backend. Its core is the Rust bundle of
-`ehbp/events.dfy` (`ports/rust/generated`, the same crate the Rust SDK
-links) behind a six-function C ABI in `ports/rust/ffi` (`ehbp-ffi`, cdylib and
-staticlib), packaged as `ports/swift/EHBPCore.xcframework` by `ports/swift/build-core.sh`.
+`build/program.dfy` (`ports/rust/generated`, the same crate the Rust SDK
+links: the EHBP client, the Sigstore core and the verifier core) behind a
+C ABI in `ports/rust/ffi` (`ehbp-ffi`, cdylib and staticlib), packaged as
+`ports/swift/EHBPCore.xcframework` by `ports/swift/build-core.sh`.
 The Swift native files (`ports/swift/Sources/EHBP/Native/`) have the layout of
 [ports.md](ports.md) section 1 and reach the core through `Core.swift`: the
 generated types and coders (`ffi` region), the hand-written `CoreState` whose
@@ -12,6 +13,11 @@ enum of op wrappers (`core` region) and the hand-written `CoreHelpers` the
 conformance adapter and the tests reach through `EHBPClient.core` (ports.md
 section 3). The three trait objects are one C callback (below), so Swift
 writes no loop and no dispatch: `Run` calls back for every trait method.
+The Sigstore and verifier cores cross the same way: their input and output
+datatypes are generated Swift types (public, the shims' surface), their
+`Verify` methods are `ehbp_method` over a second callback that is the
+cores' `Crypto` trait (`cryptoCallback` in `Native/Crypto.swift`), and
+`Sigstore.swift` and `Verifier.swift` are the entry points.
 
 ## Functions
 
@@ -24,6 +30,11 @@ writes no loop and no dispatch: `Run` calls back for every trait method.
 | `int32_t ehbp_self_check(callback, ctx, out, out_len)` | `SelfCheck` over the `Crypto` behind `callback` (`ctx` may be NULL: no other method is called): the encoded `seq<string>` of failed checks, empty on pass. |
 | `int32_t ehbp_call(op, in, len, out, out_len)` | One pure core function by op number (`OPS` in `conformance/tools/gen/ffi.py`), encoded arguments in, encoded result out. |
 | `void ehbp_free_buf(buf, len)` | Releases a buffer the core handed out. |
+| `int32_t ehbp_method(op, in, len, callback, ctx, out, out_len)` | One trait-taking method of the Sigstore or verifier core by op number (`METHODS` in `gen/ffi.py`: 0 `Sigstore.Verify(bundle, root, policy, artifact)`, 1 `Verifier.Verify(document, nonce, trust, policy, now)`) over the `Crypto` behind `callback` (the second tag table below; `ctx` may be NULL): the arguments encoded in order, the encoded `Result<Verified, SigFault>` or `Result<Outcome, VerFault>` out. |
+| `int32_t ehbp_sigstore_load_root(in, len, callback, ctx, root, out, out_len)` | `Sigstore.LoadRoot` over the trusted root bytes: `*root` is the opaque `EhbpRoot` and `out` the byte `0`, or `*root` is NULL and `out` is `1` then the encoded `SigFault`. |
+| `void ehbp_sigstore_root_free(root)` | Releases a root. |
+| `int32_t ehbp_sigstore_verify_with_root(root, in, len, callback, ctx, out, out_len)` | `Sigstore.VerifyWithRoot`: `in` is bytes bundle, `Policy`, `ArtifactInput`; `out` as op 0 of `ehbp_method`. |
+| `int32_t ehbp_verifier_stage(in, len, callback, ctx, out, out_len)` | One conformance stage over the verifier core (`RunStage` of `verifier/fixtures.dfy`, replayed by `ports/rust/src/stage.rs`, which the crate includes): `in` is string stage, bytes document, `Option<bytes>` nonce, string repo, bool project, `seq<string>` registryIds, `Trust`, int now; `out` the encoded `Result<string, VerFault>`, the facts as `name=value;...`. |
 
 Status: `0` ok, `1` malformed input, `2` unknown op, `-1` the core panicked
 or the callback failed (never unwound into the caller). Every buffer written
@@ -69,11 +80,30 @@ side is `callback` in `Native/Http.swift`, a `switch` over `Method`, the same ta
 The tags are the traits' methods in declaration order (`ehbp/events.dfy`,
 `Crypto`, `Http`, `Session`); the table is kept by hand on both sides.
 
+### The crypto callback (`ehbp_method`, `ehbp_sigstore_*`, `ehbp_verifier_stage`)
+
+The same `EhbpCallback` shape serves the Sigstore and verifier cores' one
+trait (`sigstore/core.dfy` `Crypto`, extended by `verifier/core.dfy`), in its
+own tag space; `ctx` is unused (NULL: the primitives carry no state). The
+Swift side is `cryptoCallback` in `Native/Crypto.swift`, a `switch` over
+`CryptoMethod`.
+
+| Tag | Method | Arguments | Result |
+| --- | --- | --- | --- |
+| 0 | `Sha256` | bytes | bytes |
+| 1 | `Sha384` | bytes | bytes |
+| 2 | `VerifyEcdsa` | bytes spki, bytes digest, bytes sig | bool |
+| 3 | `VerifyEd25519` | bytes spki, bytes msg, bytes sig | bool |
+| 4 | `VerifyEcdsaSha256` | bytes spki, bytes msg, bytes sig | bool |
+| 5 | `VerifyEcdsaSha384` | bytes spki, bytes msg, bytes sig | bool |
+| 6 | `VerifyRsaPssSha384` | bytes spki, bytes msg, bytes sig | bool |
+
 ## Encoding
 
 Big-endian, length-prefixed, no alignment. Both sides' coders are rendered
-from the Dafny datatype declarations of `ehbp/core.dfy`,
-`ehbp/events.dfy` and `shared/kit/Hex.dfy` by `python3 conformance/tools/gen.py ffi` into the
+from the Dafny datatype declarations of `ehbp/core.dfy`, `ehbp/events.dfy`,
+`shared/kit/Hex.dfy`, `sigstore/core.dfy` and `verifier/core.dfy` by
+`python3 conformance/tools/gen.py ffi` into the
 `ffi:begin`..`ffi:end` region of `ports/rust/ffi/src/lib.rs` and
 `ports/swift/Sources/EHBP/Core.swift`; `gen.py --check ffi` is the drift gate
 (`check.py generated` runs it). Nothing about a type's wire form is typed by
@@ -93,14 +123,21 @@ in lockstep. The rules the generator applies:
 | datatype, one constructor | no tag, the fields in declaration order (`Fault`, `Token`, `Origin`, `SessionStore`) |
 | type alias (`Headers`) | its target (`seq<(string, string)>`) |
 
-What crosses the ABI is `ROOTS` and the op signatures `OPS` in `gen/ffi.py`;
-the closure over their field types is what gets a coder, so a Dafny type the
-renderer cannot encode (a newtype other than `uint64`, a type in a position
-the Swift side has no value for) fails the generation loudly rather than
-silently. On the Swift side a multi-constructor datatype is an `enum` whose
-cases carry the Dafny field names as labels, a one-constructor datatype a
-`struct`, `Option<T>` is `T?`, and `Result<T, Fault>` decodes to `T` or throws the
-core's error (Swift never encodes one).
+What crosses the ABI is `ROOTS` and the op signatures `OPS` and `METHODS` in
+`gen/ffi.py`; the closure over their field types is what gets a coder, so a
+Dafny type the renderer cannot encode (a newtype other than `uint64`, a type
+in a position the Swift side has no value for) fails the generation loudly
+rather than silently. The two cores are parsed on their own (`CORES`) and
+their names carry the module as a prefix on both sides (`SigstorePolicy`,
+`VerifierTrust`; Rust coder `sigstore_policy`), since `Policy` is declared
+twice. On the Swift side a multi-constructor datatype is an `enum` whose
+cases carry the Dafny field names as labels (an all-caps constructor is
+lowerCamel: `OTHER_NAME` is `.otherName`; a Swift keyword is backticked), a
+one-constructor datatype a `struct`, `Option<T>` is `T?`, and `Result<T, E>`
+decodes to `T` or throws `error(E)`, the fault's error (`EHBPError`,
+`SigstoreError`, `VerifierError`; Swift never encodes one). The types of the
+two cores are `public` with a memberwise `init`: they are the inputs and
+outputs of `Sigstore.swift` and `Verifier.swift`.
 
 ### State constructors (`ehbp_state_new`)
 
@@ -121,7 +158,9 @@ The op number is the index into `OPS` in `gen/ffi.py`, which names the core
 function, its module, its argument types and its result type; the Rust `call`
 table is rendered from it (arguments decoded in order, the result encoded).
 The Swift `Core` wrappers in `Core.swift` are rendered by `gen.py core`
-(one per op of `OPS`) over the generated coders.
+(one per op of `OPS`, and one per method of `METHODS` over `ehbp_method` and
+`cryptoCallback`: `Core.sigstoreVerify`, `Core.verifierVerify`) over the
+generated coders.
 
 The generated Rust test round-trips every constructor of every type the ABI
 crosses (its sample list is rendered from the same parse, so a new constructor

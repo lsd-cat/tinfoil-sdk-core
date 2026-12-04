@@ -1,11 +1,13 @@
-//! C ABI over the verified EHBP event core (ehbp/events.dfy) for the
-//! Swift SDK: an opaque State, `Run` over a binary encoding of Event and
-//! Action with the three trait objects behind one C callback, and the pure
-//! helpers the API shim needs by op number. The encoding is documented in
-//! docs/swift-ffi.md; the coders of every type the ABI crosses and the op
-//! table are rendered from the Dafny datatype declarations by
-//! conformance/tools/gen_ffi.py (the `ffi:begin` region). Only the
-//! primitive coders, the callback bridge and the six entry points are by hand.
+//! C ABI over the verified cores (ehbp/events.dfy, sigstore/core.dfy,
+//! verifier/core.dfy) for the Swift SDK: an opaque State, `Run` over a binary
+//! encoding of Event and Action with the three trait objects behind one C
+//! callback, the pure helpers the API shim needs by op number, and the
+//! Sigstore and verifier methods over the crypto trait behind a callback of
+//! the same shape. The encoding is documented in docs/swift-ffi.md; the
+//! coders of every type the ABI crosses and the op tables are rendered from
+//! the Dafny datatype declarations by conformance/tools/gen_ffi.py (the
+//! `ffi:begin` region). Only the primitive coders, the callback bridge and
+//! the entry points are by hand; the stage runner is the Rust port's.
 
 use std::{ffi::c_void, sync::Arc};
 
@@ -13,9 +15,14 @@ use dafny_runtime::{DynAny, Object, UpcastObject, UpcastObjectFn};
 use ehbp_core::{
     EHBPEvents as ev,
     Kit::Hex as hex,
+    Sigstore as sigstore,
     Std::Wrappers as wrappers,
+    Verifier as verifier,
     EHBP::{self as core, string_of, DafnyChar, DafnyInt, Sequence},
 };
+
+#[path = "../../src/stage.rs"]
+mod stage;
 
 // ---------------------------------------------------------------------------
 // Primitive coders: big-endian, u32 length prefixes, no alignment.
@@ -140,6 +147,16 @@ impl Writer {
             }
         }
     }
+    fn option_sigstore_sig_code(&mut self, v: &wrappers::Option<Arc<sigstore::SigCode>>) {
+        let w = self;
+        match v {
+            wrappers::Option::None {} => w.u8(0),
+            wrappers::Option::Some { value } => {
+                w.u8(1);
+                w.sigstore_sig_code(value);
+            }
+        }
+    }
     fn option_int(&mut self, v: &wrappers::Option<DafnyInt>) {
         let w = self;
         match v {
@@ -180,6 +197,49 @@ impl Writer {
             }
         }
     }
+    fn option_sigstore_window(&mut self, v: &wrappers::Option<Arc<sigstore::Window>>) {
+        let w = self;
+        match v {
+            wrappers::Option::None {} => w.u8(0),
+            wrappers::Option::Some { value } => {
+                w.u8(1);
+                w.sigstore_window(value);
+            }
+        }
+    }
+    fn option_sigstore_instant(&mut self, v: &wrappers::Option<Arc<sigstore::Instant>>) {
+        let w = self;
+        match v {
+            wrappers::Option::None {} => w.u8(0),
+            wrappers::Option::Some { value } => {
+                w.u8(1);
+                w.sigstore_instant(value);
+            }
+        }
+    }
+    fn option_verifier_config_id(&mut self, v: &wrappers::Option<Arc<verifier::ConfigId>>) {
+        let w = self;
+        match v {
+            wrappers::Option::None {} => w.u8(0),
+            wrappers::Option::Some { value } => {
+                w.u8(1);
+                w.verifier_config_id(value);
+            }
+        }
+    }
+    fn result_string_verifier_ver_fault(&mut self, v: &wrappers::Result<Sequence<DafnyChar>, Arc<verifier::VerFault>>) {
+        let w = self;
+        match v {
+            wrappers::Result::Success { value } => {
+                w.u8(0);
+                w.str(value);
+            }
+            wrappers::Result::Failure { error } => {
+                w.u8(1);
+                w.verifier_ver_fault(error);
+            }
+        }
+    }
     fn result_bytes_fault(&mut self, v: &wrappers::Result<Sequence<u8>, Arc<core::Fault>>) {
         let w = self;
         match v {
@@ -216,6 +276,32 @@ impl Writer {
             wrappers::Result::Failure { error } => {
                 w.u8(1);
                 w.fault(error);
+            }
+        }
+    }
+    fn result_sigstore_verified_sigstore_sig_fault(&mut self, v: &wrappers::Result<Arc<sigstore::Verified>, Arc<sigstore::SigFault>>) {
+        let w = self;
+        match v {
+            wrappers::Result::Success { value } => {
+                w.u8(0);
+                w.sigstore_verified(value);
+            }
+            wrappers::Result::Failure { error } => {
+                w.u8(1);
+                w.sigstore_sig_fault(error);
+            }
+        }
+    }
+    fn result_verifier_outcome_verifier_ver_fault(&mut self, v: &wrappers::Result<Arc<verifier::Outcome>, Arc<verifier::VerFault>>) {
+        let w = self;
+        match v {
+            wrappers::Result::Success { value } => {
+                w.u8(0);
+                w.verifier_outcome(value);
+            }
+            wrappers::Result::Failure { error } => {
+                w.u8(1);
+                w.verifier_ver_fault(error);
             }
         }
     }
@@ -459,6 +545,388 @@ impl Writer {
             }
         }
     }
+    fn sigstore_sig_code(&mut self, v: &sigstore::SigCode) {
+        let w = self;
+        match v {
+            sigstore::SigCode::InvalidBundle {} => w.u8(0),
+            sigstore::SigCode::UnsupportedBundleVersion {} => w.u8(1),
+            sigstore::SigCode::InvalidTrustedRoot {} => w.u8(2),
+            sigstore::SigCode::InvalidPolicy {} => w.u8(3),
+            sigstore::SigCode::UnsupportedAlgorithm {} => w.u8(4),
+            sigstore::SigCode::CertificateInvalid {} => w.u8(5),
+            sigstore::SigCode::CertificateExpired {} => w.u8(6),
+            sigstore::SigCode::IdentityMismatch {} => w.u8(7),
+            sigstore::SigCode::KeyNotTrusted {} => w.u8(8),
+            sigstore::SigCode::KeyExpired {} => w.u8(9),
+            sigstore::SigCode::SctMissing {} => w.u8(10),
+            sigstore::SigCode::SctInvalid {} => w.u8(11),
+            sigstore::SigCode::SctDuplicateLog {} => w.u8(12),
+            sigstore::SigCode::LogNotTrusted {} => w.u8(13),
+            sigstore::SigCode::TlogEntryInvalid {} => w.u8(14),
+            sigstore::SigCode::CheckpointInvalid {} => w.u8(15),
+            sigstore::SigCode::InclusionProofInvalid {} => w.u8(16),
+            sigstore::SigCode::SetInvalid {} => w.u8(17),
+            sigstore::SigCode::TlogInsufficient {} => w.u8(18),
+            sigstore::SigCode::TimestampInvalid {} => w.u8(19),
+            sigstore::SigCode::NoObserverTime {} => w.u8(20),
+            sigstore::SigCode::TimeInFuture {} => w.u8(21),
+            sigstore::SigCode::PayloadTypeUnsupported {} => w.u8(22),
+            sigstore::SigCode::SignatureInvalid {} => w.u8(23),
+            sigstore::SigCode::InvalidStatement {} => w.u8(24),
+            sigstore::SigCode::DigestMismatch {} => w.u8(25),
+        }
+    }
+    fn sigstore_sig_fault(&mut self, v: &sigstore::SigFault) {
+        let w = self;
+        match v {
+            sigstore::SigFault::SigFault { code, message } => {
+                w.sigstore_sig_code(code);
+                w.str(message);
+            }
+        }
+    }
+    fn sigstore_instant(&mut self, v: &sigstore::Instant) {
+        let w = self;
+        match v {
+            sigstore::Instant::Instant { sec, nanos } => {
+                w.int(sec);
+                w.int(nanos);
+            }
+        }
+    }
+    fn sigstore_window(&mut self, v: &sigstore::Window) {
+        let w = self;
+        match v {
+            sigstore::Window::Window { start, end } => {
+                w.sigstore_instant(start);
+                w.option_sigstore_instant(end);
+            }
+        }
+    }
+    fn sigstore_san_type(&mut self, v: &sigstore::SanType) {
+        let w = self;
+        match v {
+            sigstore::SanType::URI {} => w.u8(0),
+            sigstore::SanType::EMAIL {} => w.u8(1),
+            sigstore::SanType::OTHER_NAME {} => w.u8(2),
+        }
+    }
+    fn sigstore_san(&mut self, v: &sigstore::San) {
+        let w = self;
+        match v {
+            sigstore::San::San { sanType, value } => {
+                w.sigstore_san_type(sanType);
+                w.str(value);
+            }
+        }
+    }
+    fn sigstore_artifact_input(&mut self, v: &sigstore::ArtifactInput) {
+        let w = self;
+        match v {
+            sigstore::ArtifactInput::ArtifactInput { data, digest } => {
+                w.option_bytes(data);
+                w.option_bytes(digest);
+            }
+        }
+    }
+    fn sigstore_san_spec(&mut self, v: &sigstore::SanSpec) {
+        let w = self;
+        match v {
+            sigstore::SanSpec::Exact { value } => {
+                w.u8(0);
+                w.str(value);
+            }
+            sigstore::SanSpec::Pat { pattern } => {
+                w.u8(1);
+                w.str(pattern);
+            }
+        }
+    }
+    fn sigstore_identity(&mut self, v: &sigstore::Identity) {
+        let w = self;
+        match v {
+            sigstore::Identity::Identity { san, sanType, issuer, extensions } => {
+                w.sigstore_san_spec(san);
+                w.sigstore_san_type(sanType);
+                w.str(issuer);
+                w.len(extensions.cardinality_usize());
+                for e in extensions.iter() {
+                    w.str(&e.0);
+                    w.str(&e.1);
+                }
+            }
+        }
+    }
+    fn sigstore_trusted_key(&mut self, v: &sigstore::TrustedKey) {
+        let w = self;
+        match v {
+            sigstore::TrustedKey::TrustedKey { spki, keyDetails, hint, validFor } => {
+                w.u8(0);
+                w.seq(spki);
+                w.str(keyDetails);
+                w.option_string(hint);
+                w.option_sigstore_window(validFor);
+            }
+            sigstore::TrustedKey::PinnedCert { der, hint, validFor } => {
+                w.u8(1);
+                w.seq(der);
+                w.option_string(hint);
+                w.option_sigstore_window(validFor);
+            }
+        }
+    }
+    fn sigstore_policy_kind(&mut self, v: &sigstore::PolicyKind) {
+        let w = self;
+        match v {
+            sigstore::PolicyKind::CertIdentity { id } => {
+                w.u8(0);
+                w.sigstore_identity(id);
+            }
+            sigstore::PolicyKind::KeySet { keys } => {
+                w.u8(1);
+                w.len(keys.cardinality_usize());
+                for e in keys.iter() {
+                    w.sigstore_trusted_key(&e);
+                }
+            }
+        }
+    }
+    fn sigstore_selector(&mut self, v: &sigstore::Selector) {
+        let w = self;
+        match v {
+            sigstore::Selector::Any {} => w.u8(0),
+            sigstore::Selector::First {} => w.u8(1),
+            sigstore::Selector::Named { name } => {
+                w.u8(2);
+                w.str(name);
+            }
+        }
+    }
+    fn sigstore_policy(&mut self, v: &sigstore::Policy) {
+        let w = self;
+        match v {
+            sigstore::Policy::Policy { kind, tlogThreshold, sctThreshold, selector, requireObserverTime, now } => {
+                w.sigstore_policy_kind(kind);
+                w.int(tlogThreshold);
+                w.int(sctThreshold);
+                w.sigstore_selector(selector);
+                w.bool(*requireObserverTime);
+                w.option_sigstore_instant(now);
+            }
+        }
+    }
+    fn sigstore_signer_out(&mut self, v: &sigstore::SignerOut) {
+        let w = self;
+        match v {
+            sigstore::SignerOut::IdentityOut { san, issuer, fulcio } => {
+                w.u8(0);
+                w.sigstore_san(san);
+                w.option_string(issuer);
+                w.len(fulcio.cardinality_usize());
+                for e in fulcio.iter() {
+                    w.str(&e.0);
+                    w.str(&e.1);
+                }
+            }
+            sigstore::SignerOut::KeyOut { hint } => {
+                w.u8(1);
+                w.str(hint);
+            }
+        }
+    }
+    fn sigstore_verified(&mut self, v: &sigstore::Verified) {
+        let w = self;
+        match v {
+            sigstore::Verified::Verified { signer, observerTimes, logs, ctlogs, statement } => {
+                w.sigstore_signer_out(signer);
+                w.len(observerTimes.cardinality_usize());
+                for e in observerTimes.iter() {
+                    w.sigstore_instant(&e);
+                }
+                w.int(logs);
+                w.int(ctlogs);
+                w.option_bytes(statement);
+            }
+        }
+    }
+    fn verifier_ver_code(&mut self, v: &verifier::VerCode) {
+        let w = self;
+        match v {
+            verifier::VerCode::EnvelopeInvalid {} => w.u8(0),
+            verifier::VerCode::EnvelopeUnsupportedFormat {} => w.u8(1),
+            verifier::VerCode::EnvelopeNonceMismatch {} => w.u8(2),
+            verifier::VerCode::EnvelopeHashMismatch {} => w.u8(3),
+            verifier::VerCode::EnvelopeReportDataMismatch {} => w.u8(4),
+            verifier::VerCode::EnvelopeKeyMissing {} => w.u8(5),
+            verifier::VerCode::EnvelopeKeyInvalid {} => w.u8(6),
+            verifier::VerCode::CollateralInvalid {} => w.u8(7),
+            verifier::VerCode::CollateralConflict {} => w.u8(8),
+            verifier::VerCode::ProvenanceCollateralMissing {} => w.u8(9),
+            verifier::VerCode::ProvenancePinMismatch {} => w.u8(10),
+            verifier::VerCode::ProvenanceBundle {} => w.u8(11),
+            verifier::VerCode::ProvenanceIdentity {} => w.u8(12),
+            verifier::VerCode::ProvenanceSubject {} => w.u8(13),
+            verifier::VerCode::ProvenanceStatement {} => w.u8(14),
+            verifier::VerCode::PolicyArtifactInvalid {} => w.u8(15),
+            verifier::VerCode::ProvenanceArtifactMismatch {} => w.u8(16),
+            verifier::VerCode::ProvenanceApproval {} => w.u8(17),
+            verifier::VerCode::ProvenanceTimestamp {} => w.u8(18),
+            verifier::VerCode::ProvenanceRegistryCertificate {} => w.u8(19),
+            verifier::VerCode::FreshnessMissing {} => w.u8(20),
+            verifier::VerCode::FreshnessFuture {} => w.u8(21),
+            verifier::VerCode::FreshnessStale {} => w.u8(22),
+            verifier::VerCode::QuoteCollateralMissing {} => w.u8(23),
+            verifier::VerCode::QuoteInvalid {} => w.u8(24),
+            verifier::VerCode::QuoteUnsupported {} => w.u8(25),
+            verifier::VerCode::QuoteCollateralInvalid {} => w.u8(26),
+            verifier::VerCode::QuoteChainInvalid {} => w.u8(27),
+            verifier::VerCode::QuoteCollateralExpired {} => w.u8(28),
+            verifier::VerCode::QuoteRevoked {} => w.u8(29),
+            verifier::VerCode::QuoteSignatureInvalid {} => w.u8(30),
+            verifier::VerCode::QuoteIdentityInvalid {} => w.u8(31),
+            verifier::VerCode::QuoteTcbStatus {} => w.u8(32),
+            verifier::VerCode::PolicyNotEndorsed {} => w.u8(33),
+            verifier::VerCode::PolicyPlatformMismatch {} => w.u8(34),
+            verifier::VerCode::PolicyUnresolved {} => w.u8(35),
+            verifier::VerCode::PolicyPinConflict {} => w.u8(36),
+            verifier::VerCode::PolicyReportDataMismatch {} => w.u8(37),
+            verifier::VerCode::PolicyMeasurementMismatch {} => w.u8(38),
+            verifier::VerCode::PolicyFieldMismatch {} => w.u8(39),
+            verifier::VerCode::PolicyFloor {} => w.u8(40),
+            verifier::VerCode::PolicySigner {} => w.u8(41),
+            verifier::VerCode::InvalidInput {} => w.u8(42),
+            verifier::VerCode::Internal {} => w.u8(43),
+        }
+    }
+    fn verifier_ver_fault(&mut self, v: &verifier::VerFault) {
+        let w = self;
+        match v {
+            verifier::VerFault::VerFault { code, message, cause } => {
+                w.verifier_ver_code(code);
+                w.str(message);
+                w.option_sigstore_sig_code(cause);
+            }
+        }
+    }
+    fn verifier_pin(&mut self, v: &verifier::Pin) {
+        let w = self;
+        match v {
+            verifier::Pin::Pin { repo, tag, digest, project } => {
+                w.str(repo);
+                w.option_string(tag);
+                w.option_bytes(digest);
+                w.bool(*project);
+            }
+        }
+    }
+    fn verifier_policy(&mut self, v: &verifier::Policy) {
+        let w = self;
+        match v {
+            verifier::Policy::Policy { pin, maxAge, pinnedLaunch, registryIds } => {
+                w.verifier_pin(pin);
+                w.int(maxAge);
+                w.option_bytes(pinnedLaunch);
+                w.len(registryIds.cardinality_usize());
+                for e in registryIds.iter() {
+                    w.str(&e);
+                }
+            }
+        }
+    }
+    fn verifier_trust(&mut self, v: &verifier::Trust) {
+        let w = self;
+        match v {
+            verifier::Trust::Trust { sigstoreRoot, amdChains, intelRootPem, configKeys, freshnessKeys, registryRoots } => {
+                w.seq(sigstoreRoot);
+                w.len(amdChains.cardinality_usize());
+                for e in amdChains.iter() {
+                    w.seq(&e);
+                }
+                w.seq(intelRootPem);
+                w.len(configKeys.cardinality_usize());
+                for e in configKeys.iter() {
+                    w.seq(&e);
+                }
+                w.len(freshnessKeys.cardinality_usize());
+                for e in freshnessKeys.iter() {
+                    w.seq(&e);
+                }
+                w.len(registryRoots.cardinality_usize());
+                for e in registryRoots.iter() {
+                    w.seq(&e);
+                }
+            }
+        }
+    }
+    fn verifier_item(&mut self, v: &verifier::Item) {
+        let w = self;
+        match v {
+            verifier::Item::Item { id, format, data } => {
+                w.str(id);
+                w.str(format);
+                w.str(data);
+            }
+        }
+    }
+    fn verifier_artifact(&mut self, v: &verifier::Artifact) {
+        let w = self;
+        match v {
+            verifier::Artifact::Artifact { repo, tag, commit, subjectName, digest } => {
+                w.str(repo);
+                w.str(tag);
+                w.str(commit);
+                w.str(subjectName);
+                w.seq(digest);
+            }
+        }
+    }
+    fn verifier_config_id(&mut self, v: &verifier::ConfigId) {
+        let w = self;
+        match v {
+            verifier::ConfigId::ConfigId { name, digest, endorsementRef, signingKeyHint, registryId, approvalTime } => {
+                w.str(name);
+                w.seq(digest);
+                w.str(endorsementRef);
+                w.str(signingKeyHint);
+                w.str(registryId);
+                w.int(approvalTime);
+            }
+        }
+    }
+    fn verifier_outcome(&mut self, v: &verifier::Outcome) {
+        let w = self;
+        match v {
+            verifier::Outcome::Outcome { platform, enclaveMeasurement, expectedMeasurement, codeMeasurement, items, tlsKey, hpkeKey, expiry, now, code, config, containers } => {
+                w.str(platform);
+                w.len(enclaveMeasurement.cardinality_usize());
+                for e in enclaveMeasurement.iter() {
+                    w.seq(&e);
+                }
+                w.len(expectedMeasurement.cardinality_usize());
+                for e in expectedMeasurement.iter() {
+                    w.seq(&e);
+                }
+                w.len(codeMeasurement.cardinality_usize());
+                for e in codeMeasurement.iter() {
+                    w.seq(&e);
+                }
+                w.len(items.cardinality_usize());
+                for e in items.iter() {
+                    w.verifier_item(&e);
+                }
+                w.seq(tlsKey);
+                w.seq(hpkeKey);
+                w.int(expiry);
+                w.int(now);
+                w.verifier_artifact(code);
+                w.option_verifier_config_id(config);
+                w.len(containers.cardinality_usize());
+                for e in containers.iter() {
+                    w.seq(&e);
+                }
+            }
+        }
+    }
 }
 
 #[allow(non_snake_case, dead_code)]
@@ -480,6 +948,14 @@ impl<'a> Reader<'a> {
         Ok(match r.u8()? {
             0 => wrappers::Option::None {},
             1 => wrappers::Option::Some { value: (r.seq()?, r.seq()?) },
+            _ => return Err(Bad),
+        })
+    }
+    fn option_sigstore_sig_code(&mut self) -> Result<wrappers::Option<Arc<sigstore::SigCode>>, Bad> {
+        let r = self;
+        Ok(match r.u8()? {
+            0 => wrappers::Option::None {},
+            1 => wrappers::Option::Some { value: Arc::new(r.sigstore_sig_code()?) },
             _ => return Err(Bad),
         })
     }
@@ -515,6 +991,38 @@ impl<'a> Reader<'a> {
             _ => return Err(Bad),
         })
     }
+    fn option_sigstore_window(&mut self) -> Result<wrappers::Option<Arc<sigstore::Window>>, Bad> {
+        let r = self;
+        Ok(match r.u8()? {
+            0 => wrappers::Option::None {},
+            1 => wrappers::Option::Some { value: Arc::new(r.sigstore_window()?) },
+            _ => return Err(Bad),
+        })
+    }
+    fn option_sigstore_instant(&mut self) -> Result<wrappers::Option<Arc<sigstore::Instant>>, Bad> {
+        let r = self;
+        Ok(match r.u8()? {
+            0 => wrappers::Option::None {},
+            1 => wrappers::Option::Some { value: Arc::new(r.sigstore_instant()?) },
+            _ => return Err(Bad),
+        })
+    }
+    fn option_verifier_config_id(&mut self) -> Result<wrappers::Option<Arc<verifier::ConfigId>>, Bad> {
+        let r = self;
+        Ok(match r.u8()? {
+            0 => wrappers::Option::None {},
+            1 => wrappers::Option::Some { value: Arc::new(r.verifier_config_id()?) },
+            _ => return Err(Bad),
+        })
+    }
+    fn result_string_verifier_ver_fault(&mut self) -> Result<wrappers::Result<Sequence<DafnyChar>, Arc<verifier::VerFault>>, Bad> {
+        let r = self;
+        Ok(match r.u8()? {
+            0 => wrappers::Result::Success { value: r.str()? },
+            1 => wrappers::Result::Failure { error: Arc::new(r.verifier_ver_fault()?) },
+            _ => return Err(Bad),
+        })
+    }
     fn result_bytes_fault(&mut self) -> Result<wrappers::Result<Sequence<u8>, Arc<core::Fault>>, Bad> {
         let r = self;
         Ok(match r.u8()? {
@@ -536,6 +1044,22 @@ impl<'a> Reader<'a> {
         Ok(match r.u8()? {
             0 => wrappers::Result::Success { value: Arc::new(r.token()?) },
             1 => wrappers::Result::Failure { error: Arc::new(r.fault()?) },
+            _ => return Err(Bad),
+        })
+    }
+    fn result_sigstore_verified_sigstore_sig_fault(&mut self) -> Result<wrappers::Result<Arc<sigstore::Verified>, Arc<sigstore::SigFault>>, Bad> {
+        let r = self;
+        Ok(match r.u8()? {
+            0 => wrappers::Result::Success { value: Arc::new(r.sigstore_verified()?) },
+            1 => wrappers::Result::Failure { error: Arc::new(r.sigstore_sig_fault()?) },
+            _ => return Err(Bad),
+        })
+    }
+    fn result_verifier_outcome_verifier_ver_fault(&mut self) -> Result<wrappers::Result<Arc<verifier::Outcome>, Arc<verifier::VerFault>>, Bad> {
+        let r = self;
+        Ok(match r.u8()? {
+            0 => wrappers::Result::Success { value: Arc::new(r.verifier_outcome()?) },
+            1 => wrappers::Result::Failure { error: Arc::new(r.verifier_ver_fault()?) },
             _ => return Err(Bad),
         })
     }
@@ -647,6 +1171,202 @@ impl<'a> Reader<'a> {
             _ => return Err(Bad),
         })
     }
+    fn sigstore_sig_code(&mut self) -> Result<sigstore::SigCode, Bad> {
+        let r = self;
+        Ok(match r.u8()? {
+            0 => sigstore::SigCode::InvalidBundle {},
+            1 => sigstore::SigCode::UnsupportedBundleVersion {},
+            2 => sigstore::SigCode::InvalidTrustedRoot {},
+            3 => sigstore::SigCode::InvalidPolicy {},
+            4 => sigstore::SigCode::UnsupportedAlgorithm {},
+            5 => sigstore::SigCode::CertificateInvalid {},
+            6 => sigstore::SigCode::CertificateExpired {},
+            7 => sigstore::SigCode::IdentityMismatch {},
+            8 => sigstore::SigCode::KeyNotTrusted {},
+            9 => sigstore::SigCode::KeyExpired {},
+            10 => sigstore::SigCode::SctMissing {},
+            11 => sigstore::SigCode::SctInvalid {},
+            12 => sigstore::SigCode::SctDuplicateLog {},
+            13 => sigstore::SigCode::LogNotTrusted {},
+            14 => sigstore::SigCode::TlogEntryInvalid {},
+            15 => sigstore::SigCode::CheckpointInvalid {},
+            16 => sigstore::SigCode::InclusionProofInvalid {},
+            17 => sigstore::SigCode::SetInvalid {},
+            18 => sigstore::SigCode::TlogInsufficient {},
+            19 => sigstore::SigCode::TimestampInvalid {},
+            20 => sigstore::SigCode::NoObserverTime {},
+            21 => sigstore::SigCode::TimeInFuture {},
+            22 => sigstore::SigCode::PayloadTypeUnsupported {},
+            23 => sigstore::SigCode::SignatureInvalid {},
+            24 => sigstore::SigCode::InvalidStatement {},
+            25 => sigstore::SigCode::DigestMismatch {},
+            _ => return Err(Bad),
+        })
+    }
+    fn sigstore_sig_fault(&mut self) -> Result<sigstore::SigFault, Bad> {
+        let r = self;
+        Ok(sigstore::SigFault::SigFault { code: Arc::new(r.sigstore_sig_code()?), message: r.str()? })
+    }
+    fn sigstore_instant(&mut self) -> Result<sigstore::Instant, Bad> {
+        let r = self;
+        Ok(sigstore::Instant::Instant { sec: r.int()?, nanos: r.int()? })
+    }
+    fn sigstore_window(&mut self) -> Result<sigstore::Window, Bad> {
+        let r = self;
+        Ok(sigstore::Window::Window { start: Arc::new(r.sigstore_instant()?), end: Arc::new(r.option_sigstore_instant()?) })
+    }
+    fn sigstore_san_type(&mut self) -> Result<sigstore::SanType, Bad> {
+        let r = self;
+        Ok(match r.u8()? {
+            0 => sigstore::SanType::URI {},
+            1 => sigstore::SanType::EMAIL {},
+            2 => sigstore::SanType::OTHER_NAME {},
+            _ => return Err(Bad),
+        })
+    }
+    fn sigstore_san(&mut self) -> Result<sigstore::San, Bad> {
+        let r = self;
+        Ok(sigstore::San::San { sanType: Arc::new(r.sigstore_san_type()?), value: r.str()? })
+    }
+    fn sigstore_artifact_input(&mut self) -> Result<sigstore::ArtifactInput, Bad> {
+        let r = self;
+        Ok(sigstore::ArtifactInput::ArtifactInput { data: Arc::new(r.option_bytes()?), digest: Arc::new(r.option_bytes()?) })
+    }
+    fn sigstore_san_spec(&mut self) -> Result<sigstore::SanSpec, Bad> {
+        let r = self;
+        Ok(match r.u8()? {
+            0 => sigstore::SanSpec::Exact { value: r.str()? },
+            1 => sigstore::SanSpec::Pat { pattern: r.str()? },
+            _ => return Err(Bad),
+        })
+    }
+    fn sigstore_identity(&mut self) -> Result<sigstore::Identity, Bad> {
+        let r = self;
+        Ok(sigstore::Identity::Identity { san: Arc::new(r.sigstore_san_spec()?), sanType: Arc::new(r.sigstore_san_type()?), issuer: r.str()?, extensions: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push((r.str()?, r.str()?)); } Sequence::from_array_owned(v) } })
+    }
+    fn sigstore_trusted_key(&mut self) -> Result<sigstore::TrustedKey, Bad> {
+        let r = self;
+        Ok(match r.u8()? {
+            0 => sigstore::TrustedKey::TrustedKey { spki: r.seq()?, keyDetails: r.str()?, hint: Arc::new(r.option_string()?), validFor: Arc::new(r.option_sigstore_window()?) },
+            1 => sigstore::TrustedKey::PinnedCert { der: r.seq()?, hint: Arc::new(r.option_string()?), validFor: Arc::new(r.option_sigstore_window()?) },
+            _ => return Err(Bad),
+        })
+    }
+    fn sigstore_policy_kind(&mut self) -> Result<sigstore::PolicyKind, Bad> {
+        let r = self;
+        Ok(match r.u8()? {
+            0 => sigstore::PolicyKind::CertIdentity { id: Arc::new(r.sigstore_identity()?) },
+            1 => sigstore::PolicyKind::KeySet { keys: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(Arc::new(r.sigstore_trusted_key()?)); } Sequence::from_array_owned(v) } },
+            _ => return Err(Bad),
+        })
+    }
+    fn sigstore_selector(&mut self) -> Result<sigstore::Selector, Bad> {
+        let r = self;
+        Ok(match r.u8()? {
+            0 => sigstore::Selector::Any {},
+            1 => sigstore::Selector::First {},
+            2 => sigstore::Selector::Named { name: r.str()? },
+            _ => return Err(Bad),
+        })
+    }
+    fn sigstore_policy(&mut self) -> Result<sigstore::Policy, Bad> {
+        let r = self;
+        Ok(sigstore::Policy::Policy { kind: Arc::new(r.sigstore_policy_kind()?), tlogThreshold: r.int()?, sctThreshold: r.int()?, selector: Arc::new(r.sigstore_selector()?), requireObserverTime: r.bool()?, now: Arc::new(r.option_sigstore_instant()?) })
+    }
+    fn sigstore_signer_out(&mut self) -> Result<sigstore::SignerOut, Bad> {
+        let r = self;
+        Ok(match r.u8()? {
+            0 => sigstore::SignerOut::IdentityOut { san: Arc::new(r.sigstore_san()?), issuer: Arc::new(r.option_string()?), fulcio: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push((r.str()?, r.str()?)); } Sequence::from_array_owned(v) } },
+            1 => sigstore::SignerOut::KeyOut { hint: r.str()? },
+            _ => return Err(Bad),
+        })
+    }
+    fn sigstore_verified(&mut self) -> Result<sigstore::Verified, Bad> {
+        let r = self;
+        Ok(sigstore::Verified::Verified { signer: Arc::new(r.sigstore_signer_out()?), observerTimes: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(Arc::new(r.sigstore_instant()?)); } Sequence::from_array_owned(v) }, logs: r.int()?, ctlogs: r.int()?, statement: Arc::new(r.option_bytes()?) })
+    }
+    fn verifier_ver_code(&mut self) -> Result<verifier::VerCode, Bad> {
+        let r = self;
+        Ok(match r.u8()? {
+            0 => verifier::VerCode::EnvelopeInvalid {},
+            1 => verifier::VerCode::EnvelopeUnsupportedFormat {},
+            2 => verifier::VerCode::EnvelopeNonceMismatch {},
+            3 => verifier::VerCode::EnvelopeHashMismatch {},
+            4 => verifier::VerCode::EnvelopeReportDataMismatch {},
+            5 => verifier::VerCode::EnvelopeKeyMissing {},
+            6 => verifier::VerCode::EnvelopeKeyInvalid {},
+            7 => verifier::VerCode::CollateralInvalid {},
+            8 => verifier::VerCode::CollateralConflict {},
+            9 => verifier::VerCode::ProvenanceCollateralMissing {},
+            10 => verifier::VerCode::ProvenancePinMismatch {},
+            11 => verifier::VerCode::ProvenanceBundle {},
+            12 => verifier::VerCode::ProvenanceIdentity {},
+            13 => verifier::VerCode::ProvenanceSubject {},
+            14 => verifier::VerCode::ProvenanceStatement {},
+            15 => verifier::VerCode::PolicyArtifactInvalid {},
+            16 => verifier::VerCode::ProvenanceArtifactMismatch {},
+            17 => verifier::VerCode::ProvenanceApproval {},
+            18 => verifier::VerCode::ProvenanceTimestamp {},
+            19 => verifier::VerCode::ProvenanceRegistryCertificate {},
+            20 => verifier::VerCode::FreshnessMissing {},
+            21 => verifier::VerCode::FreshnessFuture {},
+            22 => verifier::VerCode::FreshnessStale {},
+            23 => verifier::VerCode::QuoteCollateralMissing {},
+            24 => verifier::VerCode::QuoteInvalid {},
+            25 => verifier::VerCode::QuoteUnsupported {},
+            26 => verifier::VerCode::QuoteCollateralInvalid {},
+            27 => verifier::VerCode::QuoteChainInvalid {},
+            28 => verifier::VerCode::QuoteCollateralExpired {},
+            29 => verifier::VerCode::QuoteRevoked {},
+            30 => verifier::VerCode::QuoteSignatureInvalid {},
+            31 => verifier::VerCode::QuoteIdentityInvalid {},
+            32 => verifier::VerCode::QuoteTcbStatus {},
+            33 => verifier::VerCode::PolicyNotEndorsed {},
+            34 => verifier::VerCode::PolicyPlatformMismatch {},
+            35 => verifier::VerCode::PolicyUnresolved {},
+            36 => verifier::VerCode::PolicyPinConflict {},
+            37 => verifier::VerCode::PolicyReportDataMismatch {},
+            38 => verifier::VerCode::PolicyMeasurementMismatch {},
+            39 => verifier::VerCode::PolicyFieldMismatch {},
+            40 => verifier::VerCode::PolicyFloor {},
+            41 => verifier::VerCode::PolicySigner {},
+            42 => verifier::VerCode::InvalidInput {},
+            43 => verifier::VerCode::Internal {},
+            _ => return Err(Bad),
+        })
+    }
+    fn verifier_ver_fault(&mut self) -> Result<verifier::VerFault, Bad> {
+        let r = self;
+        Ok(verifier::VerFault::VerFault { code: Arc::new(r.verifier_ver_code()?), message: r.str()?, cause: Arc::new(r.option_sigstore_sig_code()?) })
+    }
+    fn verifier_pin(&mut self) -> Result<verifier::Pin, Bad> {
+        let r = self;
+        Ok(verifier::Pin::Pin { repo: r.str()?, tag: Arc::new(r.option_string()?), digest: Arc::new(r.option_bytes()?), project: r.bool()? })
+    }
+    fn verifier_policy(&mut self) -> Result<verifier::Policy, Bad> {
+        let r = self;
+        Ok(verifier::Policy::Policy { pin: Arc::new(r.verifier_pin()?), maxAge: r.int()?, pinnedLaunch: Arc::new(r.option_bytes()?), registryIds: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(r.str()?); } Sequence::from_array_owned(v) } })
+    }
+    fn verifier_trust(&mut self) -> Result<verifier::Trust, Bad> {
+        let r = self;
+        Ok(verifier::Trust::Trust { sigstoreRoot: r.seq()?, amdChains: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(r.seq()?); } Sequence::from_array_owned(v) }, intelRootPem: r.seq()?, configKeys: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(r.seq()?); } Sequence::from_array_owned(v) }, freshnessKeys: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(r.seq()?); } Sequence::from_array_owned(v) }, registryRoots: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(r.seq()?); } Sequence::from_array_owned(v) } })
+    }
+    fn verifier_item(&mut self) -> Result<verifier::Item, Bad> {
+        let r = self;
+        Ok(verifier::Item::Item { id: r.str()?, format: r.str()?, data: r.str()? })
+    }
+    fn verifier_artifact(&mut self) -> Result<verifier::Artifact, Bad> {
+        let r = self;
+        Ok(verifier::Artifact::Artifact { repo: r.str()?, tag: r.str()?, commit: r.str()?, subjectName: r.str()?, digest: r.seq()? })
+    }
+    fn verifier_config_id(&mut self) -> Result<verifier::ConfigId, Bad> {
+        let r = self;
+        Ok(verifier::ConfigId::ConfigId { name: r.str()?, digest: r.seq()?, endorsementRef: r.str()?, signingKeyHint: r.str()?, registryId: r.str()?, approvalTime: r.int()? })
+    }
+    fn verifier_outcome(&mut self) -> Result<verifier::Outcome, Bad> {
+        let r = self;
+        Ok(verifier::Outcome::Outcome { platform: r.str()?, enclaveMeasurement: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(r.seq()?); } Sequence::from_array_owned(v) }, expectedMeasurement: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(r.seq()?); } Sequence::from_array_owned(v) }, codeMeasurement: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(r.seq()?); } Sequence::from_array_owned(v) }, items: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(Arc::new(r.verifier_item()?)); } Sequence::from_array_owned(v) }, tlsKey: r.seq()?, hpkeKey: r.seq()?, expiry: r.int()?, now: r.int()?, code: Arc::new(r.verifier_artifact()?), config: Arc::new(r.option_verifier_config_id()?), containers: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(r.seq()?); } Sequence::from_array_owned(v) } })
+    }
 }
 
 /// The pure helpers by op number (swift-ffi.md): decoded arguments in, encoded result out;
@@ -727,6 +1447,53 @@ pub fn call(op: u32, input: &[u8]) -> Result<Option<Vec<u8>>, Bad> {
             let out = ev::_default::NewSession();
             w.session_store(&out);
         }
+        13 => {
+            let a0 = Arc::new(r.sigstore_sig_code()?);
+            let out = sigstore::_default::CodeString(&a0);
+            w.str(&out);
+        }
+        14 => {
+            let a0 = Arc::new(r.verifier_ver_code()?);
+            let out = verifier::_default::CodeString(&a0);
+            w.str(&out);
+        }
+        15 => {
+            let out = verifier::_default::DefaultKeys();
+            w.len(out.cardinality_usize());
+            for e in out.iter() {
+                w.seq(&e);
+            }
+        }
+        _ => return Ok(None),
+    }
+    r.done()?;
+    Ok(Some(w.0))
+}
+
+/// The trait-taking methods of the Sigstore and verifier cores by op number (swift-ffi.md) over
+/// the two trait objects behind the callback: decoded arguments in, encoded result out; None for
+/// an unknown op.
+pub fn method(op: u32, input: &[u8], cs: &Object<dyn sigstore::Crypto>, cv: &Object<dyn verifier::Crypto>) -> Result<Option<Vec<u8>>, Bad> {
+    let mut r = Reader(input);
+    let mut w = Writer(Vec::new());
+    match op {
+        0 => {
+            let a0 = r.seq()?;
+            let a1 = r.seq()?;
+            let a2 = Arc::new(r.sigstore_policy()?);
+            let a3 = Arc::new(r.sigstore_artifact_input()?);
+            let out = sigstore::_default::Verify(cs, &a0, &a1, &a2, &a3);
+            w.result_sigstore_verified_sigstore_sig_fault(&out);
+        }
+        1 => {
+            let a0 = r.seq()?;
+            let a1 = r.seq()?;
+            let a2 = Arc::new(r.verifier_trust()?);
+            let a3 = Arc::new(r.verifier_policy()?);
+            let a4 = r.int()?;
+            let out = verifier::_default::Verify(cv, &a0, &a1, &a2, &a3, &a4);
+            w.result_verifier_outcome_verifier_ver_fault(&out);
+        }
         _ => return Ok(None),
     }
     r.done()?;
@@ -747,6 +1514,12 @@ mod generated {
         vec![
             wrappers::Option::None {},
             wrappers::Option::Some { value: (Sequence::from_array_owned(vec![1u8, 2, 3]), Sequence::from_array_owned(vec![1u8, 2, 3])) },
+        ]
+    }
+    fn sample_option_sigstore_sig_code() -> Vec<wrappers::Option<Arc<sigstore::SigCode>>> {
+        vec![
+            wrappers::Option::None {},
+            wrappers::Option::Some { value: Arc::new(sample_sigstore_sig_code().pop().unwrap()) },
         ]
     }
     fn sample_option_int() -> Vec<wrappers::Option<DafnyInt>> {
@@ -773,6 +1546,30 @@ mod generated {
             wrappers::Option::Some { value: Arc::new(sample_token().pop().unwrap()) },
         ]
     }
+    fn sample_option_sigstore_window() -> Vec<wrappers::Option<Arc<sigstore::Window>>> {
+        vec![
+            wrappers::Option::None {},
+            wrappers::Option::Some { value: Arc::new(sample_sigstore_window().pop().unwrap()) },
+        ]
+    }
+    fn sample_option_sigstore_instant() -> Vec<wrappers::Option<Arc<sigstore::Instant>>> {
+        vec![
+            wrappers::Option::None {},
+            wrappers::Option::Some { value: Arc::new(sample_sigstore_instant().pop().unwrap()) },
+        ]
+    }
+    fn sample_option_verifier_config_id() -> Vec<wrappers::Option<Arc<verifier::ConfigId>>> {
+        vec![
+            wrappers::Option::None {},
+            wrappers::Option::Some { value: Arc::new(sample_verifier_config_id().pop().unwrap()) },
+        ]
+    }
+    fn sample_result_string_verifier_ver_fault() -> Vec<wrappers::Result<Sequence<DafnyChar>, Arc<verifier::VerFault>>> {
+        vec![
+            wrappers::Result::Success { value: string_of("héllo") },
+            wrappers::Result::Failure { error: Arc::new(sample_verifier_ver_fault().pop().unwrap()) },
+        ]
+    }
     fn sample_result_bytes_fault() -> Vec<wrappers::Result<Sequence<u8>, Arc<core::Fault>>> {
         vec![
             wrappers::Result::Success { value: Sequence::from_array_owned(vec![1u8, 2, 3]) },
@@ -789,6 +1586,18 @@ mod generated {
         vec![
             wrappers::Result::Success { value: Arc::new(sample_token().pop().unwrap()) },
             wrappers::Result::Failure { error: Arc::new(sample_fault().pop().unwrap()) },
+        ]
+    }
+    fn sample_result_sigstore_verified_sigstore_sig_fault() -> Vec<wrappers::Result<Arc<sigstore::Verified>, Arc<sigstore::SigFault>>> {
+        vec![
+            wrappers::Result::Success { value: Arc::new(sample_sigstore_verified().pop().unwrap()) },
+            wrappers::Result::Failure { error: Arc::new(sample_sigstore_sig_fault().pop().unwrap()) },
+        ]
+    }
+    fn sample_result_verifier_outcome_verifier_ver_fault() -> Vec<wrappers::Result<Arc<verifier::Outcome>, Arc<verifier::VerFault>>> {
+        vec![
+            wrappers::Result::Success { value: Arc::new(sample_verifier_outcome().pop().unwrap()) },
+            wrappers::Result::Failure { error: Arc::new(sample_verifier_ver_fault().pop().unwrap()) },
         ]
     }
     fn sample_code() -> Vec<core::Code> {
@@ -891,6 +1700,202 @@ mod generated {
             ev::SessionAction::Clear { generation: 7u64 },
         ]
     }
+    fn sample_sigstore_sig_code() -> Vec<sigstore::SigCode> {
+        vec![
+            sigstore::SigCode::InvalidBundle {},
+            sigstore::SigCode::UnsupportedBundleVersion {},
+            sigstore::SigCode::InvalidTrustedRoot {},
+            sigstore::SigCode::InvalidPolicy {},
+            sigstore::SigCode::UnsupportedAlgorithm {},
+            sigstore::SigCode::CertificateInvalid {},
+            sigstore::SigCode::CertificateExpired {},
+            sigstore::SigCode::IdentityMismatch {},
+            sigstore::SigCode::KeyNotTrusted {},
+            sigstore::SigCode::KeyExpired {},
+            sigstore::SigCode::SctMissing {},
+            sigstore::SigCode::SctInvalid {},
+            sigstore::SigCode::SctDuplicateLog {},
+            sigstore::SigCode::LogNotTrusted {},
+            sigstore::SigCode::TlogEntryInvalid {},
+            sigstore::SigCode::CheckpointInvalid {},
+            sigstore::SigCode::InclusionProofInvalid {},
+            sigstore::SigCode::SetInvalid {},
+            sigstore::SigCode::TlogInsufficient {},
+            sigstore::SigCode::TimestampInvalid {},
+            sigstore::SigCode::NoObserverTime {},
+            sigstore::SigCode::TimeInFuture {},
+            sigstore::SigCode::PayloadTypeUnsupported {},
+            sigstore::SigCode::SignatureInvalid {},
+            sigstore::SigCode::InvalidStatement {},
+            sigstore::SigCode::DigestMismatch {},
+        ]
+    }
+    fn sample_sigstore_sig_fault() -> Vec<sigstore::SigFault> {
+        vec![
+            sigstore::SigFault::SigFault { code: Arc::new(sample_sigstore_sig_code().pop().unwrap()), message: string_of("héllo") },
+        ]
+    }
+    fn sample_sigstore_instant() -> Vec<sigstore::Instant> {
+        vec![
+            sigstore::Instant::Instant { sec: DafnyInt::from(7i64), nanos: DafnyInt::from(7i64) },
+        ]
+    }
+    fn sample_sigstore_window() -> Vec<sigstore::Window> {
+        vec![
+            sigstore::Window::Window { start: Arc::new(sample_sigstore_instant().pop().unwrap()), end: Arc::new(sample_option_sigstore_instant().pop().unwrap()) },
+        ]
+    }
+    fn sample_sigstore_san_type() -> Vec<sigstore::SanType> {
+        vec![
+            sigstore::SanType::URI {},
+            sigstore::SanType::EMAIL {},
+            sigstore::SanType::OTHER_NAME {},
+        ]
+    }
+    fn sample_sigstore_san() -> Vec<sigstore::San> {
+        vec![
+            sigstore::San::San { sanType: Arc::new(sample_sigstore_san_type().pop().unwrap()), value: string_of("héllo") },
+        ]
+    }
+    fn sample_sigstore_artifact_input() -> Vec<sigstore::ArtifactInput> {
+        vec![
+            sigstore::ArtifactInput::ArtifactInput { data: Arc::new(sample_option_bytes().pop().unwrap()), digest: Arc::new(sample_option_bytes().pop().unwrap()) },
+        ]
+    }
+    fn sample_sigstore_san_spec() -> Vec<sigstore::SanSpec> {
+        vec![
+            sigstore::SanSpec::Exact { value: string_of("héllo") },
+            sigstore::SanSpec::Pat { pattern: string_of("héllo") },
+        ]
+    }
+    fn sample_sigstore_identity() -> Vec<sigstore::Identity> {
+        vec![
+            sigstore::Identity::Identity { san: Arc::new(sample_sigstore_san_spec().pop().unwrap()), sanType: Arc::new(sample_sigstore_san_type().pop().unwrap()), issuer: string_of("héllo"), extensions: Sequence::from_array_owned(vec![(string_of("héllo"), string_of("héllo"))]) },
+        ]
+    }
+    fn sample_sigstore_trusted_key() -> Vec<sigstore::TrustedKey> {
+        vec![
+            sigstore::TrustedKey::TrustedKey { spki: Sequence::from_array_owned(vec![1u8, 2, 3]), keyDetails: string_of("héllo"), hint: Arc::new(sample_option_string().pop().unwrap()), validFor: Arc::new(sample_option_sigstore_window().pop().unwrap()) },
+            sigstore::TrustedKey::PinnedCert { der: Sequence::from_array_owned(vec![1u8, 2, 3]), hint: Arc::new(sample_option_string().pop().unwrap()), validFor: Arc::new(sample_option_sigstore_window().pop().unwrap()) },
+        ]
+    }
+    fn sample_sigstore_policy_kind() -> Vec<sigstore::PolicyKind> {
+        vec![
+            sigstore::PolicyKind::CertIdentity { id: Arc::new(sample_sigstore_identity().pop().unwrap()) },
+            sigstore::PolicyKind::KeySet { keys: Sequence::from_array_owned(vec![Arc::new(sample_sigstore_trusted_key().pop().unwrap())]) },
+        ]
+    }
+    fn sample_sigstore_selector() -> Vec<sigstore::Selector> {
+        vec![
+            sigstore::Selector::Any {},
+            sigstore::Selector::First {},
+            sigstore::Selector::Named { name: string_of("héllo") },
+        ]
+    }
+    fn sample_sigstore_policy() -> Vec<sigstore::Policy> {
+        vec![
+            sigstore::Policy::Policy { kind: Arc::new(sample_sigstore_policy_kind().pop().unwrap()), tlogThreshold: DafnyInt::from(7i64), sctThreshold: DafnyInt::from(7i64), selector: Arc::new(sample_sigstore_selector().pop().unwrap()), requireObserverTime: true, now: Arc::new(sample_option_sigstore_instant().pop().unwrap()) },
+        ]
+    }
+    fn sample_sigstore_signer_out() -> Vec<sigstore::SignerOut> {
+        vec![
+            sigstore::SignerOut::IdentityOut { san: Arc::new(sample_sigstore_san().pop().unwrap()), issuer: Arc::new(sample_option_string().pop().unwrap()), fulcio: Sequence::from_array_owned(vec![(string_of("héllo"), string_of("héllo"))]) },
+            sigstore::SignerOut::KeyOut { hint: string_of("héllo") },
+        ]
+    }
+    fn sample_sigstore_verified() -> Vec<sigstore::Verified> {
+        vec![
+            sigstore::Verified::Verified { signer: Arc::new(sample_sigstore_signer_out().pop().unwrap()), observerTimes: Sequence::from_array_owned(vec![Arc::new(sample_sigstore_instant().pop().unwrap())]), logs: DafnyInt::from(7i64), ctlogs: DafnyInt::from(7i64), statement: Arc::new(sample_option_bytes().pop().unwrap()) },
+        ]
+    }
+    fn sample_verifier_ver_code() -> Vec<verifier::VerCode> {
+        vec![
+            verifier::VerCode::EnvelopeInvalid {},
+            verifier::VerCode::EnvelopeUnsupportedFormat {},
+            verifier::VerCode::EnvelopeNonceMismatch {},
+            verifier::VerCode::EnvelopeHashMismatch {},
+            verifier::VerCode::EnvelopeReportDataMismatch {},
+            verifier::VerCode::EnvelopeKeyMissing {},
+            verifier::VerCode::EnvelopeKeyInvalid {},
+            verifier::VerCode::CollateralInvalid {},
+            verifier::VerCode::CollateralConflict {},
+            verifier::VerCode::ProvenanceCollateralMissing {},
+            verifier::VerCode::ProvenancePinMismatch {},
+            verifier::VerCode::ProvenanceBundle {},
+            verifier::VerCode::ProvenanceIdentity {},
+            verifier::VerCode::ProvenanceSubject {},
+            verifier::VerCode::ProvenanceStatement {},
+            verifier::VerCode::PolicyArtifactInvalid {},
+            verifier::VerCode::ProvenanceArtifactMismatch {},
+            verifier::VerCode::ProvenanceApproval {},
+            verifier::VerCode::ProvenanceTimestamp {},
+            verifier::VerCode::ProvenanceRegistryCertificate {},
+            verifier::VerCode::FreshnessMissing {},
+            verifier::VerCode::FreshnessFuture {},
+            verifier::VerCode::FreshnessStale {},
+            verifier::VerCode::QuoteCollateralMissing {},
+            verifier::VerCode::QuoteInvalid {},
+            verifier::VerCode::QuoteUnsupported {},
+            verifier::VerCode::QuoteCollateralInvalid {},
+            verifier::VerCode::QuoteChainInvalid {},
+            verifier::VerCode::QuoteCollateralExpired {},
+            verifier::VerCode::QuoteRevoked {},
+            verifier::VerCode::QuoteSignatureInvalid {},
+            verifier::VerCode::QuoteIdentityInvalid {},
+            verifier::VerCode::QuoteTcbStatus {},
+            verifier::VerCode::PolicyNotEndorsed {},
+            verifier::VerCode::PolicyPlatformMismatch {},
+            verifier::VerCode::PolicyUnresolved {},
+            verifier::VerCode::PolicyPinConflict {},
+            verifier::VerCode::PolicyReportDataMismatch {},
+            verifier::VerCode::PolicyMeasurementMismatch {},
+            verifier::VerCode::PolicyFieldMismatch {},
+            verifier::VerCode::PolicyFloor {},
+            verifier::VerCode::PolicySigner {},
+            verifier::VerCode::InvalidInput {},
+            verifier::VerCode::Internal {},
+        ]
+    }
+    fn sample_verifier_ver_fault() -> Vec<verifier::VerFault> {
+        vec![
+            verifier::VerFault::VerFault { code: Arc::new(sample_verifier_ver_code().pop().unwrap()), message: string_of("héllo"), cause: Arc::new(sample_option_sigstore_sig_code().pop().unwrap()) },
+        ]
+    }
+    fn sample_verifier_pin() -> Vec<verifier::Pin> {
+        vec![
+            verifier::Pin::Pin { repo: string_of("héllo"), tag: Arc::new(sample_option_string().pop().unwrap()), digest: Arc::new(sample_option_bytes().pop().unwrap()), project: true },
+        ]
+    }
+    fn sample_verifier_policy() -> Vec<verifier::Policy> {
+        vec![
+            verifier::Policy::Policy { pin: Arc::new(sample_verifier_pin().pop().unwrap()), maxAge: DafnyInt::from(7i64), pinnedLaunch: Arc::new(sample_option_bytes().pop().unwrap()), registryIds: Sequence::from_array_owned(vec![string_of("héllo")]) },
+        ]
+    }
+    fn sample_verifier_trust() -> Vec<verifier::Trust> {
+        vec![
+            verifier::Trust::Trust { sigstoreRoot: Sequence::from_array_owned(vec![1u8, 2, 3]), amdChains: Sequence::from_array_owned(vec![Sequence::from_array_owned(vec![1u8, 2, 3])]), intelRootPem: Sequence::from_array_owned(vec![1u8, 2, 3]), configKeys: Sequence::from_array_owned(vec![Sequence::from_array_owned(vec![1u8, 2, 3])]), freshnessKeys: Sequence::from_array_owned(vec![Sequence::from_array_owned(vec![1u8, 2, 3])]), registryRoots: Sequence::from_array_owned(vec![Sequence::from_array_owned(vec![1u8, 2, 3])]) },
+        ]
+    }
+    fn sample_verifier_item() -> Vec<verifier::Item> {
+        vec![
+            verifier::Item::Item { id: string_of("héllo"), format: string_of("héllo"), data: string_of("héllo") },
+        ]
+    }
+    fn sample_verifier_artifact() -> Vec<verifier::Artifact> {
+        vec![
+            verifier::Artifact::Artifact { repo: string_of("héllo"), tag: string_of("héllo"), commit: string_of("héllo"), subjectName: string_of("héllo"), digest: Sequence::from_array_owned(vec![1u8, 2, 3]) },
+        ]
+    }
+    fn sample_verifier_config_id() -> Vec<verifier::ConfigId> {
+        vec![
+            verifier::ConfigId::ConfigId { name: string_of("héllo"), digest: Sequence::from_array_owned(vec![1u8, 2, 3]), endorsementRef: string_of("héllo"), signingKeyHint: string_of("héllo"), registryId: string_of("héllo"), approvalTime: DafnyInt::from(7i64) },
+        ]
+    }
+    fn sample_verifier_outcome() -> Vec<verifier::Outcome> {
+        vec![
+            verifier::Outcome::Outcome { platform: string_of("héllo"), enclaveMeasurement: Sequence::from_array_owned(vec![Sequence::from_array_owned(vec![1u8, 2, 3])]), expectedMeasurement: Sequence::from_array_owned(vec![Sequence::from_array_owned(vec![1u8, 2, 3])]), codeMeasurement: Sequence::from_array_owned(vec![Sequence::from_array_owned(vec![1u8, 2, 3])]), items: Sequence::from_array_owned(vec![Arc::new(sample_verifier_item().pop().unwrap())]), tlsKey: Sequence::from_array_owned(vec![1u8, 2, 3]), hpkeKey: Sequence::from_array_owned(vec![1u8, 2, 3]), expiry: DafnyInt::from(7i64), now: DafnyInt::from(7i64), code: Arc::new(sample_verifier_artifact().pop().unwrap()), config: Arc::new(sample_option_verifier_config_id().pop().unwrap()), containers: Sequence::from_array_owned(vec![Sequence::from_array_owned(vec![1u8, 2, 3])]) },
+        ]
+    }
 
     /// Every constructor of every type survives encode then decode, with its
     /// declaration index as the tag.
@@ -910,6 +1915,14 @@ mod generated {
             assert_eq!(w.0[0], i as u8);
             let mut r = Reader(&w.0);
             assert_eq!(&r.option_bytes_bytes().unwrap(), v);
+            r.done().unwrap();
+        }
+        for (i, v) in sample_option_sigstore_sig_code().iter().enumerate() {
+            let mut w = Writer(Vec::new());
+            w.option_sigstore_sig_code(v);
+            assert_eq!(w.0[0], i as u8);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.option_sigstore_sig_code().unwrap(), v);
             r.done().unwrap();
         }
         for (i, v) in sample_option_int().iter().enumerate() {
@@ -944,6 +1957,38 @@ mod generated {
             assert_eq!(&r.option_token().unwrap(), v);
             r.done().unwrap();
         }
+        for (i, v) in sample_option_sigstore_window().iter().enumerate() {
+            let mut w = Writer(Vec::new());
+            w.option_sigstore_window(v);
+            assert_eq!(w.0[0], i as u8);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.option_sigstore_window().unwrap(), v);
+            r.done().unwrap();
+        }
+        for (i, v) in sample_option_sigstore_instant().iter().enumerate() {
+            let mut w = Writer(Vec::new());
+            w.option_sigstore_instant(v);
+            assert_eq!(w.0[0], i as u8);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.option_sigstore_instant().unwrap(), v);
+            r.done().unwrap();
+        }
+        for (i, v) in sample_option_verifier_config_id().iter().enumerate() {
+            let mut w = Writer(Vec::new());
+            w.option_verifier_config_id(v);
+            assert_eq!(w.0[0], i as u8);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.option_verifier_config_id().unwrap(), v);
+            r.done().unwrap();
+        }
+        for (i, v) in sample_result_string_verifier_ver_fault().iter().enumerate() {
+            let mut w = Writer(Vec::new());
+            w.result_string_verifier_ver_fault(v);
+            assert_eq!(w.0[0], i as u8);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.result_string_verifier_ver_fault().unwrap(), v);
+            r.done().unwrap();
+        }
         for (i, v) in sample_result_bytes_fault().iter().enumerate() {
             let mut w = Writer(Vec::new());
             w.result_bytes_fault(v);
@@ -966,6 +2011,22 @@ mod generated {
             assert_eq!(w.0[0], i as u8);
             let mut r = Reader(&w.0);
             assert_eq!(&r.result_token_fault().unwrap(), v);
+            r.done().unwrap();
+        }
+        for (i, v) in sample_result_sigstore_verified_sigstore_sig_fault().iter().enumerate() {
+            let mut w = Writer(Vec::new());
+            w.result_sigstore_verified_sigstore_sig_fault(v);
+            assert_eq!(w.0[0], i as u8);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.result_sigstore_verified_sigstore_sig_fault().unwrap(), v);
+            r.done().unwrap();
+        }
+        for (i, v) in sample_result_verifier_outcome_verifier_ver_fault().iter().enumerate() {
+            let mut w = Writer(Vec::new());
+            w.result_verifier_outcome_verifier_ver_fault(v);
+            assert_eq!(w.0[0], i as u8);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.result_verifier_outcome_verifier_ver_fault().unwrap(), v);
             r.done().unwrap();
         }
         for (i, v) in sample_code().iter().enumerate() {
@@ -1042,6 +2103,182 @@ mod generated {
             assert_eq!(w.0[0], i as u8);
             let mut r = Reader(&w.0);
             assert_eq!(&r.session_action().unwrap(), v);
+            r.done().unwrap();
+        }
+        for (i, v) in sample_sigstore_sig_code().iter().enumerate() {
+            let mut w = Writer(Vec::new());
+            w.sigstore_sig_code(v);
+            assert_eq!(w.0[0], i as u8);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.sigstore_sig_code().unwrap(), v);
+            r.done().unwrap();
+        }
+        for v in sample_sigstore_sig_fault().iter() {
+            let mut w = Writer(Vec::new());
+            w.sigstore_sig_fault(v);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.sigstore_sig_fault().unwrap(), v);
+            r.done().unwrap();
+        }
+        for v in sample_sigstore_instant().iter() {
+            let mut w = Writer(Vec::new());
+            w.sigstore_instant(v);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.sigstore_instant().unwrap(), v);
+            r.done().unwrap();
+        }
+        for v in sample_sigstore_window().iter() {
+            let mut w = Writer(Vec::new());
+            w.sigstore_window(v);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.sigstore_window().unwrap(), v);
+            r.done().unwrap();
+        }
+        for (i, v) in sample_sigstore_san_type().iter().enumerate() {
+            let mut w = Writer(Vec::new());
+            w.sigstore_san_type(v);
+            assert_eq!(w.0[0], i as u8);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.sigstore_san_type().unwrap(), v);
+            r.done().unwrap();
+        }
+        for v in sample_sigstore_san().iter() {
+            let mut w = Writer(Vec::new());
+            w.sigstore_san(v);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.sigstore_san().unwrap(), v);
+            r.done().unwrap();
+        }
+        for v in sample_sigstore_artifact_input().iter() {
+            let mut w = Writer(Vec::new());
+            w.sigstore_artifact_input(v);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.sigstore_artifact_input().unwrap(), v);
+            r.done().unwrap();
+        }
+        for (i, v) in sample_sigstore_san_spec().iter().enumerate() {
+            let mut w = Writer(Vec::new());
+            w.sigstore_san_spec(v);
+            assert_eq!(w.0[0], i as u8);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.sigstore_san_spec().unwrap(), v);
+            r.done().unwrap();
+        }
+        for v in sample_sigstore_identity().iter() {
+            let mut w = Writer(Vec::new());
+            w.sigstore_identity(v);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.sigstore_identity().unwrap(), v);
+            r.done().unwrap();
+        }
+        for (i, v) in sample_sigstore_trusted_key().iter().enumerate() {
+            let mut w = Writer(Vec::new());
+            w.sigstore_trusted_key(v);
+            assert_eq!(w.0[0], i as u8);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.sigstore_trusted_key().unwrap(), v);
+            r.done().unwrap();
+        }
+        for (i, v) in sample_sigstore_policy_kind().iter().enumerate() {
+            let mut w = Writer(Vec::new());
+            w.sigstore_policy_kind(v);
+            assert_eq!(w.0[0], i as u8);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.sigstore_policy_kind().unwrap(), v);
+            r.done().unwrap();
+        }
+        for (i, v) in sample_sigstore_selector().iter().enumerate() {
+            let mut w = Writer(Vec::new());
+            w.sigstore_selector(v);
+            assert_eq!(w.0[0], i as u8);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.sigstore_selector().unwrap(), v);
+            r.done().unwrap();
+        }
+        for v in sample_sigstore_policy().iter() {
+            let mut w = Writer(Vec::new());
+            w.sigstore_policy(v);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.sigstore_policy().unwrap(), v);
+            r.done().unwrap();
+        }
+        for (i, v) in sample_sigstore_signer_out().iter().enumerate() {
+            let mut w = Writer(Vec::new());
+            w.sigstore_signer_out(v);
+            assert_eq!(w.0[0], i as u8);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.sigstore_signer_out().unwrap(), v);
+            r.done().unwrap();
+        }
+        for v in sample_sigstore_verified().iter() {
+            let mut w = Writer(Vec::new());
+            w.sigstore_verified(v);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.sigstore_verified().unwrap(), v);
+            r.done().unwrap();
+        }
+        for (i, v) in sample_verifier_ver_code().iter().enumerate() {
+            let mut w = Writer(Vec::new());
+            w.verifier_ver_code(v);
+            assert_eq!(w.0[0], i as u8);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.verifier_ver_code().unwrap(), v);
+            r.done().unwrap();
+        }
+        for v in sample_verifier_ver_fault().iter() {
+            let mut w = Writer(Vec::new());
+            w.verifier_ver_fault(v);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.verifier_ver_fault().unwrap(), v);
+            r.done().unwrap();
+        }
+        for v in sample_verifier_pin().iter() {
+            let mut w = Writer(Vec::new());
+            w.verifier_pin(v);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.verifier_pin().unwrap(), v);
+            r.done().unwrap();
+        }
+        for v in sample_verifier_policy().iter() {
+            let mut w = Writer(Vec::new());
+            w.verifier_policy(v);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.verifier_policy().unwrap(), v);
+            r.done().unwrap();
+        }
+        for v in sample_verifier_trust().iter() {
+            let mut w = Writer(Vec::new());
+            w.verifier_trust(v);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.verifier_trust().unwrap(), v);
+            r.done().unwrap();
+        }
+        for v in sample_verifier_item().iter() {
+            let mut w = Writer(Vec::new());
+            w.verifier_item(v);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.verifier_item().unwrap(), v);
+            r.done().unwrap();
+        }
+        for v in sample_verifier_artifact().iter() {
+            let mut w = Writer(Vec::new());
+            w.verifier_artifact(v);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.verifier_artifact().unwrap(), v);
+            r.done().unwrap();
+        }
+        for v in sample_verifier_config_id().iter() {
+            let mut w = Writer(Vec::new());
+            w.verifier_config_id(v);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.verifier_config_id().unwrap(), v);
+            r.done().unwrap();
+        }
+        for v in sample_verifier_outcome().iter() {
+            let mut w = Writer(Vec::new());
+            w.verifier_outcome(v);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.verifier_outcome().unwrap(), v);
             r.done().unwrap();
         }
     }
@@ -1125,11 +2362,42 @@ impl ev::Session for Bridge {
     fn ClearToken(&self, generation: u64) { let mut w = args(); w.u64(generation); self.call(13, w); }
 }
 
+// The Sigstore and verifier Crypto traits over the same callback, in their own tag space
+// (0..6: the methods of sigstore/core.dfy then verifier/core.dfy); Swift serves them from `cryptoCallback`.
+#[allow(non_snake_case)]
+#[rustfmt::skip]
+impl sigstore::Crypto for Bridge {
+    fn Sha256(&self, b: &Sequence<u8>) -> Sequence<u8> { let mut w = args(); w.seq(b); self.read(0, w, |r| r.seq()) }
+    fn Sha384(&self, b: &Sequence<u8>) -> Sequence<u8> { let mut w = args(); w.seq(b); self.read(1, w, |r| r.seq()) }
+    fn VerifyEcdsa(&self, spki: &Sequence<u8>, digest: &Sequence<u8>, sig: &Sequence<u8>) -> bool { let mut w = args(); w.seq(spki); w.seq(digest); w.seq(sig); self.read(2, w, |r| r.bool()) }
+    fn VerifyEd25519(&self, spki: &Sequence<u8>, msg: &Sequence<u8>, sig: &Sequence<u8>) -> bool { let mut w = args(); w.seq(spki); w.seq(msg); w.seq(sig); self.read(3, w, |r| r.bool()) }
+    fn VerifyEcdsaSha256(&self, spki: &Sequence<u8>, msg: &Sequence<u8>, sig: &Sequence<u8>) -> bool { let mut w = args(); w.seq(spki); w.seq(msg); w.seq(sig); self.read(4, w, |r| r.bool()) }
+    fn VerifyEcdsaSha384(&self, spki: &Sequence<u8>, msg: &Sequence<u8>, sig: &Sequence<u8>) -> bool { let mut w = args(); w.seq(spki); w.seq(msg); w.seq(sig); self.read(5, w, |r| r.bool()) }
+}
+
+#[allow(non_snake_case)]
+#[rustfmt::skip]
+impl verifier::Crypto for Bridge {
+    fn VerifyRsaPssSha384(&self, spki: &Sequence<u8>, msg: &Sequence<u8>, sig: &Sequence<u8>) -> bool { let mut w = args(); w.seq(spki); w.seq(msg); w.seq(sig); self.read(6, w, |r| r.bool()) }
+}
+
 impl UpcastObject<DynAny> for Bridge {
     UpcastObjectFn!(DynAny);
 }
 impl UpcastObject<dyn ev::Crypto> for Bridge {
     UpcastObjectFn!(dyn ev::Crypto);
+}
+impl UpcastObject<dyn sigstore::Crypto> for Bridge {
+    UpcastObjectFn!(dyn sigstore::Crypto);
+}
+impl UpcastObject<dyn verifier::Crypto> for Bridge {
+    UpcastObjectFn!(dyn verifier::Crypto);
+}
+
+/// The two cores' trait objects over one callback.
+fn crypto(callback: Callback, ctx: *mut c_void) -> (Object<dyn sigstore::Crypto>, Object<dyn verifier::Crypto>) {
+    let bridge = Object::new(Bridge { callback, ctx });
+    (UpcastObject::<dyn sigstore::Crypto>::upcast(bridge.as_ref()), UpcastObject::<dyn verifier::Crypto>::upcast(bridge.as_ref()))
 }
 impl UpcastObject<dyn ev::Http> for Bridge {
     UpcastObjectFn!(dyn ev::Http);
@@ -1273,6 +2541,117 @@ pub unsafe extern "C" fn ehbp_free_buf(buf: *mut u8, len: usize) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// The Sigstore and verifier cores: their methods over the crypto trait behind `callback`
+// (`ctx` may be null: the crypto methods carry no state).
+
+/// One trait-taking core method by op number (METHODS in gen/ffi.py), encoded arguments in, encoded result out.
+/// 0 ok; 1 malformed input; 2 unknown op; -1 the core panicked or the callback failed.
+/// # Safety
+/// `input` points to `len` bytes; `callback` and `ctx` stay valid for the call; `out`/`out_len` are valid.
+#[no_mangle]
+pub unsafe extern "C" fn ehbp_method(op: u32, input: *const u8, len: usize, callback: Callback, ctx: *mut c_void, out: *mut *mut u8, out_len: *mut usize) -> i32 {
+    let bytes = std::slice::from_raw_parts(input, len);
+    guarded(out, out_len, || {
+        let (cs, cv) = crypto(callback, ctx);
+        match method(op, bytes, &cs, &cv) {
+            Ok(Some(v)) => Ok(v),
+            Ok(None) => Err(2),
+            Err(Bad) => Err(1),
+        }
+    })
+}
+
+/// A trusted root the Sigstore core has loaded once (`LoadRoot`), for many `ehbp_sigstore_verify_with_root` calls.
+pub struct EhbpRoot(Arc<sigstore::Root>);
+
+/// LoadRoot(raw): on success `*root` is the handle (released with ehbp_sigstore_root_free) and the buffer is `0`;
+/// on a bad root the buffer is `1` then the encoded SigFault and `*root` is null.
+/// # Safety
+/// `input` points to `len` bytes; `callback` and `ctx` stay valid for the call; `root`, `out` and `out_len` are valid.
+#[no_mangle]
+pub unsafe extern "C" fn ehbp_sigstore_load_root(input: *const u8, len: usize, callback: Callback, ctx: *mut c_void, root: *mut *mut EhbpRoot, out: *mut *mut u8, out_len: *mut usize) -> i32 {
+    let bytes = std::slice::from_raw_parts(input, len);
+    *root = std::ptr::null_mut();
+    guarded(out, out_len, || {
+        let (cs, _) = crypto(callback, ctx);
+        let mut w = Writer(Vec::new());
+        match sigstore::_default::LoadRoot(&cs, &Sequence::from_array_owned(bytes.to_vec())).as_ref() {
+            sigstore::Chk::Ok { value } => {
+                *root = Box::into_raw(Box::new(EhbpRoot(value.clone())));
+                w.u8(0);
+            }
+            sigstore::Chk::Err { fault } => {
+                w.u8(1);
+                w.sigstore_sig_fault(fault);
+            }
+        }
+        Ok(w.0)
+    })
+}
+
+/// # Safety
+/// `root` came from ehbp_sigstore_load_root and is freed once.
+#[no_mangle]
+pub unsafe extern "C" fn ehbp_sigstore_root_free(root: *mut EhbpRoot) {
+    if !root.is_null() {
+        drop(Box::from_raw(root));
+    }
+}
+
+/// VerifyWithRoot(root, bundle, policy, artifact): the input is bytes bundle, Policy, ArtifactInput; the result is
+/// encoded as `Result<Verified, SigFault>` (ehbp_method op 0).
+/// # Safety
+/// `root` is live; `input` points to `len` bytes; `callback` and `ctx` stay valid for the call; `out`/`out_len` are valid.
+#[no_mangle]
+pub unsafe extern "C" fn ehbp_sigstore_verify_with_root(root: *const EhbpRoot, input: *const u8, len: usize, callback: Callback, ctx: *mut c_void, out: *mut *mut u8, out_len: *mut usize) -> i32 {
+    let bytes = std::slice::from_raw_parts(input, len);
+    let root = &*root;
+    guarded(out, out_len, || {
+        let mut r = Reader(bytes);
+        let (bundle, policy, artifact) = (|| Ok::<_, Bad>((r.seq()?, Arc::new(r.sigstore_policy()?), Arc::new(r.sigstore_artifact_input()?))))().and_then(|a| r.done().map(|_| a)).map_err(|Bad| 1)?;
+        let (cs, _) = crypto(callback, ctx);
+        let mut w = Writer(Vec::new());
+        match sigstore::_default::VerifyWithRoot(&cs, &bundle, &root.0, &policy, &artifact).as_ref() {
+            sigstore::Chk::Ok { value } => {
+                w.u8(0);
+                w.sigstore_verified(value);
+            }
+            sigstore::Chk::Err { fault } => {
+                w.u8(1);
+                w.sigstore_sig_fault(fault);
+            }
+        }
+        Ok(w.0)
+    })
+}
+
+/// One conformance stage over the verifier core (RunStage of verifier/fixtures.dfy, as the Rust port's
+/// `verifier_stage`): the input is string stage, bytes document, Option<bytes> nonce, string repo, bool project,
+/// seq<string> registryIds, Trust, int now; the result is the encoded `Result<string, VerFault>`, the facts.
+/// # Safety
+/// `input` points to `len` bytes; `callback` and `ctx` stay valid for the call; `out`/`out_len` are valid.
+#[no_mangle]
+pub unsafe extern "C" fn ehbp_verifier_stage(input: *const u8, len: usize, callback: Callback, ctx: *mut c_void, out: *mut *mut u8, out_len: *mut usize) -> i32 {
+    let bytes = std::slice::from_raw_parts(input, len);
+    guarded(out, out_len, || {
+        let mut r = Reader(bytes);
+        let args = (|| {
+            let (stage, document, nonce, repo, project) = (r.str()?, r.seq()?, Arc::new(r.option_bytes()?), r.str()?, r.bool()?);
+            let n = r.len()?;
+            let ids = Sequence::from_array_owned((0..n).map(|_| r.str()).collect::<Result<Vec<_>, Bad>>()?);
+            Ok::<_, Bad>((stage, document, nonce, repo, project, ids, Arc::new(r.verifier_trust()?), r.int()?))
+        })().and_then(|a| r.done().map(|_| a)).map_err(|Bad| 1)?;
+        let (stage, document, nonce, repo, project, ids, trust, now) = args;
+        let (_, cv) = crypto(callback, ctx);
+        let text = |s: &Sequence<DafnyChar>| s.iter().map(|c| c.0).collect::<String>();
+        let facts = stage::run_stage(&cv, &text(&stage), &document, &nonce, &text(&repo), project, &ids, &trust, &now);
+        let mut w = Writer(Vec::new());
+        w.result_string_verifier_ver_fault(&facts);
+        Ok(w.0)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1370,6 +2749,47 @@ mod tests {
             assert_eq!(ehbp_run(state, w.0.as_ptr(), w.0.len(), callback, ctx, &mut out, &mut len), -1, "BeginSession is not served by the callback");
             ehbp_state_free(state);
             assert!(ehbp_state_new([9u8].as_ptr(), 1).is_null());
+        }
+    }
+
+    /// The Sigstore and verifier entry points reach the cores: a root that is not JSON fails in LoadRoot
+    /// before any crypto (no callback method is served), a bad stage fails in the stage runner.
+    #[test]
+    fn abi_runs_the_verifier_cores() {
+        let (mut out, mut len) = (std::ptr::null_mut(), 0usize);
+        let mut last = Vec::new();
+        let ctx = &mut last as *mut Vec<u8> as *mut c_void;
+        unsafe {
+            let mut root = std::ptr::null_mut();
+            assert_eq!(ehbp_sigstore_load_root(b"{}".as_ptr(), 2, callback, ctx, &mut root, &mut out, &mut len), 0);
+            assert!(root.is_null());
+            let v = std::slice::from_raw_parts(out, len).to_vec();
+            ehbp_free_buf(out, len);
+            assert_eq!(v[..2], [1, 2], "SigFault(InvalidTrustedRoot, ..)");
+            // Verify(bundle, root, policy, artifact) over the same bad root: Failure.
+            let mut w = Writer(Vec::new());
+            w.bytes(b"{}");
+            w.bytes(b"{}");
+            w.sigstore_policy(&sigstore::Policy::Policy { kind: Arc::new(sigstore::PolicyKind::KeySet { keys: Sequence::from_array_owned(vec![]) }), tlogThreshold: DafnyInt::from(0i64), sctThreshold: DafnyInt::from(0i64), selector: Arc::new(sigstore::Selector::Any {}), requireObserverTime: false, now: Arc::new(wrappers::Option::None {}) });
+            w.sigstore_artifact_input(&sigstore::ArtifactInput::ArtifactInput { data: Arc::new(wrappers::Option::None {}), digest: Arc::new(wrappers::Option::Some { value: Sequence::from_array_owned(vec![0; 32]) }) });
+            assert_eq!(ehbp_method(0, w.0.as_ptr(), w.0.len(), callback, ctx, &mut out, &mut len), 0);
+            assert_eq!(std::slice::from_raw_parts(out, len)[0], 1, "Failure");
+            ehbp_free_buf(out, len);
+            assert_eq!(ehbp_method(7, w.0.as_ptr(), w.0.len(), callback, ctx, &mut out, &mut len), 2);
+            assert_eq!(ehbp_method(0, w.0.as_ptr(), 1, callback, ctx, &mut out, &mut len), 1);
+            // An unknown stage over an empty document: the envelope is refused first (a VerFault).
+            let mut w = Writer(Vec::new());
+            w.str(&string_of("nope"));
+            w.bytes(b"{}");
+            w.u8(0);
+            w.str(&string_of("owner/repo"));
+            w.bool(false);
+            w.len(0);
+            w.verifier_trust(&verifier::Trust::Trust { sigstoreRoot: Sequence::from_array_owned(vec![]), amdChains: Sequence::from_array_owned(vec![]), intelRootPem: Sequence::from_array_owned(vec![]), configKeys: Sequence::from_array_owned(vec![]), freshnessKeys: Sequence::from_array_owned(vec![]), registryRoots: Sequence::from_array_owned(vec![]) });
+            w.int(&DafnyInt::from(0i64));
+            assert_eq!(ehbp_verifier_stage(w.0.as_ptr(), w.0.len(), callback, ctx, &mut out, &mut len), 0);
+            assert_eq!(std::slice::from_raw_parts(out, len)[0], 1, "Failure");
+            ehbp_free_buf(out, len);
         }
     }
 }

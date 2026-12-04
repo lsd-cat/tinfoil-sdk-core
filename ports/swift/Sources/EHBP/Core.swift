@@ -116,14 +116,101 @@ enum SessionAction {
     case clear(generation: UInt64)
 }
 
+public enum SigstoreSigCode: UInt8 {
+    case invalidBundle, unsupportedBundleVersion, invalidTrustedRoot, invalidPolicy, unsupportedAlgorithm,
+         certificateInvalid, certificateExpired, identityMismatch, keyNotTrusted, keyExpired, sctMissing,
+         sctInvalid, sctDuplicateLog, logNotTrusted, tlogEntryInvalid, checkpointInvalid,
+         inclusionProofInvalid, setInvalid, tlogInsufficient, timestampInvalid, noObserverTime, timeInFuture,
+         payloadTypeUnsupported, signatureInvalid, invalidStatement, digestMismatch
+}
+
+public struct SigstoreSigFault { public let code: SigstoreSigCode, message: String; public init(code: SigstoreSigCode, message: String) { self.code = code; self.message = message } }
+
+public struct SigstoreInstant { public let sec: Int64, nanos: Int64; public init(sec: Int64, nanos: Int64) { self.sec = sec; self.nanos = nanos } }
+
+public struct SigstoreWindow { public let start: SigstoreInstant, end: SigstoreInstant?; public init(start: SigstoreInstant, end: SigstoreInstant?) { self.start = start; self.end = end } }
+
+public enum SigstoreSanType: UInt8 {
+    case uri, email, otherName
+}
+
+public struct SigstoreSan { public let sanType: SigstoreSanType, value: String; public init(sanType: SigstoreSanType, value: String) { self.sanType = sanType; self.value = value } }
+
+public struct SigstoreArtifactInput { public let data: Data?, digest: Data?; public init(data: Data?, digest: Data?) { self.data = data; self.digest = digest } }
+
+public enum SigstoreSanSpec {
+    case exact(value: String)
+    case pat(pattern: String)
+}
+
+public struct SigstoreIdentity { public let san: SigstoreSanSpec, sanType: SigstoreSanType, issuer: String, extensions: [(String, String)]; public init(san: SigstoreSanSpec, sanType: SigstoreSanType, issuer: String, extensions: [(String, String)]) { self.san = san; self.sanType = sanType; self.issuer = issuer; self.extensions = extensions } }
+
+public enum SigstoreTrustedKey {
+    case trustedKey(spki: Data, keyDetails: String, hint: String?, validFor: SigstoreWindow?)
+    case pinnedCert(der: Data, hint: String?, validFor: SigstoreWindow?)
+}
+
+public enum SigstorePolicyKind {
+    case certIdentity(id: SigstoreIdentity)
+    case keySet(keys: [SigstoreTrustedKey])
+}
+
+public enum SigstoreSelector {
+    case `any`
+    case first
+    case named(name: String)
+}
+
+public struct SigstorePolicy { public let kind: SigstorePolicyKind, tlogThreshold: Int64, sctThreshold: Int64, selector: SigstoreSelector, requireObserverTime: Bool, now: SigstoreInstant?; public init(kind: SigstorePolicyKind, tlogThreshold: Int64, sctThreshold: Int64, selector: SigstoreSelector, requireObserverTime: Bool, now: SigstoreInstant?) { self.kind = kind; self.tlogThreshold = tlogThreshold; self.sctThreshold = sctThreshold; self.selector = selector; self.requireObserverTime = requireObserverTime; self.now = now } }
+
+public enum SigstoreSignerOut {
+    case identityOut(san: SigstoreSan, issuer: String?, fulcio: [(String, String)])
+    case keyOut(hint: String)
+}
+
+public struct SigstoreVerified { public let signer: SigstoreSignerOut, observerTimes: [SigstoreInstant], logs: Int64, ctlogs: Int64, statement: Data?; public init(signer: SigstoreSignerOut, observerTimes: [SigstoreInstant], logs: Int64, ctlogs: Int64, statement: Data?) { self.signer = signer; self.observerTimes = observerTimes; self.logs = logs; self.ctlogs = ctlogs; self.statement = statement } }
+
+public enum VerifierVerCode: UInt8 {
+    case envelopeInvalid, envelopeUnsupportedFormat, envelopeNonceMismatch, envelopeHashMismatch,
+         envelopeReportDataMismatch, envelopeKeyMissing, envelopeKeyInvalid, collateralInvalid,
+         collateralConflict, provenanceCollateralMissing, provenancePinMismatch, provenanceBundle,
+         provenanceIdentity, provenanceSubject, provenanceStatement, policyArtifactInvalid,
+         provenanceArtifactMismatch, provenanceApproval, provenanceTimestamp, provenanceRegistryCertificate,
+         freshnessMissing, freshnessFuture, freshnessStale, quoteCollateralMissing, quoteInvalid,
+         quoteUnsupported, quoteCollateralInvalid, quoteChainInvalid, quoteCollateralExpired, quoteRevoked,
+         quoteSignatureInvalid, quoteIdentityInvalid, quoteTcbStatus, policyNotEndorsed,
+         policyPlatformMismatch, policyUnresolved, policyPinConflict, policyReportDataMismatch,
+         policyMeasurementMismatch, policyFieldMismatch, policyFloor, policySigner, invalidInput, `internal`
+}
+
+public struct VerifierVerFault { public let code: VerifierVerCode, message: String, cause: SigstoreSigCode?; public init(code: VerifierVerCode, message: String, cause: SigstoreSigCode?) { self.code = code; self.message = message; self.cause = cause } }
+
+public struct VerifierPin { public let repo: String, tag: String?, digest: Data?, project: Bool; public init(repo: String, tag: String?, digest: Data?, project: Bool) { self.repo = repo; self.tag = tag; self.digest = digest; self.project = project } }
+
+public struct VerifierPolicy { public let pin: VerifierPin, maxAge: Int64, pinnedLaunch: Data?, registryIds: [String]; public init(pin: VerifierPin, maxAge: Int64, pinnedLaunch: Data?, registryIds: [String]) { self.pin = pin; self.maxAge = maxAge; self.pinnedLaunch = pinnedLaunch; self.registryIds = registryIds } }
+
+public struct VerifierTrust { public let sigstoreRoot: Data, amdChains: [Data], intelRootPem: Data, configKeys: [Data], freshnessKeys: [Data], registryRoots: [Data]; public init(sigstoreRoot: Data, amdChains: [Data], intelRootPem: Data, configKeys: [Data], freshnessKeys: [Data], registryRoots: [Data]) { self.sigstoreRoot = sigstoreRoot; self.amdChains = amdChains; self.intelRootPem = intelRootPem; self.configKeys = configKeys; self.freshnessKeys = freshnessKeys; self.registryRoots = registryRoots } }
+
+public struct VerifierItem { public let id: String, format: String, data: String; public init(id: String, format: String, data: String) { self.id = id; self.format = format; self.data = data } }
+
+public struct VerifierArtifact { public let repo: String, tag: String, commit: String, subjectName: String, digest: Data; public init(repo: String, tag: String, commit: String, subjectName: String, digest: Data) { self.repo = repo; self.tag = tag; self.commit = commit; self.subjectName = subjectName; self.digest = digest } }
+
+public struct VerifierConfigId { public let name: String, digest: Data, endorsementRef: String, signingKeyHint: String, registryId: String, approvalTime: Int64; public init(name: String, digest: Data, endorsementRef: String, signingKeyHint: String, registryId: String, approvalTime: Int64) { self.name = name; self.digest = digest; self.endorsementRef = endorsementRef; self.signingKeyHint = signingKeyHint; self.registryId = registryId; self.approvalTime = approvalTime } }
+
+public struct VerifierOutcome { public let platform: String, enclaveMeasurement: [Data], expectedMeasurement: [Data], codeMeasurement: [Data], items: [VerifierItem], tlsKey: Data, hpkeKey: Data, expiry: Int64, now: Int64, code: VerifierArtifact, config: VerifierConfigId?, containers: [Data]; public init(platform: String, enclaveMeasurement: [Data], expectedMeasurement: [Data], codeMeasurement: [Data], items: [VerifierItem], tlsKey: Data, hpkeKey: Data, expiry: Int64, now: Int64, code: VerifierArtifact, config: VerifierConfigId?, containers: [Data]) { self.platform = platform; self.enclaveMeasurement = enclaveMeasurement; self.expectedMeasurement = expectedMeasurement; self.codeMeasurement = codeMeasurement; self.items = items; self.tlsKey = tlsKey; self.hpkeKey = hpkeKey; self.expiry = expiry; self.now = now; self.code = code; self.config = config; self.containers = containers } }
+
 extension Writer {
     mutating func headers(_ v: Headers) { self.len(v.count); for e in v { self.str(e.0); self.str(e.1) } }
     mutating func optionAction(_ v: Action?) { if let v { u8(1); self.action(v) } else { u8(0) } }
     mutating func optionBytesBytes(_ v: (Data, Data)?) { if let v { u8(1); self.bytes(v.0); self.bytes(v.1) } else { u8(0) } }
+    mutating func optionSigstoreSigCode(_ v: SigstoreSigCode?) { if let v { u8(1); self.sigstoreSigCode(v) } else { u8(0) } }
     mutating func optionInt(_ v: Int64?) { if let v { u8(1); self.int(v) } else { u8(0) } }
     mutating func optionString(_ v: String?) { if let v { u8(1); self.str(v) } else { u8(0) } }
     mutating func optionBytes(_ v: Data?) { if let v { u8(1); self.bytes(v) } else { u8(0) } }
     mutating func optionToken(_ v: Token?) { if let v { u8(1); self.token(v) } else { u8(0) } }
+    mutating func optionSigstoreWindow(_ v: SigstoreWindow?) { if let v { u8(1); self.sigstoreWindow(v) } else { u8(0) } }
+    mutating func optionSigstoreInstant(_ v: SigstoreInstant?) { if let v { u8(1); self.sigstoreInstant(v) } else { u8(0) } }
+    mutating func optionVerifierConfigId(_ v: VerifierConfigId?) { if let v { u8(1); self.verifierConfigId(v) } else { u8(0) } }
     mutating func code(_ v: Code) { u8(v.rawValue) }
     mutating func fault(_ v: Fault) { self.code(v.code); self.str(v.message) }
     mutating func token(_ v: Token) { self.bytes(v.exportedSecret); self.bytes(v.requestEnc) }
@@ -184,6 +271,56 @@ extension Writer {
         case .clear(let generation): u8(2); self.u64(generation)
         }
     }
+    mutating func sigstoreSigCode(_ v: SigstoreSigCode) { u8(v.rawValue) }
+    mutating func sigstoreSigFault(_ v: SigstoreSigFault) { self.sigstoreSigCode(v.code); self.str(v.message) }
+    mutating func sigstoreInstant(_ v: SigstoreInstant) { self.int(v.sec); self.int(v.nanos) }
+    mutating func sigstoreWindow(_ v: SigstoreWindow) { self.sigstoreInstant(v.start); self.optionSigstoreInstant(v.end) }
+    mutating func sigstoreSanType(_ v: SigstoreSanType) { u8(v.rawValue) }
+    mutating func sigstoreSan(_ v: SigstoreSan) { self.sigstoreSanType(v.sanType); self.str(v.value) }
+    mutating func sigstoreArtifactInput(_ v: SigstoreArtifactInput) { self.optionBytes(v.data); self.optionBytes(v.digest) }
+    mutating func sigstoreSanSpec(_ v: SigstoreSanSpec) {
+        switch v {
+        case .exact(let value): u8(0); self.str(value)
+        case .pat(let pattern): u8(1); self.str(pattern)
+        }
+    }
+    mutating func sigstoreIdentity(_ v: SigstoreIdentity) { self.sigstoreSanSpec(v.san); self.sigstoreSanType(v.sanType); self.str(v.issuer); self.len(v.extensions.count); for e in v.extensions { self.str(e.0); self.str(e.1) } }
+    mutating func sigstoreTrustedKey(_ v: SigstoreTrustedKey) {
+        switch v {
+        case .trustedKey(let spki, let keyDetails, let hint, let validFor): u8(0); self.bytes(spki); self.str(keyDetails); self.optionString(hint); self.optionSigstoreWindow(validFor)
+        case .pinnedCert(let der, let hint, let validFor): u8(1); self.bytes(der); self.optionString(hint); self.optionSigstoreWindow(validFor)
+        }
+    }
+    mutating func sigstorePolicyKind(_ v: SigstorePolicyKind) {
+        switch v {
+        case .certIdentity(let id): u8(0); self.sigstoreIdentity(id)
+        case .keySet(let keys): u8(1); self.len(keys.count); for e in keys { self.sigstoreTrustedKey(e) }
+        }
+    }
+    mutating func sigstoreSelector(_ v: SigstoreSelector) {
+        switch v {
+        case .any: u8(0)
+        case .first: u8(1)
+        case .named(let name): u8(2); self.str(name)
+        }
+    }
+    mutating func sigstorePolicy(_ v: SigstorePolicy) { self.sigstorePolicyKind(v.kind); self.int(v.tlogThreshold); self.int(v.sctThreshold); self.sigstoreSelector(v.selector); self.bool(v.requireObserverTime); self.optionSigstoreInstant(v.now) }
+    mutating func sigstoreSignerOut(_ v: SigstoreSignerOut) {
+        switch v {
+        case .identityOut(let san, let issuer, let fulcio): u8(0); self.sigstoreSan(san); self.optionString(issuer); self.len(fulcio.count); for e in fulcio { self.str(e.0); self.str(e.1) }
+        case .keyOut(let hint): u8(1); self.str(hint)
+        }
+    }
+    mutating func sigstoreVerified(_ v: SigstoreVerified) { self.sigstoreSignerOut(v.signer); self.len(v.observerTimes.count); for e in v.observerTimes { self.sigstoreInstant(e) }; self.int(v.logs); self.int(v.ctlogs); self.optionBytes(v.statement) }
+    mutating func verifierVerCode(_ v: VerifierVerCode) { u8(v.rawValue) }
+    mutating func verifierVerFault(_ v: VerifierVerFault) { self.verifierVerCode(v.code); self.str(v.message); self.optionSigstoreSigCode(v.cause) }
+    mutating func verifierPin(_ v: VerifierPin) { self.str(v.repo); self.optionString(v.tag); self.optionBytes(v.digest); self.bool(v.project) }
+    mutating func verifierPolicy(_ v: VerifierPolicy) { self.verifierPin(v.pin); self.int(v.maxAge); self.optionBytes(v.pinnedLaunch); self.len(v.registryIds.count); for e in v.registryIds { self.str(e) } }
+    mutating func verifierTrust(_ v: VerifierTrust) { self.bytes(v.sigstoreRoot); self.len(v.amdChains.count); for e in v.amdChains { self.bytes(e) }; self.bytes(v.intelRootPem); self.len(v.configKeys.count); for e in v.configKeys { self.bytes(e) }; self.len(v.freshnessKeys.count); for e in v.freshnessKeys { self.bytes(e) }; self.len(v.registryRoots.count); for e in v.registryRoots { self.bytes(e) } }
+    mutating func verifierItem(_ v: VerifierItem) { self.str(v.id); self.str(v.format); self.str(v.data) }
+    mutating func verifierArtifact(_ v: VerifierArtifact) { self.str(v.repo); self.str(v.tag); self.str(v.commit); self.str(v.subjectName); self.bytes(v.digest) }
+    mutating func verifierConfigId(_ v: VerifierConfigId) { self.str(v.name); self.bytes(v.digest); self.str(v.endorsementRef); self.str(v.signingKeyHint); self.str(v.registryId); self.int(v.approvalTime) }
+    mutating func verifierOutcome(_ v: VerifierOutcome) { self.str(v.platform); self.len(v.enclaveMeasurement.count); for e in v.enclaveMeasurement { self.bytes(e) }; self.len(v.expectedMeasurement.count); for e in v.expectedMeasurement { self.bytes(e) }; self.len(v.codeMeasurement.count); for e in v.codeMeasurement { self.bytes(e) }; self.len(v.items.count); for e in v.items { self.verifierItem(e) }; self.bytes(v.tlsKey); self.bytes(v.hpkeKey); self.int(v.expiry); self.int(v.now); self.verifierArtifact(v.code); self.optionVerifierConfigId(v.config); self.len(v.containers.count); for e in v.containers { self.bytes(e) } }
 }
 
 extension Reader {
@@ -199,6 +336,13 @@ extension Reader {
         switch u8() {
         case 0: return nil
         case 1: return (bytes(), bytes())
+        default: preconditionFailure("core: bad Option tag")
+        }
+    }
+    mutating func optionSigstoreSigCode() -> SigstoreSigCode? {
+        switch u8() {
+        case 0: return nil
+        case 1: return sigstoreSigCode()
         default: preconditionFailure("core: bad Option tag")
         }
     }
@@ -230,24 +374,66 @@ extension Reader {
         default: preconditionFailure("core: bad Option tag")
         }
     }
+    mutating func optionSigstoreWindow() -> SigstoreWindow? {
+        switch u8() {
+        case 0: return nil
+        case 1: return sigstoreWindow()
+        default: preconditionFailure("core: bad Option tag")
+        }
+    }
+    mutating func optionSigstoreInstant() -> SigstoreInstant? {
+        switch u8() {
+        case 0: return nil
+        case 1: return sigstoreInstant()
+        default: preconditionFailure("core: bad Option tag")
+        }
+    }
+    mutating func optionVerifierConfigId() -> VerifierConfigId? {
+        switch u8() {
+        case 0: return nil
+        case 1: return verifierConfigId()
+        default: preconditionFailure("core: bad Option tag")
+        }
+    }
+    mutating func resultStringVerifierVerFault() throws -> String {
+        switch u8() {
+        case 0: return str()
+        case 1: throw error(verifierVerFault())
+        default: preconditionFailure("core: bad Result tag")
+        }
+    }
     mutating func resultBytesFault() throws -> Data {
         switch u8() {
         case 0: return bytes()
-        case 1: let e = fault(); throw error(e.code, e.message, nil)
+        case 1: throw error(fault())
         default: preconditionFailure("core: bad Result tag")
         }
     }
     mutating func resultOriginFault() throws -> Origin {
         switch u8() {
         case 0: return origin()
-        case 1: let e = fault(); throw error(e.code, e.message, nil)
+        case 1: throw error(fault())
         default: preconditionFailure("core: bad Result tag")
         }
     }
     mutating func resultTokenFault() throws -> Token {
         switch u8() {
         case 0: return token()
-        case 1: let e = fault(); throw error(e.code, e.message, nil)
+        case 1: throw error(fault())
+        default: preconditionFailure("core: bad Result tag")
+        }
+    }
+    mutating func resultSigstoreVerifiedSigstoreSigFault() throws -> SigstoreVerified {
+        switch u8() {
+        case 0: return sigstoreVerified()
+        case 1: throw error(sigstoreSigFault())
+        default: preconditionFailure("core: bad Result tag")
+        }
+    }
+    mutating func resultVerifierOutcomeVerifierVerFault() throws -> VerifierOutcome {
+        switch u8() {
+        case 0: return verifierOutcome()
+        case 1: throw error(verifierVerFault())
         default: preconditionFailure("core: bad Result tag")
         }
     }
@@ -315,8 +501,73 @@ extension Reader {
         default: preconditionFailure("core: bad SessionAction tag")
         }
     }
+    mutating func sigstoreSigCode() -> SigstoreSigCode { SigstoreSigCode(rawValue: u8())! }
+    mutating func sigstoreSigFault() -> SigstoreSigFault { SigstoreSigFault(code: sigstoreSigCode(), message: str()) }
+    mutating func sigstoreInstant() -> SigstoreInstant { SigstoreInstant(sec: int(), nanos: int()) }
+    mutating func sigstoreWindow() -> SigstoreWindow { SigstoreWindow(start: sigstoreInstant(), end: optionSigstoreInstant()) }
+    mutating func sigstoreSanType() -> SigstoreSanType { SigstoreSanType(rawValue: u8())! }
+    mutating func sigstoreSan() -> SigstoreSan { SigstoreSan(sanType: sigstoreSanType(), value: str()) }
+    mutating func sigstoreArtifactInput() -> SigstoreArtifactInput { SigstoreArtifactInput(data: optionBytes(), digest: optionBytes()) }
+    mutating func sigstoreSanSpec() -> SigstoreSanSpec {
+        switch u8() {
+        case 0: return .exact(value: str())
+        case 1: return .pat(pattern: str())
+        default: preconditionFailure("core: bad SigstoreSanSpec tag")
+        }
+    }
+    mutating func sigstoreIdentity() -> SigstoreIdentity { SigstoreIdentity(san: sigstoreSanSpec(), sanType: sigstoreSanType(), issuer: str(), extensions: (0..<len()).map { _ in (str(), str()) }) }
+    mutating func sigstoreTrustedKey() -> SigstoreTrustedKey {
+        switch u8() {
+        case 0: return .trustedKey(spki: bytes(), keyDetails: str(), hint: optionString(), validFor: optionSigstoreWindow())
+        case 1: return .pinnedCert(der: bytes(), hint: optionString(), validFor: optionSigstoreWindow())
+        default: preconditionFailure("core: bad SigstoreTrustedKey tag")
+        }
+    }
+    mutating func sigstorePolicyKind() -> SigstorePolicyKind {
+        switch u8() {
+        case 0: return .certIdentity(id: sigstoreIdentity())
+        case 1: return .keySet(keys: (0..<len()).map { _ in sigstoreTrustedKey() })
+        default: preconditionFailure("core: bad SigstorePolicyKind tag")
+        }
+    }
+    mutating func sigstoreSelector() -> SigstoreSelector {
+        switch u8() {
+        case 0: return .any
+        case 1: return .first
+        case 2: return .named(name: str())
+        default: preconditionFailure("core: bad SigstoreSelector tag")
+        }
+    }
+    mutating func sigstorePolicy() -> SigstorePolicy { SigstorePolicy(kind: sigstorePolicyKind(), tlogThreshold: int(), sctThreshold: int(), selector: sigstoreSelector(), requireObserverTime: bool(), now: optionSigstoreInstant()) }
+    mutating func sigstoreSignerOut() -> SigstoreSignerOut {
+        switch u8() {
+        case 0: return .identityOut(san: sigstoreSan(), issuer: optionString(), fulcio: (0..<len()).map { _ in (str(), str()) })
+        case 1: return .keyOut(hint: str())
+        default: preconditionFailure("core: bad SigstoreSignerOut tag")
+        }
+    }
+    mutating func sigstoreVerified() -> SigstoreVerified { SigstoreVerified(signer: sigstoreSignerOut(), observerTimes: (0..<len()).map { _ in sigstoreInstant() }, logs: int(), ctlogs: int(), statement: optionBytes()) }
+    mutating func verifierVerCode() -> VerifierVerCode { VerifierVerCode(rawValue: u8())! }
+    mutating func verifierVerFault() -> VerifierVerFault { VerifierVerFault(code: verifierVerCode(), message: str(), cause: optionSigstoreSigCode()) }
+    mutating func verifierPin() -> VerifierPin { VerifierPin(repo: str(), tag: optionString(), digest: optionBytes(), project: bool()) }
+    mutating func verifierPolicy() -> VerifierPolicy { VerifierPolicy(pin: verifierPin(), maxAge: int(), pinnedLaunch: optionBytes(), registryIds: (0..<len()).map { _ in str() }) }
+    mutating func verifierTrust() -> VerifierTrust { VerifierTrust(sigstoreRoot: bytes(), amdChains: (0..<len()).map { _ in bytes() }, intelRootPem: bytes(), configKeys: (0..<len()).map { _ in bytes() }, freshnessKeys: (0..<len()).map { _ in bytes() }, registryRoots: (0..<len()).map { _ in bytes() }) }
+    mutating func verifierItem() -> VerifierItem { VerifierItem(id: str(), format: str(), data: str()) }
+    mutating func verifierArtifact() -> VerifierArtifact { VerifierArtifact(repo: str(), tag: str(), commit: str(), subjectName: str(), digest: bytes()) }
+    mutating func verifierConfigId() -> VerifierConfigId { VerifierConfigId(name: str(), digest: bytes(), endorsementRef: str(), signingKeyHint: str(), registryId: str(), approvalTime: int()) }
+    mutating func verifierOutcome() -> VerifierOutcome { VerifierOutcome(platform: str(), enclaveMeasurement: (0..<len()).map { _ in bytes() }, expectedMeasurement: (0..<len()).map { _ in bytes() }, codeMeasurement: (0..<len()).map { _ in bytes() }, items: (0..<len()).map { _ in verifierItem() }, tlsKey: bytes(), hpkeKey: bytes(), expiry: int(), now: int(), code: verifierArtifact(), config: optionVerifierConfigId(), containers: (0..<len()).map { _ in bytes() }) }
 }
 // ffi:end
+
+/// A callback's encoded result handed to Rust malloc'd (Rust frees it); the callback's status 0.
+func handOut(_ w: Writer, _ out: UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>?, _ outLen: UnsafeMutablePointer<Int>?) -> Int32 {
+    let n = w.data.count
+    let buf = malloc(max(n, 1))!.assumingMemoryBound(to: UInt8.self)
+    w.data.copyBytes(to: buf, count: n)
+    out!.pointee = buf
+    outLen!.pointee = n
+    return 0
+}
 
 // The opaque core State and the run wrapper; a lock serialises the runs of
 // one exchange (a dropped body closes it from another task).
@@ -387,6 +638,11 @@ enum Core {
         Reader(w.data.withUnsafeBytes { bytes in buffer { ehbp_call(op, bytes.baseAddress, bytes.count, $0, $1) } })
     }
 
+    /// A trait-taking method of the Sigstore or verifier core by op number (METHODS in gen_ffi.py) over `cryptoCallback`.
+    static func method(_ op: UInt32, _ w: Writer) -> Reader {
+        Reader(w.data.withUnsafeBytes { bytes in buffer { ehbp_method(op, bytes.baseAddress, bytes.count, cryptoCallback, nil, $0, $1) } })
+    }
+
         // core:begin (generated by conformance/tools/gen_core.py; do not edit)
     // The pure core functions by op number (OPS in gen_ffi.py), over the C ABI.
 
@@ -453,6 +709,33 @@ enum Core {
     static func newSession() -> SessionStore {
         let w = Writer()
         var r = call(12, w); defer { precondition(r.atEnd, "core: trailing bytes") }; return r.sessionStore()
+    }
+
+    static func sigstoreCodeString(_ code: SigstoreSigCode) -> String {
+        var w = Writer(); w.sigstoreSigCode(code)
+        var r = call(13, w); defer { precondition(r.atEnd, "core: trailing bytes") }; return r.str()
+    }
+
+    static func verifierCodeString(_ code: VerifierVerCode) -> String {
+        var w = Writer(); w.verifierVerCode(code)
+        var r = call(14, w); defer { precondition(r.atEnd, "core: trailing bytes") }; return r.str()
+    }
+
+    static func verifierDefaultKeys() -> [Data] {
+        let w = Writer()
+        var r = call(15, w); defer { precondition(r.atEnd, "core: trailing bytes") }; return (0..<r.len()).map { _ in r.bytes() }
+    }
+
+    /// Over the Sigstore and verifier Crypto trait behind `cryptoCallback` (ehbp_method).
+    static func sigstoreVerify(_ bundle: Data, _ root: Data, _ policy: SigstorePolicy, _ artifact: SigstoreArtifactInput) throws -> SigstoreVerified {
+        var w = Writer(); w.bytes(bundle); w.bytes(root); w.sigstorePolicy(policy); w.sigstoreArtifactInput(artifact)
+        var r = method(0, w); defer { precondition(r.atEnd, "core: trailing bytes") }; return try r.resultSigstoreVerifiedSigstoreSigFault()
+    }
+
+    /// Over the Sigstore and verifier Crypto trait behind `cryptoCallback` (ehbp_method).
+    static func verifierVerify(_ document: Data, _ nonce: Data, _ trust: VerifierTrust, _ policy: VerifierPolicy, _ now: Int64) throws -> VerifierOutcome {
+        var w = Writer(); w.bytes(document); w.bytes(nonce); w.verifierTrust(trust); w.verifierPolicy(policy); w.int(now)
+        var r = method(1, w); defer { precondition(r.atEnd, "core: trailing bytes") }; return try r.resultVerifierOutcomeVerifierVerFault()
     }
     // core:end
 }
