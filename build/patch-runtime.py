@@ -41,8 +41,8 @@ Running it twice is a no-op.
       the GC), so a 128 KiB chunk costs 2 MiB of pointerful heap and the
       collector throttles the server. SeqOfBytes builds a []byte-backed
       ImmutableArray (GoByteArray) instead; slices share it, a concatenation
-      of byte arrays flattens to bytes, and the places that assumed the boxed
-      array accept any ImmutableArray.
+      of byte arrays flattens to bytes, ToByteArray copies leaf by leaf, and
+      the places that assumed the boxed array accept any ImmutableArray.
   all: the generated printer (Go String, JS toString, Python __dafnystr__ and
       __repr__, Rust DafnyPrint and Debug, Java toString) of every constructor
       in SECRET_TYPES is replaced by "<Module>.<Datatype>.<Ctor>(<redacted>)",
@@ -333,16 +333,27 @@ func appendByteLeaves(out []byte, seq Sequence) ([]byte, bool) {
 	return arr
 }""",
         """func ToByteArray(x Sequence) []byte {
-	array := x.ToArray()
-	if byteArray, ok := array.(GoByteArray); ok {
-		return slices.Clone(byteArray.contents)
+	return appendBytes(make([]byte, 0, x.Cardinality()), x)
+}
+
+// appendBytes copies a sequence leaf by leaf: flattening a lazy concatenation
+// of a boxed leaf (a frame header) and a byte-backed one (ciphertext) through
+// ToArray would box every byte (16 bytes each). A byte-backed leaf is one append.
+func appendBytes(out []byte, s Sequence) []byte {
+	switch v := s.(type) {
+	case *LazySequence:
+		return appendBytes(out, v.Box().Get().(Sequence))
+	case *ConcatSequence:
+		return appendBytes(appendBytes(out, v.Left()), v.Right())
 	}
-	nativeArray := array.(GoNativeArray)
-	arr := make([]byte, len(nativeArray.contents))
-	for i, v := range nativeArray.contents {
-		arr[i] = v.(byte)
+	arr := s.ToArray()
+	if b, ok := arr.(GoByteArray); ok {
+		return append(out, b.contents...)
 	}
-	return arr
+	for i, n := uint32(0), arr.Length(); i < n; i++ {
+		out = append(out, arr.Select(i).(byte))
+	}
+	return out
 }""",
     ),
     (

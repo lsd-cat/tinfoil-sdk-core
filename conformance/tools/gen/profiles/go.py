@@ -22,22 +22,22 @@ core = dict(
     returns={"Result<bytes, Fault>": "([]byte, error)", "string": "string", "Option<bytes>": "[]byte", "Result<Token, Fault>": "(*SessionRecoveryToken, error)"},
     ret={
         "Result<bytes, Fault>": "return bytesResult($expr)",
-        "string": "return native.String($expr)",
+        "string": "return $expr.VerbatimString(false)",
         "Option<bytes>": """\
 o := $expr
 if !o.Is_Some() {
 	return nil
 }
-return native.Bytes(o.Dtor_value().(_dafny.Sequence))""",
+return _dafny.ToByteArray(o.Dtor_value().(_dafny.Sequence))""",
         "Result<Token, Fault>": """\
 r := $expr
 if err := resultErr(r); err != nil {
 	return nil, err
 }
 tok := r.Dtor_value().(core.Token)
-return &SessionRecoveryToken{native.Bytes(tok.Dtor_exportedSecret()), native.Bytes(tok.Dtor_requestEnc())}, nil""",
+return &SessionRecoveryToken{_dafny.ToByteArray(tok.Dtor_exportedSecret()), _dafny.ToByteArray(tok.Dtor_requestEnc())}, nil""",
     },
-    wrap={"bytes": "native.Seq($x)", "string": "native.Str($x)", "uint64": "$x"},
+    wrap={"bytes": "_dafny.SeqOfBytes($x)", "string": "_dafny.UnicodeSeqOfUtf8Bytes($x)", "uint64": "$x"},
     call={"EHBP": "core.Companion_Default___.$fn($args)", "EHBPEvents": "ev.Companion_Default___.$fn($args)", "Kit.Hex": "kithex.Companion_Default___.$fn($args)"},
     param="$name $type",
     overrides={

@@ -11,7 +11,7 @@ func (CoreAPI) {{ m.name }}({{ m.params }}) {{ m.returns }} {
 func resultErr(r wrappers.Result) error {
 	if r.Is_Failure() {
 		f := r.Dtor_error().(core.Fault)
-		return native.Error(f.Dtor_code(), native.String(f.Dtor_message()), nil)
+		return protocol.FromCore(f.Dtor_code(), f.Dtor_message().VerbatimString(false), nil)
 	}
 	return nil
 }
@@ -20,5 +20,5 @@ func bytesResult(r wrappers.Result) ([]byte, error) {
 	if err := resultErr(r); err != nil {
 		return nil, err
 	}
-	return native.Bytes(r.Dtor_value().(_dafny.Sequence)), nil
+	return _dafny.ToByteArray(r.Dtor_value().(_dafny.Sequence)), nil
 }

@@ -1,8 +1,8 @@
 // Package native is the Go native glue of the event-driven core
 // (ehbp/events.dfy): three objects the core's actions drive, Crypto,
-// Http and Session (one Dafny trait each, docs/ports.md section 1), and the
-// pump of section 2 over the core's Perform with the runtime conversions.
-// Nothing here decides anything.
+// Http and Session (one Dafny trait each, docs/ports.md section 1). Http
+// holds the exchange and feeds the core's Run (section 2); the conversions
+// are the patched runtime's (build/patch-runtime.py). Nothing here decides anything.
 package native
 
 import (
@@ -88,18 +88,18 @@ type Crypto struct{}
 
 func (Crypto) String() string { return "Crypto" }
 func (Crypto) X25519(scalar, point _dafny.Sequence) _dafny.Sequence {
-	return Seq(X25519(Bytes(scalar), Bytes(point)))
+	return _dafny.SeqOfBytes(X25519(_dafny.ToByteArray(scalar), _dafny.ToByteArray(point)))
 }
 func (Crypto) HmacSha256(key, data _dafny.Sequence) _dafny.Sequence {
-	return Seq(HmacSha256(Bytes(key), Bytes(data)))
+	return _dafny.SeqOfBytes(HmacSha256(_dafny.ToByteArray(key), _dafny.ToByteArray(data)))
 }
 func (Crypto) AeadSeal(key, nonce, plaintext _dafny.Sequence) _dafny.Sequence {
-	return Seq(AeadSeal(Bytes(key), Bytes(nonce), Bytes(plaintext)))
+	return _dafny.SeqOfBytes(AeadSeal(_dafny.ToByteArray(key), _dafny.ToByteArray(nonce), _dafny.ToByteArray(plaintext)))
 }
 func (Crypto) AeadOpen(key, nonce, ciphertext _dafny.Sequence) (bool, _dafny.Sequence) {
-	ok, plaintext := AeadOpen(Bytes(key), Bytes(nonce), Bytes(ciphertext))
-	return ok, Seq(plaintext)
+	ok, plaintext := AeadOpen(_dafny.ToByteArray(key), _dafny.ToByteArray(nonce), _dafny.ToByteArray(ciphertext))
+	return ok, _dafny.SeqOfBytes(plaintext)
 }
 func (Crypto) RandomBytes(length _dafny.Int) _dafny.Sequence {
-	return Seq(RandomBytes(length.Int()))
+	return _dafny.SeqOfBytes(RandomBytes(length.Int()))
 }

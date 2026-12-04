@@ -15,11 +15,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/client"
 	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/identity"
 	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/protocol"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // testClient encrypts requests with the standard library's HPKE, independent

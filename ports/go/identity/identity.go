@@ -96,11 +96,11 @@ func (i *Identity) MarshalPublicKeyHex() string {
 
 // MarshalConfig returns a binary representation of the identity compatible with RFC9458 application/ohttp-keys
 func (i *Identity) MarshalConfig() ([]byte, error) {
-	r := core.Companion_Default___.MarshalConfig(native.Seq(i.pk.Bytes()))
+	r := core.Companion_Default___.MarshalConfig(_dafny.SeqOfBytes(i.pk.Bytes()))
 	if err := resultErr(r); err != nil {
 		return nil, err
 	}
-	return native.Bytes(r.Dtor_value().(_dafny.Sequence)), nil
+	return _dafny.ToByteArray(r.Dtor_value().(_dafny.Sequence)), nil
 }
 
 // ConfigHandler is an HTTP handler that returns the identity's configuration
@@ -118,7 +118,7 @@ func (i *Identity) ConfigHandler(w http.ResponseWriter, r *http.Request) {
 func resultErr(r wrappers.Result) error {
 	if r.Is_Failure() {
 		f := r.Dtor_error().(core.Fault)
-		return native.Error(f.Dtor_code(), native.String(f.Dtor_message()), nil)
+		return protocol.FromCore(f.Dtor_code(), f.Dtor_message().VerbatimString(false), nil)
 	}
 	return nil
 }

@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/protocol"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/protocol"
 )
 
 func requireIdentitiesEqual(t *testing.T, expected, actual *Identity) {

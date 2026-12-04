@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/identity"
 	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/protocol"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // echoServer serves the key configuration and an encrypted echo of the body at /secure.

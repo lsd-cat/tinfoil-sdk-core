@@ -51,7 +51,7 @@ func (w *responseWriter) WriteHeader(statusCode int) {
 }
 
 func (w *responseWriter) Write(data []byte) (int, error) {
-	w.x.Feed(sv.Companion_SEvent_.Create_HandlerChunk_(native.Seq(data)))
+	w.x.Feed(sv.Companion_SEvent_.Create_HandlerChunk_(_dafny.SeqOfBytes(data)))
 	return len(data), nil
 }
 

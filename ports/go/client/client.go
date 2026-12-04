@@ -1,7 +1,7 @@
 // Package client is the Go API shim over the event-driven EHBP core
 // (ehbp/events.dfy): an http.RoundTripper that encrypts request bodies
-// and decrypts responses. Every exchange is driven by ports/go/internal/native's
-// pump; every protocol decision is made by the core (docs/ports.md
+// and decrypts responses. Every exchange is one native.Http fed to the
+// core's Run; every protocol decision is made by the core (docs/ports.md
 // section 3).
 package client
 
@@ -113,7 +113,7 @@ func parseOrigin(server string) (core.Origin, error) {
 	if hasPort {
 		optPort = wrappers.Companion_Option_.Create_Some_(_dafny.IntOfInt(port))
 	}
-	r := core.Companion_Default___.MakeOrigin(native.Str(scheme), native.Str(host), optPort, hasUserinfo)
+	r := core.Companion_Default___.MakeOrigin(_dafny.UnicodeSeqOfUtf8Bytes(scheme), _dafny.UnicodeSeqOfUtf8Bytes(host), optPort, hasUserinfo)
 	if err := resultErr(r); err != nil {
 		return core.Origin{}, err
 	}
@@ -144,30 +144,30 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		defer context.AfterFunc(req.Context(), func() { _ = body.Close() })()
 	}
 	scheme, host, port, hasPort, hasUserinfo := parts(req.URL)
-	start := ev.Companion_Event_.Create_Start_(native.Str(req.Method), native.Str(req.URL.String()),
-		native.Str(scheme), native.Str(host), _dafny.IntOfInt(port), hasPort, hasUserinfo,
+	start := ev.Companion_Event_.Create_Start_(_dafny.UnicodeSeqOfUtf8Bytes(req.Method), _dafny.UnicodeSeqOfUtf8Bytes(req.URL.String()),
+		_dafny.UnicodeSeqOfUtf8Bytes(scheme), _dafny.UnicodeSeqOfUtf8Bytes(host), _dafny.IntOfInt(port), hasPort, hasUserinfo,
 		native.HeaderSeq(req.Header), body != nil)
-	x := native.NewHttp(ev.Companion_Default___.Initial(t.origin, native.Seq(t.publicKey)),
+	x := native.NewHttp(ev.Companion_Default___.Initial(t.origin, _dafny.SeqOfBytes(t.publicKey)),
 		&t.session, t.roundTripper().RoundTrip, outgoing, body)
-	x.Feed(start)
+	a, err := x.Feed(start)
 	switch {
-	case x.Failure != nil:
-		if protocol.CodeOf(x.Failure) == protocol.KeyConfigMismatch {
-			return nil, identity.NewKeyConfigError(x.Failure)
+	case err != nil:
+		if protocol.CodeOf(err) == protocol.KeyConfigMismatch {
+			return nil, identity.NewKeyConfigError(err)
 		}
-		return nil, x.Failure
-	case x.Passthrough:
+		return nil, err
+	case a.Is_Passthrough():
 		resp := x.Response
-		if len(x.Prefix) > 0 {
+		if prefix := _dafny.ToByteArray(a.Dtor_prefix()); len(prefix) > 0 {
 			resp.Body = struct {
 				io.Reader
 				io.Closer
-			}{io.MultiReader(bytes.NewReader(x.Prefix), resp.Body), resp.Body}
+			}{io.MultiReader(bytes.NewReader(prefix), resp.Body), resp.Body}
 		}
 		return resp, nil
-	case x.Done:
+	case a.Is_Done():
 		resp := x.Response
-		resp.Header, resp.ContentLength, resp.Body = x.Headers, -1, &native.BodyReader{X: x}
+		resp.Header, resp.ContentLength, resp.Body = native.HeaderPairs(a.Dtor_headers()), -1, &native.BodyReader{X: x}
 		return resp, nil
 	}
 	return nil, errors.New("exchange ended without an outcome")
@@ -193,12 +193,12 @@ func Discover(ctx context.Context, server string, opts ...Option) ([]byte, error
 	if err != nil {
 		return nil, protocol.Errorf(protocol.InvalidInput, "failed to parse server URL: %w", err)
 	}
-	x := native.NewHttp(ev.Companion_Default___.Initial(t.origin, native.Seq(nil)), &t.session, noRedirectClient(t.httpClient).Do, keys, nil)
-	x.Feed(ev.Companion_Event_.Create_DiscoverStart_())
-	if x.Failure != nil {
-		return nil, x.Failure
+	x := native.NewHttp(ev.Companion_Default___.Initial(t.origin, _dafny.SeqOfBytes(nil)), &t.session, noRedirectClient(t.httpClient).Do, keys, nil)
+	a, err := x.Feed(ev.Companion_Event_.Create_DiscoverStart_())
+	if err != nil {
+		return nil, err
 	}
-	return x.PublicKey, nil
+	return _dafny.ToByteArray(a.Dtor_publicKey()), nil
 }
 
 // noRedirectClient copies c with a policy that returns the first response, so
@@ -220,12 +220,19 @@ func (t *Transport) SessionRecoveryToken() *SessionRecoveryToken {
 		return nil
 	}
 	return &SessionRecoveryToken{
-		ExportedSecret: native.Bytes(tok.Dtor_exportedSecret()),
-		RequestEnc:     native.Bytes(tok.Dtor_requestEnc()),
+		ExportedSecret: _dafny.ToByteArray(tok.Dtor_exportedSecret()),
+		RequestEnc:     _dafny.ToByteArray(tok.Dtor_requestEnc()),
 	}
 }
 
 // selfCheck: the core's primitive vectors through this port's Crypto.
 
 // SelfCheck runs the core's primitive vectors through this port's Crypto.
-func SelfCheck() []string { return native.SelfCheck() }
+func SelfCheck() []string {
+	failures := ev.Companion_Default___.SelfCheck(native.Crypto{})
+	var out []string
+	for i := uint32(0); i < failures.Cardinality(); i++ {
+		out = append(out, failures.Select(i).(_dafny.Sequence).VerbatimString(false))
+	}
+	return out
+}

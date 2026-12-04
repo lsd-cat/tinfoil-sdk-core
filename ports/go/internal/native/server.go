@@ -2,7 +2,7 @@ package native
 
 // The server's native glue over EHBPServer.ServerStep (ehbp/server.dfy):
 // Server is the core's SHttp, the crypto is the client's Crypto, and run is
-// the pump. Nothing here decides anything.
+// the loop over SPerform. Nothing here decides anything.
 
 import (
 	"cmp"
@@ -14,6 +14,7 @@ import (
 	ev "github.com/lsd-cat/tinfoil-sdk-core/ports/go/generated/EHBPEvents"
 	sv "github.com/lsd-cat/tinfoil-sdk-core/ports/go/generated/EHBPServer"
 	_dafny "github.com/lsd-cat/tinfoil-sdk-core/ports/go/generated/dafny"
+	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/protocol"
 )
 
 // Server is the native state of one server-side exchange: the request body
@@ -33,7 +34,7 @@ type Server struct {
 }
 
 func NewServer(privateKey, publicKey []byte, body io.Reader, w http.ResponseWriter) *Server {
-	return &Server{state: sv.Companion_Default___.ServerInitial(Seq(privateKey), Seq(publicKey)), body: body, W: w}
+	return &Server{state: sv.Companion_Default___.ServerInitial(_dafny.SeqOfBytes(privateKey), _dafny.SeqOfBytes(publicKey)), body: body, W: w}
 }
 
 // Server is the core's SHttp: each method converts at the runtime boundary
@@ -46,19 +47,21 @@ func (x *Server) PassRequest() {
 	}
 }
 func (x *Server) Respond(status _dafny.Int, code core.Code, message _dafny.Sequence, headers _dafny.Sequence, body _dafny.Sequence) {
-	x.Failure = Error(code, String(message), x.bodyErr)
+	x.Failure = protocol.FromCore(code, message.VerbatimString(false), x.bodyErr)
 	for name, values := range HeaderPairs(headers) {
 		x.W.Header()[name] = values
 	}
 	x.W.WriteHeader(status.Int())
-	_, _ = x.W.Write(Bytes(body))
+	_, _ = x.W.Write(_dafny.ToByteArray(body))
 }
 func (x *Server) Read(stream ev.Stream) (bool, _dafny.Sequence, bool) {
 	data, eof, ok := readChunk(x.body, &x.bodyErr)
-	return ok, Seq(data), eof
+	return ok, _dafny.SeqOfBytes(data), eof
 }
-func (x *Server) EmitPlaintext(data _dafny.Sequence) { x.Plain = append(x.Plain, Bytes(data)...) }
-func (x *Server) Close(stream ev.Stream)             { x.EOF = x.EOF || stream.Is_RequestBody() }
+func (x *Server) EmitPlaintext(data _dafny.Sequence) {
+	x.Plain = append(x.Plain, _dafny.ToByteArray(data)...)
+}
+func (x *Server) Close(stream ev.Stream) { x.EOF = x.EOF || stream.Is_RequestBody() }
 func (x *Server) Dispatch() bool {
 	x.Dispatched = true
 	if x.Handler == nil {
@@ -79,17 +82,17 @@ func (x *Server) Write(data _dafny.Sequence, end ev.BodyEnd) {
 	if end.Is_Aborted() {
 		panic(http.ErrAbortHandler)
 	}
-	_, _ = x.W.Write(Bytes(data))
+	_, _ = x.W.Write(_dafny.ToByteArray(data))
 	if f, ok := x.W.(http.Flusher); ok {
 		f.Flush()
 	}
 }
 func (x *Server) Fail(code core.Code, message _dafny.Sequence) {
-	x.Failure = Error(code, String(message), x.bodyErr)
+	x.Failure = protocol.FromCore(code, message.VerbatimString(false), x.bodyErr)
 }
 
 // run feeds events to ServerStep until an action list produces none. The
-// handler runs inside Dispatch, so its reads and writes are nested pumps.
+// handler runs inside Dispatch, so its reads and writes are nested runs.
 func (x *Server) run(acts []sv.SAction) {
 	var events []sv.SEvent
 	for {
@@ -118,10 +121,10 @@ func (x *Server) step(e sv.SEvent) []sv.SAction {
 	return out
 }
 
-// Feed runs the pump on one handler event: HandlerRead, HandlerHead, HandlerChunk or HandlerDone.
+// Feed runs the loop on one handler event: HandlerRead, HandlerHead, HandlerChunk or HandlerDone.
 func (x *Server) Feed(e sv.SEvent) { x.run(x.step(e)) }
 
-// Start feeds the request head; the pump then runs to PassRequest, Respond or
+// Start feeds the request head; the loop then runs to PassRequest, Respond or
 // Dispatch (and, with a Handler, through the handler to the end of the response).
 func (x *Server) Start(headers http.Header, hasBody bool) {
 	x.Feed(sv.Companion_SEvent_.Create_RequestStart_(HeaderSeq(headers), hasBody))

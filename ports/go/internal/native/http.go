@@ -2,6 +2,7 @@ package native
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"io"
 	"net/http"
@@ -9,10 +10,13 @@ import (
 	"sync"
 
 	ev "github.com/lsd-cat/tinfoil-sdk-core/ports/go/generated/EHBPEvents"
+	wrappers "github.com/lsd-cat/tinfoil-sdk-core/ports/go/generated/Std_Wrappers"
 	_dafny "github.com/lsd-cat/tinfoil-sdk-core/ports/go/generated/dafny"
+	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/protocol"
 )
 
-// http: the only block holding native state; one Http per request or discovery.
+// http: the only block holding native state; one Http per request or
+// discovery. Feed is its entry into the core's Run (docs/ports.md section 2).
 
 type Http struct {
 	mu                        sync.Mutex
@@ -29,12 +33,8 @@ type Http struct {
 	respBody                  io.ReadCloser // the native response body
 	sendErr, respErr, bodyErr error         // native causes behind a Transport failure
 
-	// The outcome, written by the terminal actions and read by the shim.
-	Response                    *http.Response // the native response, every field the stack set
-	Failure                     error
-	Passthrough, Done, Finished bool
-	Prefix, PublicKey, Plain    []byte // Plain: EmitPlaintext since the last Read
-	Headers                     http.Header
+	Response *http.Response // the native response, every field the stack set
+	Plain    []byte         // EmitPlaintext since the last Read
 }
 
 // NewHttp binds a core state to the native pieces: send performs one HTTP transaction from template; body is the caller's body or nil.
@@ -49,10 +49,63 @@ func NewHttp(state ev.State, session *Session, send func(*http.Request) (*http.R
 
 // ResponseHttp runs a token-only exchange (DeriveStart, DecryptStart: the
 // state and first event) over body, which may be nil.
-func ResponseHttp(body io.ReadCloser, start _dafny.Tuple) *Http {
+func ResponseHttp(body io.ReadCloser, start _dafny.Tuple) (*Http, ev.Action, error) {
 	x := &Http{respBody: body, state: (*start.IndexInt(0)).(ev.State)}
-	x.Feed((*start.IndexInt(1)).(ev.Event))
-	return x
+	a, err := x.Feed((*start.IndexInt(1)).(ev.Event))
+	return x, a, err
+}
+
+// Feed runs the core's Run on one caller event (Start, DiscoverStart,
+// CallerRead or CallerClose): the terminal action it reached, if any, read
+// through its accessors; a Fail is returned as the error instead.
+func (x *Http) Feed(e ev.Event) (ev.Action, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	var out wrappers.Option
+	x.state, out = ev.Companion_Default___.Run(Crypto{}, x, x.session, x.state, e)
+	if !x.handed {
+		x.close(requestBody) // the core never asked for it
+	}
+	if !out.Is_Some() {
+		return ev.Action{}, nil
+	}
+	a := out.Dtor_value().(ev.Action)
+	if a.Is_Fail() {
+		return a, protocol.FromCore(a.Dtor_code(), a.Dtor_message().VerbatimString(false), cmp.Or(x.sendErr, x.respErr, x.bodyErr))
+	}
+	return a, nil
+}
+
+// State is the core's state, for KeysOf once the run emitted Done.
+func (x *Http) State() ev.State { return x.state }
+
+// BodyReader is the decrypted body after Done: each Read drives the core with
+// CallerRead until it emits plaintext, finishes or fails; Close releases it.
+type BodyReader struct {
+	X       *Http
+	pending []byte // Plain not yet handed to Read
+	err     error  // sticky: io.EOF once Finished, else the failure
+}
+
+func (b *BodyReader) Read(p []byte) (int, error) {
+	for len(b.pending) == 0 {
+		if b.err != nil {
+			return 0, b.err
+		}
+		a, err := b.X.Feed(ev.Companion_Event_.Create_CallerRead_())
+		b.pending, b.X.Plain = b.X.Plain, nil
+		if err != nil || a.Is_Finished() {
+			b.err = cmp.Or(err, io.EOF)
+		}
+	}
+	n := copy(p, b.pending)
+	b.pending = b.pending[n:]
+	return n, nil
+}
+
+func (b *BodyReader) Close() error {
+	_, err := b.X.Feed(ev.Companion_Event_.Create_CallerClose_())
+	return err
 }
 
 // http: the five performers over net/http (send, readHead, write, read, close), written by hand.
@@ -107,7 +160,7 @@ func (x *Http) write(data []byte, end ev.BodyEnd) {
 	}
 	var reason error // CloseWithError(nil) is Close
 	if end.Is_Aborted() {
-		reason = Error(end.Dtor_code(), "request body failed", x.bodyErr)
+		reason = protocol.FromCore(end.Dtor_code(), "request body failed", x.bodyErr)
 	} else if err := x.wbuf.Flush(); err != nil {
 		reason = err
 	}
@@ -153,20 +206,44 @@ func readChunk(r io.Reader, cause *error) ([]byte, bool, bool) {
 
 var requestBody = ev.Companion_Stream_.Create_RequestBody_()
 
+// HeaderSeq converts headers to the core's seq<(string, string)>, one entry
+// per value.
+func HeaderSeq(h http.Header) _dafny.Sequence {
+	var pairs []interface{}
+	for name, values := range h {
+		for _, v := range values {
+			pairs = append(pairs, _dafny.TupleOf(_dafny.UnicodeSeqOfUtf8Bytes(name), _dafny.UnicodeSeqOfUtf8Bytes(v)))
+		}
+	}
+	return _dafny.SeqOf(pairs...)
+}
+
+// HeaderPairs converts the core's header list to a native Header, one Add per entry.
+func HeaderPairs(s _dafny.Sequence) http.Header {
+	out := make(http.Header)
+	for i := uint32(0); i < s.Cardinality(); i++ {
+		t := s.Select(i).(_dafny.Tuple)
+		out.Add((*t.IndexInt(0)).(_dafny.Sequence).VerbatimString(false), (*t.IndexInt(1)).(_dafny.Sequence).VerbatimString(false))
+	}
+	return out
+}
+
 // Http is the core's Http trait: each method converts at the runtime
 // boundary and calls one binding.
 func (x *Http) String() string { return "Http" }
 func (x *Http) Send(verb, url, headers _dafny.Sequence, hasBody bool) {
-	x.send(String(verb), String(url), HeaderPairs(headers), hasBody)
+	x.send(verb.VerbatimString(false), url.VerbatimString(false), HeaderPairs(headers), hasBody)
 }
 func (x *Http) ReadHead() (bool, _dafny.Int, _dafny.Sequence, bool) {
 	ok, status, head := x.readHead()
 	return ok, _dafny.IntOfInt(status), HeaderSeq(head), false
 }
-func (x *Http) Write(data _dafny.Sequence, end ev.BodyEnd) { x.write(Bytes(data), end) }
+func (x *Http) Write(data _dafny.Sequence, end ev.BodyEnd) { x.write(_dafny.ToByteArray(data), end) }
 func (x *Http) Read(stream ev.Stream) (bool, _dafny.Sequence, bool) {
 	data, eof, ok := x.read(stream)
-	return ok, Seq(data), eof
+	return ok, _dafny.SeqOfBytes(data), eof
 }
-func (x *Http) Close(stream ev.Stream)             { x.close(stream) }
-func (x *Http) EmitPlaintext(data _dafny.Sequence) { x.Plain = append(x.Plain, Bytes(data)...) }
+func (x *Http) Close(stream ev.Stream) { x.close(stream) }
+func (x *Http) EmitPlaintext(data _dafny.Sequence) {
+	x.Plain = append(x.Plain, _dafny.ToByteArray(data)...)
+}

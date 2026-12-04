@@ -45,59 +45,59 @@ func Core() CoreAPI { return CoreAPI{} }
 
 // ParseConfig: The public key of the first key configuration in `config` (RFC 9458, SPEC 3.2).
 func (CoreAPI) ParseConfig(config []byte) ([]byte, error) {
-	return bytesResult(core.Companion_Default___.ParseConfig(native.Seq(config)))
+	return bytesResult(core.Companion_Default___.ParseConfig(_dafny.SeqOfBytes(config)))
 }
 
 // MarshalConfig: The RFC 9458 key configuration for `publicKey` under the pinned suite; the key id is opaque and always 0.
 func (CoreAPI) MarshalConfig(publicKey []byte) ([]byte, error) {
-	return bytesResult(core.Companion_Default___.MarshalConfig(native.Seq(publicKey)))
+	return bytesResult(core.Companion_Default___.MarshalConfig(_dafny.SeqOfBytes(publicKey)))
 }
 
 // CheckPublicKey: `publicKey` itself once the core has checked its length.
 func (CoreAPI) CheckPublicKey(publicKey []byte) ([]byte, error) {
-	return bytesResult(core.Companion_Default___.CheckPublicKey(native.Seq(publicKey)))
+	return bytesResult(core.Companion_Default___.CheckPublicKey(_dafny.SeqOfBytes(publicKey)))
 }
 
 // NonceFor: `nonceBase` XOR `seqNo`, big-endian in the last 8 bytes (SPEC 4.4).
 func (CoreAPI) NonceFor(nonceBase []byte, seqNo uint64) ([]byte, error) {
-	return bytesResult(core.Companion_Default___.NonceFor(native.Seq(nonceBase), seqNo))
+	return bytesResult(core.Companion_Default___.NonceFor(_dafny.SeqOfBytes(nonceBase), seqNo))
 }
 
 // EncodeHex: Lowercase hex.
 func (CoreAPI) EncodeHex(data []byte) string {
-	return native.String(kithex.Companion_Default___.EncodeHex(native.Seq(data)))
+	return kithex.Companion_Default___.EncodeHex(_dafny.SeqOfBytes(data)).VerbatimString(false)
 }
 
 // DecodeHex: Strict hex decoding; none on any malformation.
 func (CoreAPI) DecodeHex(hex string) []byte {
-	o := kithex.Companion_Default___.DecodeHex(native.Str(hex))
+	o := kithex.Companion_Default___.DecodeHex(_dafny.UnicodeSeqOfUtf8Bytes(hex))
 	if !o.Is_Some() {
 		return nil
 	}
-	return native.Bytes(o.Dtor_value().(_dafny.Sequence))
+	return _dafny.ToByteArray(o.Dtor_value().(_dafny.Sequence))
 }
 
 // FormatToken: The SPEC 6.1.1 JSON form of a token from its two hex fields.
 func (CoreAPI) FormatToken(exportedSecretHex string, requestEncHex string) string {
-	return native.String(ev.Companion_Default___.FormatToken(native.Str(exportedSecretHex), native.Str(requestEncHex)))
+	return ev.Companion_Default___.FormatToken(_dafny.UnicodeSeqOfUtf8Bytes(exportedSecretHex), _dafny.UnicodeSeqOfUtf8Bytes(requestEncHex)).VerbatimString(false)
 }
 
 // ParseToken: The token of a SPEC 6.1.1 JSON document; any malformation is INVALID_TOKEN.
 func (CoreAPI) ParseToken(json string) (*SessionRecoveryToken, error) {
-	fields := ev.Companion_Default___.ParseToken(native.Str(json))
+	fields := ev.Companion_Default___.ParseToken(_dafny.UnicodeSeqOfUtf8Bytes(json))
 	r := core.Companion_Default___.ValidateTokenFields((*fields.IndexInt(0)).(wrappers.Option), (*fields.IndexInt(1)).(wrappers.Option))
 	if err := resultErr(r); err != nil {
 		return nil, err
 	}
 	tok := r.Dtor_value().(core.Token)
-	return &SessionRecoveryToken{native.Bytes(tok.Dtor_exportedSecret()), native.Bytes(tok.Dtor_requestEnc())}, nil
+	return &SessionRecoveryToken{_dafny.ToByteArray(tok.Dtor_exportedSecret()), _dafny.ToByteArray(tok.Dtor_requestEnc())}, nil
 }
 
 // resultErr is a core Result's Fault as a Go error: nil for Success.
 func resultErr(r wrappers.Result) error {
 	if r.Is_Failure() {
 		f := r.Dtor_error().(core.Fault)
-		return native.Error(f.Dtor_code(), native.String(f.Dtor_message()), nil)
+		return protocol.FromCore(f.Dtor_code(), f.Dtor_message().VerbatimString(false), nil)
 	}
 	return nil
 }
@@ -106,24 +106,24 @@ func bytesResult(r wrappers.Result) ([]byte, error) {
 	if err := resultErr(r); err != nil {
 		return nil, err
 	}
-	return native.Bytes(r.Dtor_value().(_dafny.Sequence)), nil
+	return _dafny.ToByteArray(r.Dtor_value().(_dafny.Sequence)), nil
 }
 
 // core:end
 
 // DeriveKeys runs the core from DeriveStart to Done and reads the material (RFC 9458 derivation).
 func (CoreAPI) DeriveKeys(exportedSecret, requestEnc, responseNonce []byte) ([]byte, []byte, error) {
-	token := core.Companion_Token_.Create_Token_(native.Seq(exportedSecret), native.Seq(requestEnc))
-	x := native.ResponseHttp(nil, ev.Companion_Default___.DeriveStart(token, native.Seq(responseNonce)))
-	if x.Failure != nil {
-		return nil, nil, x.Failure
+	token := core.Companion_Token_.Create_Token_(_dafny.SeqOfBytes(exportedSecret), _dafny.SeqOfBytes(requestEnc))
+	x, _, err := native.ResponseHttp(nil, ev.Companion_Default___.DeriveStart(token, _dafny.SeqOfBytes(responseNonce)))
+	if err != nil {
+		return nil, nil, err
 	}
 	keys := ev.Companion_Default___.KeysOf(x.State())
 	if !keys.Is_Some() {
 		return nil, nil, protocol.Errorf(protocol.HPKESetupFailed, "response key derivation did not complete")
 	}
 	km := keys.Dtor_value().(_dafny.Tuple)
-	return native.Bytes((*km.IndexInt(0)).(_dafny.Sequence)), native.Bytes((*km.IndexInt(1)).(_dafny.Sequence)), nil
+	return _dafny.ToByteArray((*km.IndexInt(0)).(_dafny.Sequence)), _dafny.ToByteArray((*km.IndexInt(1)).(_dafny.Sequence)), nil
 }
 
 // DecryptResponse replaces resp.Body with the authenticated plaintext stream
@@ -133,15 +133,15 @@ func (CoreAPI) DecryptResponse(resp *http.Response, token *SessionRecoveryToken)
 	if token == nil {
 		return protocol.Errorf(protocol.InvalidInput, "session recovery token is nil")
 	}
-	tok := core.Companion_Token_.Create_Token_(native.Seq(token.ExportedSecret), native.Seq(token.RequestEnc))
-	x := native.ResponseHttp(resp.Body, ev.Companion_Default___.DecryptStart(tok, _dafny.IntOfInt(resp.StatusCode), native.HeaderSeq(resp.Header)))
+	tok := core.Companion_Token_.Create_Token_(_dafny.SeqOfBytes(token.ExportedSecret), _dafny.SeqOfBytes(token.RequestEnc))
+	x, a, err := native.ResponseHttp(resp.Body, ev.Companion_Default___.DecryptStart(tok, _dafny.IntOfInt(resp.StatusCode), native.HeaderSeq(resp.Header)))
 	switch {
-	case x.Failure != nil:
-		return x.Failure
-	case x.Passthrough:
+	case err != nil:
+		return err
+	case a.Is_Passthrough():
 		return protocol.Errorf(protocol.MissingResponseNonce, "missing %s header", protocol.ResponseNonceHeader)
 	}
-	resp.Header, resp.ContentLength, resp.Body = x.Headers, -1, &native.BodyReader{X: x}
+	resp.Header, resp.ContentLength, resp.Body = native.HeaderPairs(a.Dtor_headers()), -1, &native.BodyReader{X: x}
 	return nil
 }
 
@@ -160,7 +160,7 @@ func (CoreAPI) EncryptRequest(publicKey []byte, req *http.Request) (*SessionReco
 	// sealing on its goroutine as req.Body is read.
 	send := func(wire *http.Request) (*http.Response, error) {
 		if tok := session.Token(); tok != nil {
-			token = &SessionRecoveryToken{ExportedSecret: native.Bytes(tok.Dtor_exportedSecret()), RequestEnc: native.Bytes(tok.Dtor_requestEnc())}
+			token = &SessionRecoveryToken{ExportedSecret: _dafny.ToByteArray(tok.Dtor_exportedSecret()), RequestEnc: _dafny.ToByteArray(tok.Dtor_requestEnc())}
 			req.Header.Set(protocol.EncapsulatedKeyHeader, wire.Header.Get(protocol.EncapsulatedKeyHeader))
 			req.Header.Set("Transfer-Encoding", "chunked")
 			req.Body, req.ContentLength, req.GetBody = wire.Body, -1, nil
@@ -168,21 +168,21 @@ func (CoreAPI) EncryptRequest(publicKey []byte, req *http.Request) (*SessionReco
 		}
 		return &http.Response{StatusCode: http.StatusInternalServerError, Header: http.Header{}, Body: http.NoBody}, nil
 	}
-	origin := core.Companion_Origin_.Create_Origin_(native.Str("https"), native.Str("ehbp"), _dafny.IntOfInt(443))
-	x := native.NewHttp(ev.Companion_Default___.Initial(origin, native.Seq(publicKey)), &session, send, &http.Request{}, req.Body)
-	done := make(chan struct{})
+	origin := core.Companion_Origin_.Create_Origin_(_dafny.UnicodeSeqOfUtf8Bytes("https"), _dafny.UnicodeSeqOfUtf8Bytes("ehbp"), _dafny.IntOfInt(443))
+	x := native.NewHttp(ev.Companion_Default___.Initial(origin, _dafny.SeqOfBytes(publicKey)), &session, send, &http.Request{}, req.Body)
+	done := make(chan error, 1)
 	go func() {
-		defer close(done)
-		x.Feed(ev.Companion_Event_.Create_Start_(native.Str(req.Method), native.Str("https://ehbp/"),
-			native.Str("https"), native.Str("ehbp"), _dafny.IntOfInt(0), false, false, native.HeaderSeq(nil), true))
+		_, err := x.Feed(ev.Companion_Event_.Create_Start_(_dafny.UnicodeSeqOfUtf8Bytes(req.Method), _dafny.UnicodeSeqOfUtf8Bytes("https://ehbp/"),
+			_dafny.UnicodeSeqOfUtf8Bytes("https"), _dafny.UnicodeSeqOfUtf8Bytes("ehbp"), _dafny.IntOfInt(0), false, false, native.HeaderSeq(nil), true))
+		done <- err
 	}()
 	select {
 	case <-sent:
 		return token, nil
-	case <-done:
-	}
-	if x.Failure != nil {
-		return nil, x.Failure
+	case err := <-done:
+		if err != nil {
+			return nil, err
+		}
 	}
 	return nil, protocol.Errorf(protocol.InvalidInput, "request body is empty")
 }

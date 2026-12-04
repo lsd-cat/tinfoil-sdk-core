@@ -14,6 +14,7 @@ import (
 	core "github.com/lsd-cat/tinfoil-sdk-core/ports/go/generated/EHBP"
 	ev "github.com/lsd-cat/tinfoil-sdk-core/ports/go/generated/EHBPEvents"
 	wrappers "github.com/lsd-cat/tinfoil-sdk-core/ports/go/generated/Std_Wrappers"
+	_dafny "github.com/lsd-cat/tinfoil-sdk-core/ports/go/generated/dafny"
 	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/identity"
 	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/internal/native"
 )
@@ -28,7 +29,7 @@ func unhex(t *testing.T, s string) []byte {
 }
 
 func TestSelfCheckPasses(t *testing.T) {
-	if failures := native.SelfCheck(); len(failures) != 0 {
+	if failures := client.SelfCheck(); len(failures) != 0 {
 		t.Fatalf("self-check failures: %v", failures)
 	}
 }
@@ -43,7 +44,7 @@ func TestHpkeVectorWithNativePrimitives(t *testing.T) {
 
 	pkR := unhex(t, "430f4b9859665145a6b1ba274024487bd66f03a2dd577d7753c68d7d7d00c00c")
 	info := unhex(t, "4f6465206f6e2061204772656369616e2055726e")
-	start := ev.Companion_Default___.SenderStart(native.Seq(pkR), native.Seq(info))
+	start := ev.Companion_Default___.SenderStart(_dafny.SeqOfBytes(pkR), _dafny.SeqOfBytes(info))
 	out := ev.Companion_HpkeOut_.Create_HContinue_((*start.IndexInt(0)).(ev.Hpke), (*start.IndexInt(1)).(ev.Action))
 	for i := 0; i < 64 && out.Is_HContinue(); i++ {
 		e := ev.Companion_Default___.PerformCrypto(native.Crypto{}, out.Dtor_action()).Dtor_e()
@@ -60,10 +61,10 @@ func TestHpkeVectorWithNativePrimitives(t *testing.T) {
 		"exporterSecret": "86017151bbff6a1940e8abae2ac9e0e7032e33df1eaaecc02ca6259b130d62df",
 	}
 	got := map[string]string{
-		"enc":            hex.EncodeToString(native.Bytes(out.Dtor_enc())),
-		"key":            hex.EncodeToString(native.Bytes(ctx.Dtor_key())),
-		"baseNonce":      hex.EncodeToString(native.Bytes(ctx.Dtor_baseNonce())),
-		"exporterSecret": hex.EncodeToString(native.Bytes(ctx.Dtor_exporterSecret())),
+		"enc":            hex.EncodeToString(_dafny.ToByteArray(out.Dtor_enc())),
+		"key":            hex.EncodeToString(_dafny.ToByteArray(ctx.Dtor_key())),
+		"baseNonce":      hex.EncodeToString(_dafny.ToByteArray(ctx.Dtor_baseNonce())),
+		"exporterSecret": hex.EncodeToString(_dafny.ToByteArray(ctx.Dtor_exporterSecret())),
 	}
 	for k, w := range want {
 		if got[k] != w {
@@ -71,13 +72,13 @@ func TestHpkeVectorWithNativePrimitives(t *testing.T) {
 		}
 	}
 	// The first seal: the vector's nonce, and a ciphertext that opens.
-	seal := ev.Companion_Default___.SealAction(ctx, native.Seq([]byte("Beauty is truth, truth beauty")))
-	if hex.EncodeToString(native.Bytes(seal.Dtor_nonce())) != "151d9929e2449747889bc923" {
-		t.Errorf("seal nonce = %x", native.Bytes(seal.Dtor_nonce()))
+	seal := ev.Companion_Default___.SealAction(ctx, _dafny.SeqOfBytes([]byte("Beauty is truth, truth beauty")))
+	if hex.EncodeToString(_dafny.ToByteArray(seal.Dtor_nonce())) != "151d9929e2449747889bc923" {
+		t.Errorf("seal nonce = %x", _dafny.ToByteArray(seal.Dtor_nonce()))
 	}
 	sealed := ev.Companion_Default___.PerformCrypto(native.Crypto{}, seal).Dtor_e()
 	opened := ev.Companion_Default___.PerformCrypto(native.Crypto{}, ev.Companion_Default___.OpenAction(ctx, sealed.Dtor_ciphertext())).Dtor_e()
-	if !opened.Dtor_ok() || string(native.Bytes(opened.Dtor_plaintext())) != "Beauty is truth, truth beauty" {
+	if !opened.Dtor_ok() || string(_dafny.ToByteArray(opened.Dtor_plaintext())) != "Beauty is truth, truth beauty" {
 		t.Errorf("open failed: %v", opened)
 	}
 }
@@ -151,9 +152,9 @@ func TestRoundTripAgainstMiddleware(t *testing.T) {
 // build/patch-runtime.py (SECRET_TYPES): logging a token or a context, or any
 // value holding one, must not expose key material.
 func TestGeneratedPrintersRedactSecrets(t *testing.T) {
-	secret := native.Seq(bytes.Repeat([]byte{0xAB}, 32))
+	secret := _dafny.SeqOfBytes(bytes.Repeat([]byte{0xAB}, 32))
 	token := core.Companion_Token_.Create_Token_(secret, secret)
-	ctx := ev.Companion_Ctx_.Create_Ctx_(secret, native.Seq(make([]byte, 12)), secret, 0)
+	ctx := ev.Companion_Ctx_.Create_Ctx_(secret, _dafny.SeqOfBytes(make([]byte, 12)), secret, 0)
 	store := ev.Companion_SessionStore_.Create_SessionStore_(1, wrappers.Companion_Option_.Create_Some_(token))
 	for _, v := range []any{token, ctx, store, ev.Companion_Action_.Create_PublishToken_(1, secret, secret)} {
 		if s := fmt.Sprint(v); !strings.Contains(s, "(<redacted>)") || strings.Contains(s, "171") {

@@ -4,6 +4,8 @@ package protocol
 import (
 	"errors"
 	"fmt"
+
+	core "github.com/lsd-cat/tinfoil-sdk-core/ports/go/generated/EHBP"
 )
 
 // Code is the canonical, cross-SDK error class (SPEC 5.5).
@@ -49,4 +51,19 @@ func CodeOf(err error) Code {
 		return e.Code
 	}
 	return ""
+}
+
+// FromCore turns a core failure into a Go error: a coded Error, with the
+// native cause chained, or the cause alone for a Transport failure, which has
+// no canonical code (the core's CodeString; no table of strings).
+func FromCore(c core.Code, message string, cause error) error {
+	switch code := Code(core.Companion_Default___.CodeString(c).VerbatimString(false)); {
+	case code != "" && cause != nil:
+		return Errorf(code, "%s: %w", message, cause)
+	case code != "":
+		return Errorf(code, "%s", message)
+	case cause != nil:
+		return cause
+	}
+	return errors.New(message)
 }
