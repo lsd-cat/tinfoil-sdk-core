@@ -23,8 +23,8 @@ Nothing generated is committed. After a checkout run
 
 ## 2. What an SDK writes
 
-Four native files, one shim, and the hand-written helpers of the `core` file.
-The line budgets and the declaration order are in [ports.md](ports.md) section 1.
+Four native files, one shim per core, and the hand-written helpers of the
+`core` file. The declaration order is in [ports.md](ports.md) section 1.
 
 | File | Implements | One rule |
 | --- | --- | --- |
@@ -48,7 +48,10 @@ Go, Python and Kotlin implement the traits. JavaScript, Rust and Swift await
 in their HTTP bindings, so they keep a hand-written `perform` for those cases
 ([ports.md](ports.md) section 2).
 
-## 4. The five entry points
+## 4. The entry points
+
+EHBP has five. Sigstore has three and the verifier one; today they exist in
+JavaScript only.
 
 | Entry point | Does |
 | --- | --- |
@@ -58,8 +61,19 @@ in their HTTP bindings, so they keep a hand-written `perform` for those cases
 | `sessionRecoveryToken()` | the token of the exchange in flight, or none |
 | `selfCheck()` | the core's self-check through this language's bindings; the failed checks, empty on pass |
 
-The spelling of every member per language is the `| Member |` table of
+The spelling of every EHBP member per language, with the key sources, the
+token fields and the `core` accessor, is the `| Member |` table of
 [ports.md](ports.md) section 3. `check.py api` holds each port to it.
+
+### The Sigstore verifier
+
+A second core, [sigstore.md](sigstore.md), verifies a Sigstore bundle. Its
+entry points are `verifyBundle(bundle, trustedRoot, policy, artifact, now?)`
+over the core's `Verify`, `loadTrustedRoot(trustedRoot)` (the core's
+`LoadRoot`, once per root) and `verifyWithRoot`: the same `verifyBundle`
+given a loaded root, over the core's `VerifyWithRoot`. The bundle and the
+root are exact JSON bytes. It returns the verified signer and times or one
+code of `sigstore/SPEC.md` section 6.
 
 ### The attestation verifier
 
@@ -77,6 +91,24 @@ digests too) or one code of its section 6; a Sigstore failure is
 `PROVENANCE_BUNDLE` with the Sigstore code nested. Its native
 trait extends `Sigstore.Crypto` with `VerifyRsaPssSha384`, so the same crypto
 class serves all three cores.
+
+### The surface per language
+
+One row per entry point, one column per language, each cell the spelling in
+that language linked to its file. The site renders this table on its home
+page and each port's column on the port's page.
+
+| Entry point | Go | JavaScript | Python | Rust | Kotlin | Swift |
+| --- | --- | --- | --- | --- | --- | --- |
+| EHBP: constructor | [`client.New(server, keys, opts...)`](../ports/go/client/client.go) | [`Transport.create(server, keys, options?)`](../ports/js/src/client.ts) | [`Client(server, keys, http_client=)`](../ports/python/src/ehbp/client.py) | [`Client::new(server, keys, http_client)`](../ports/rust/src/client.rs) | [`Transport(server, keys, httpClient)`](../ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/client/Client.kt) | [`EHBPClient(server:keys:session:)`](../ports/swift/Sources/EHBP/Client.swift) |
+| EHBP: request | [`tr.RoundTrip(*http.Request)`](../ports/go/client/client.go) | [`transport.request(input, init?)`](../ports/js/src/client.ts) | [`client.request(method, path, headers=, body=)`](../ports/python/src/ehbp/client.py) | [`client.request(method, path, headers, body)`](../ports/rust/src/client.rs) | [`transport.roundTrip(request)`](../ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/client/Client.kt) | [`client.request(method:path:headers:body:)`](../ports/swift/Sources/EHBP/Client.swift) |
+| EHBP: discover | [`client.Discover(ctx, server, opts...)`](../ports/go/client/client.go) | [`discover(server, options?)`](../ports/js/src/client.ts) | [`discover(server, http_client=)`](../ports/python/src/ehbp/client.py) | [`Client::discover(server, http_client)`](../ports/rust/src/client.rs) | [`discover(server, httpClient)`](../ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/client/Client.kt) | [`EHBPClient.discover(server, session:)`](../ports/swift/Sources/EHBP/Client.swift) |
+| EHBP: sessionRecoveryToken | [`tr.SessionRecoveryToken()`](../ports/go/client/client.go) | [`transport.sessionRecoveryToken()`](../ports/js/src/client.ts) | [`client.session_recovery_token()`](../ports/python/src/ehbp/client.py) | [`client.session_recovery_token()`](../ports/rust/src/client.rs) | [`transport.sessionRecoveryToken()`](../ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/client/Client.kt) | [`client.sessionRecoveryToken()`](../ports/swift/Sources/EHBP/Client.swift) |
+| EHBP: selfCheck | [`client.SelfCheck()`](../ports/go/client/client.go) | [`selfCheck()`](../ports/js/src/client.ts) | [`self_check()`](../ports/python/src/ehbp/client.py) | [`tinfoil_ehbp::self_check()`](../ports/rust/src/lib.rs) | [`selfCheck()`](../ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/client/Client.kt) | [`EHBPClient.selfCheck()`](../ports/swift/Sources/EHBP/Client.swift) |
+| Sigstore: verifyBundle | not ported | [`verifyBundle(bundleJson, trustedRoot, policy, artifact, now?)`](../ports/js/src/sigstore.ts) | not ported | not ported | not ported | not ported |
+| Sigstore: loadTrustedRoot | not ported | [`loadTrustedRoot(trustedRootJson)`](../ports/js/src/sigstore.ts) | not ported | not ported | not ported | not ported |
+| Sigstore: verifyWithRoot | not ported | [`verifyBundle(bundleJson, trustedRoot: TrustedRoot, ...)`](../ports/js/src/sigstore.ts) | not ported | not ported | not ported | not ported |
+| Verifier: verifyAttestation | not ported | [`verifyAttestation(document, nonce, trust, policy, now)`](../ports/js/src/verifier.ts) | not ported | not ported | not ported | not ported |
 
 ## 5. The error codes
 

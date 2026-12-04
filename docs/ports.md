@@ -26,17 +26,17 @@ types.
 | `session` | `Session`: `BeginSession`, `PublishToken`, `ClearToken` | `beginSession`, `publishToken`, `clearToken`, `token` | a mutex around one `SessionStore`; every decision is `SessionApply`; `token` is the shim's accessor, not an action |
 | `pump` | – | `perform` (JavaScript, Rust, Swift only), `run`; `seq`, `bytes`, `str`, `string`, `headerSeq`, `headerPairs`; `code`, `error` | section 2; the conversions at the runtime boundary only; the mapping from the core's `CodeString`, no table of strings |
 
-Nothing in `native` is rendered. The directory and the line budget per file
-are in `NATIVE` in `check.py`:
+Nothing in `native` is rendered. The directory per port is `NATIVE` in
+`check.py` (with the line budget per file that `check.py budgets` enforces):
 
-| Port | Directory | crypto | http | session | pump |
-| --- | --- | --- | --- | --- | --- |
-| Go | `ports/go/internal/native/` (package `native`; `server.go` beside the four is the server, section 4) | 120 | 170 | 60 | 225 |
-| Python | `ports/python/src/ehbp/native/` | 90 | 125 | 60 | 155 |
-| JavaScript | `ports/js/src/native/` | 180 | 150 | 50 | 195 |
-| Rust | `ports/rust/src/native/` (`mod.rs` declares the four) | 90 | 165 | 90 | 280 |
-| Kotlin | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/` (`Crypto.kt` ..) | 75 | 165 | 50 | 160 |
-| Swift | `ports/swift/Sources/EHBP/Native/` (`Crypto.swift` ..) | 50 | 170 | 40 | 185 |
+| Port | Directory |
+| --- | --- |
+| Go | `ports/go/internal/native/` (package `native`; `server.go` beside the four is the server, section 4) |
+| Python | `ports/python/src/ehbp/native/` |
+| JavaScript | `ports/js/src/native/` |
+| Rust | `ports/rust/src/native/` (`mod.rs` declares the four) |
+| Kotlin | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/` (`Crypto.kt` ..) |
+| Swift | `ports/swift/Sources/EHBP/Native/` (`Crypto.swift` ..) |
 
 Swift has no `seq`, `bytes`, `str`, `string`. Its bytes and strings cross
 the FFI as they are.
@@ -66,9 +66,9 @@ too. `verifierCrypto` is `sigstoreCrypto` plus that method; `verifier.ts`
 hands it `Verifier.Verify`.
 
 `check.py` fails on four things. A native or role file is missing
-(`layout`). A declaration is missing or misordered (`bindings`). A file is
-over budget (`budgets`). An action tag has no trait method, `perform` case
-or `run` case (`actions`). Everything the core does not emit as an action is
+(`layout`). A declaration is missing or misordered (`bindings`). A file
+grew past its budget (`budgets`). An action tag has no trait method,
+`perform` case or `run` case (`actions`). Everything the core does not emit as an action is
 not in `native`.
 
 `read` hands the core one native chunk at a time:
@@ -169,8 +169,9 @@ streamed request that happens after the body was written.
 
 ## 3. The API surface
 
-Every SDK exposes the same five entry points and nothing else at the top
-level. Idiomatic types differ. Names follow the language's casing. The shim
+Every SDK exposes the same five EHBP entry points and nothing else at the
+top level; the Sigstore and verifier entry points are [surface.md](surface.md)
+section 4. Idiomatic types differ. Names follow the language's casing. The shim
 is committed code. `check.py api` checks that every name spelled in the
 table below appears in the port's files (the column's).
 

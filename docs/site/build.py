@@ -60,6 +60,7 @@ RESIDUAL = [
     (r"AES-256-GCM", {l: (check.native_path(l, "crypto"), r"GCM|Gcm|gcm") for l in check.LANGS}),
     (r"chunked or `Content-Length`", {l: (NATIVE_HTTP[l], r"(?i)content-length|chunked") for l in check.LANGS}),
 ]
+SURFACE = "| Entry point | Go |"  # the per-language entry point table of docs/surface.md section 4
 RULE_NUM = re.compile(r"(?:^|\n\n)(\d+\.\d+\.\d+(?:\.\d+)?) ")
 SHA, TODAY = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip(), date.today().isoformat()
 P = prune.load()
@@ -91,6 +92,11 @@ def table(text: str, header: str) -> list[list[str]]:
         return []
     block = text[text.index(header):].split("\n\n")[0].splitlines()[2:]
     return [[c.strip() for c in re.split(r"(?<!\\)\|", row)[1:-1]] for row in block]
+
+
+def header(text: str, key: str) -> list[str]:
+    """The column names of the markdown table whose header line starts with `key`."""
+    return [c.strip() for c in re.split(r"(?<!\\)\|", text[text.index(key):].splitlines()[0])[1:-1]]
 
 
 def section(text: str, heading: str) -> str:
@@ -414,7 +420,7 @@ class Site:
     def html(self, name: str) -> str:
         title, body = self.pages[name]
         return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-                f'<title>{esc(title)}</title><link rel="stylesheet" href="site.css"></head><body><nav><a class="brand" href="index.html">EHBP</a>'
+                f'<title>{esc(title)}</title><link rel="stylesheet" href="site.css"></head><body><nav><a class="brand" href="index.html">Tinfoil SDK core</a>'
                 f'<input id="q" type="search" placeholder="search rules and declarations (/)" autocomplete="off"><div id="hits"></div>{self.nav(name)}</nav>'
                 f'<main><p class="stamp">generated from commit <a href="https://github.com/{REPO}/commit/{SHA}">{SHA}</a> on {TODAY}; <code>python3 docs/site/build.py</code>'
                 f' <button data-toggle="open">expand all</button> <button data-toggle="close">collapse all</button></p>'
@@ -496,7 +502,7 @@ class Site:
             if key == "ehbp":
                 body.append("<h2>The contracts</h2>" + decl_excerpt(decl_by_name(ev, "Contract"), open_=True, id_="") + decl_excerpt(decl_by_name("ehbp/server.dfy", "Contract"), open_=True, id_=""))
                 body.append("<h2>The ten properties</h2>" + self.properties(doc))
-            elif key == "sigstore":
+            else:
                 body.append("<h2>What Verify proves</h2>" + prose(section(doc, "## 2. What `Verify` proves")))
             if (s := section(doc, "### What is not proven")):
                 body.append("<h2>What is not proven</h2>" + prose(s))
@@ -587,10 +593,8 @@ class Site:
     # -- ports --
 
     def port_page(self, lang: str) -> None:
-        _, budget, _ = check.NATIVE[lang]
-        ports, gen = read("docs/ports.md"), read("docs/generated.md")
-        counts = {f: len(lines(check.native_path(lang, f))) for f in check.FILES}
-        body = ["<h2>Native files</h2>" + rows([[f"`{check.native_path(lang, f)}`", str(counts[f]), str(budget[f])] for f in check.FILES], ["File", "Lines", "Budget (check.py)"])]
+        ports, gen, surf = read("docs/ports.md"), read("docs/generated.md"), read("docs/surface.md")
+        body = ["<h2>Native files</h2>" + rows([[f"`{check.native_path(lang, f)}`", str(len(lines(check.native_path(lang, f))))] for f in check.FILES], ["File", "Lines"])]
         for f in check.FILES:
             rel = check.native_path(lang, f)
             body.append(excerpt(rel, 1, len(lines(rel)), LEXER_OF[lang], open_=f == "crypto", title=f"{f}: {rel}"))
@@ -600,10 +604,11 @@ class Site:
                     + rows([[decl_link(P.by_key[f"{d.module}.Crypto"]), f"`{d.name}`", f'<a href="{GH}/{check.native_path(lang, "crypto")}#L{methods[check.norm(d.name)]}">line {methods[check.norm(d.name)]}</a>' if check.norm(d.name) in methods else '<span class="muted">not present</span>']
                             for d in traits], ["Core trait", "Method", f"In {check.native_path(lang, 'crypto')}"], cell=lambda c: inline(c) if c.startswith("`") else c))
         body.append("<h2>Shims and role files</h2>" + rows([[role, f"[`{rel}`]({GH}/{rel})", str(len(lines(rel)))] for role, rel in check.ROLES[lang].items()], ["Role", "File", "Lines"]))
-        api = table(ports, "| Member |")
-        head = [c.strip() for c in re.split(r"(?<!\\)\|", ports[ports.index("| Member |"):].splitlines()[0])[1:-1]]
-        col = next(i for i, h in enumerate(head) if h.lower().startswith(lang if lang != "js" else "javascript"))
-        body.append("<h3>API surface</h3>" + rows([[r[0], r[col]] for r in api], ["Member", head[col]]))
+        column = lambda head: next(i for i, h in enumerate(head) if h.lower().startswith(lang if lang != "js" else "javascript"))  # noqa: E731
+        head, col = header(surf, SURFACE), column(header(surf, SURFACE))
+        body.append("<h3>API surface</h3><p>The entry points of the three cores in this language (docs/surface.md section 4).</p>" + rows([[r[0], r[col]] for r in table(surf, SURFACE)], ["Entry point", head[col]]))
+        head, col = header(ports, "| Member |"), column(header(ports, "| Member |"))
+        body.append("<h3>EHBP members</h3>" + rows([[r[0], r[col]] for r in table(ports, "| Member |")], ["Member", head[col]]))
         regions = [[r[0], r[2]] for r in table(gen, "| Target | Source |") if lang in r[3] or "all" in r[3]]
         bundle = sum(p.stat().st_size for p in (ROOT / BUNDLE_OF[lang]).rglob("*") if p.is_file())
         body.append(f'<h2>Generated</h2><p>Bundle: <a href="{GH}/{BUNDLE_OF[lang]}">{BUNDLE_OF[lang]}</a>, {bundle:,} bytes' + (" (reached through the C ABI of ports/rust/ffi)" if lang == "swift" else "") + ".</p>" + rows(regions, ["Target", "Output"]))
@@ -630,9 +635,7 @@ class Site:
             size = sum(p.stat().st_size for p in (ROOT / BUNDLE_OF[lang]).rglob("*") if p.is_file())
             rs.append([f"[bundle: {lang}](port-{lang}.html)", "bundle", f"the Dafny backend, `{BUNDLE_OF[lang]}`, {size:,} bytes", "not verified: trusted", "the `generate` CI job, `fixture_check.py`"])
         for lang in check.LANGS:
-            _, budget, _ = check.NATIVE[lang]
-            counts = {f: len(lines(check.native_path(lang, f))) for f in check.FILES}
-            rs.append([f"[native: {lang}](port-{lang}.html)", "native glue", "hand-written: " + ", ".join(f"{f} {counts[f]}/{budget[f]}" for f in check.FILES) + " lines", "not verified: trusted", "`check.py` layout, bindings, budgets, actions; the harness"])
+            rs.append([f"[native: {lang}](port-{lang}.html)", "native glue", "hand-written: " + ", ".join(f"{f} {len(lines(check.native_path(lang, f)))}" for f in check.FILES) + " lines", "not verified: trusted", "`check.py` layout, bindings, budgets, actions; the harness"])
         for lang in check.LANGS:
             shims = [r for role, r in check.ROLES[lang].items() if role in ("client", "core", "server")]
             rs.append([f"[shim: {lang}](port-{lang}.html)", "shim", "hand-written: " + ", ".join(f"`{r}` {len(lines(r))}" for r in shims), "not verified: trusted", "`check.py api`, the port's unit tests, the adapters"])
@@ -650,8 +653,14 @@ class Site:
 <div class="box"><b>native glue, per language</b><small>Crypto, Http, Session; a pump; a shim</small><div class="langs">{langs}</div></div>
 </div>"""
         plist = "".join(f'<li><a href="core-ehbp.html#prop-{n}">{re.sub(r"</?a\b[^>]*>", "", inline(t))}</a></li>' for n, t in props)
-        self.add("index", "EHBP: the bill of trust", prose(section(self.walk, "## 1. What EHBP is")) + diagram + "<h2>Bill of trust</h2><p>Computed from the tree at every build: what each layer is, who wrote it, whether it is proved and what gate checks it.</p>"
-                 + self.bill() + "<h2>The ten properties of the EHBP core</h2><ol>" + plist + "</ol>")
+        proves = ""
+        for key, title in (("sigstore", "Sigstore"), ("verifier", "the verifier")):
+            items = [re.sub(r"^\d+\. ", "", p) for p in paragraphs(section(self.walk, f"### What {title}'s `Verify` proves")) if re.match(r"\d+\. ", p)]
+            proves += f'<h3>What {title}\'s <code>Verify</code> proves</h3><ol>' + "".join(f"<li>{inline(i)}</li>" for i in items) + f'</ol><p>Each clause with its predicate: <a href="core-{key}.html">the {title} core</a>.</p>'
+        surf = read("docs/surface.md")
+        self.add("index", "The Tinfoil SDK core: the bill of trust", prose(section(self.walk, "## 1. What the core is")) + diagram + "<h2>Bill of trust</h2><p>Computed from the tree at every build: what each layer is, who wrote it, whether it is proved and what gate checks it.</p>"
+                 + self.bill() + "<h2>The surface per language</h2><p>The entry points of the three cores, spelled per language (docs/surface.md section 4).</p>" + rows(table(surf, SURFACE), header(surf, SURFACE))
+                 + "<h2>What is proved</h2><h3>The ten properties of the EHBP core</h3><ol>" + plist + "</ol>" + proves)
 
     def conformance(self) -> None:
         conf = read("docs/conformance.md")

@@ -1,58 +1,96 @@
-# Reading EHBP top to bottom
+# Reading the core top to bottom
 
-This is the order a reviewer reads this repository. The protocol, the verified
-core, its proofs, the pump and the native surface, the ports file by file, what
-is generated, and how conformance is checked. Every claim below names the file
+This is the order a reviewer reads this repository. The three cores, their
+proofs, the pump and the native surface, the ports file by file, what is
+generated, and how conformance is checked. Every claim below names the file
 and, where it matters, the line. The same material is a static site, generated
 from the tree: `python3 docs/site/build.py --serve` (`docs/site/README.md`).
-`docs/surface.md` is new. It states the standard surface an SDK uses: entry
-points, native traits, error codes and per-language spellings.
+`docs/surface.md` states the standard surface an SDK uses: entry points,
+native traits, error codes and per-language spellings.
 
 Three reading orders, by time:
 
 | Time | Read |
 | --- | --- |
-| fifteen minutes | section 1, the two `Contract` predicates and the ten properties in section 3, the loop in section 4, the first table of section 5 |
-| two hours | `ehbp/events.dfy` top to bottom with section 2's table beside it; then `ehbp/rules.dfy` against the rule table in [core.md](core.md); then one port's `http` native file next to another's |
+| fifteen minutes | section 1, the two EHBP `Contract` predicates and the ten properties in section 3 with the two `Proves` summaries after them, the loop in section 4, the first table of section 5 |
+| two hours | `ehbp/events.dfy` top to bottom with section 2's table beside it; then `ehbp/rules.dfy` against the rule table in [core.md](core.md); then `sigstore/core.dfy` from `Verify` down with [sigstore.md](sigstore.md) section 2 beside it, and `verifier/core.dfy` the same way with [verifier.md](verifier.md); then one port's `http` native file next to another's |
 | reviewing a change | section 8 |
 
-## 1. What EHBP is
+## 1. What the core is
 
-EHBP encrypts an HTTP message body and leaves everything else of the message
-alone. Proxies route on method, URL and headers without reading the body.
-A client sends one HPKE encapsulation per request (`Ehbp-Encapsulated-Key`).
-The server answers under keys derived from that exchange and a fresh
-`Ehbp-Response-Nonce`. Both bodies are length-prefixed AES-256-GCM frames.
-Bodyless requests are plain. The specification is [`ehbp/SPEC.md`](../ehbp/SPEC.md).
+Three verified cores, one Dafny source each, over a shared kit and standard
+library. Each core is a pure state machine or function. It decides; the
+native glue of each language performs.
 
-| SPEC section | Topic |
-| --- | --- |
-| 3 | keys |
-| 4 | messages |
-| 5 | processing |
-| 6 | recovery tokens |
-| 7 | security |
+**EHBP** encrypts an HTTP message body and leaves everything else of the
+message alone. Proxies route on method, URL and headers without reading the
+body. A client sends one HPKE encapsulation per request
+(`Ehbp-Encapsulated-Key`). The server answers under keys derived from that
+exchange and a fresh `Ehbp-Response-Nonce`. Both bodies are length-prefixed
+AES-256-GCM frames. Bodyless requests are plain. The specification is
+[`ehbp/SPEC.md`](../ehbp/SPEC.md) (3 keys, 4 messages, 5 processing, 6
+recovery tokens, 7 security). The core is a state machine: an `Event` in,
+the next `State` and a list of `Action`s out ([core.md](core.md)).
 
-[`errors.md`](errors.md) is the error code list every port exposes.
+**Sigstore** verifies a Sigstore bundle against a pinned trusted root. In:
+the bundle and the root as exact JSON bytes, a policy (the identity, the
+thresholds, the observer-time rule) and the artifact or its digest. Out: the
+verified signer and times, or one code of
+[`sigstore/SPEC.md`](../sigstore/SPEC.md) section 6. The core is one
+function, `Verify` ([sigstore.md](sigstore.md)).
 
-## 2. The core
+**The verifier** verifies a Tinfoil v3 attestation document: the envelope,
+the provenance through the Sigstore core, the SEV-SNP or TDX quote, the
+policy. In: the document bytes, the caller's nonce, the trust anchors, the
+policy pin and the verification time. Out: the verified facts of
+[`verifier/SPEC.md`](../verifier/SPEC.md) 5.8 (the measurements, the code
+artifact, the channel keys, the expiry) or one code of its section 6. The
+core is one function, `Verify` ([verifier.md](verifier.md)).
 
-Everything the protocol decides is six Dafny files under `ehbp/`. They sit over
-the protocol-independent kit under `shared/kit/`. [core.md](core.md) has the file table.
+Under the cores, `shared/std/` is the Dafny standard library, vendored and
+pruned to what the cores reach. `shared/kit/` is the protocol-independent
+modules (bytes, hex, base64, UTF-8, JSON, JCS, DER, Merkle, time, patterns,
+HKDF), one per concern; each core includes what it uses. Beside them, per
+language, the native glue: crypto, one HTTP transaction, a session mutex and
+the pump, plus one shim per core ([ports.md](ports.md)).
+[`errors.md`](errors.md) is the EHBP error code list every port exposes; the
+Sigstore and verifier codes are section 6 of their specifications.
+
+## 2. The cores
+
+Everything a core decides is Dafny under its directory. The three directories
+hold the same role files: `SPEC.md`, `core`, `rules`, `tests`, `fixtures`.
+Rules, tests and fixture drivers are never translated into a port. The file
+tables with every declaration are [core.md](core.md),
+[sigstore.md](sigstore.md) and [verifier.md](verifier.md).
 
 | File | Role |
 | --- | --- |
-| [`kit/`](../shared/kit/README.md) | the kit, one module per concern: `Kit.Bytes` (big-endian integers, ASCII), `Kit.Hex`, `Kit.Utf8` (lenient, U+FFFD), `Kit.Json` (bounded parser, `Escape`), `Kit.Hkdf` (HKDF as a job over HMAC results); a second core includes them |
+| [`std/`](../shared/std/README.md) | the Dafny standard library modules the cores include (`Option`, `Result`, the fixed-width integers, `Seq.Repeat`, `Math.Min`), vendored and pruned to what they reach (`std/KEEP`) |
+| [`kit/`](../shared/kit/README.md) | the kit, one module per concern: `Kit.Bytes` (big-endian integers, ASCII), `Kit.Hex`, `Kit.Utf8` (lenient, U+FFFD), `Kit.Json` (bounded parser, `Escape`), `Kit.Hkdf` (HKDF as a job over HMAC results) for EHBP; `Kit.Base64`, `Kit.Utf8Strict`, `Kit.Jcs`, `Kit.Der`, `Kit.Merkle`, `Kit.Time`, `Kit.Pattern` for Sigstore and the verifier |
 | [`ehbp/core.dfy`](../ehbp/core.dfy) | module `EHBP`: codes, constants, nonce, key configuration, token, framing, response classification, origin and request guards |
 | [`ehbp/events.dfy`](../ehbp/events.dfy) | module `EHBPEvents`: the client as a pure state machine (`Step`), HPKE over the kit's HKDF, the two JSON documents, the frame decoder, the session rules, the self-check vectors, then the ghost proofs |
 | [`ehbp/server.dfy`](../ehbp/server.dfy) | module `EHBPServer`: the server machine (`ServerStep`) over the same primitives, and its proofs; Go only |
-| [`ehbp/rules.dfy`](../ehbp/rules.dfy) | one lemma per normative SPEC rule, `Spec_<section>_<slug>`; ghost, never translated |
-| [`ehbp/tests.dfy`](../ehbp/tests.dfy) | the 20 `{:test}` drivers; never translated |
+| [`ehbp/rules.dfy`](../ehbp/rules.dfy) | one lemma per normative SPEC rule, `Spec_<section>_<slug>`; ghost |
+| [`ehbp/tests.dfy`](../ehbp/tests.dfy) | the 20 `{:test}` drivers |
 | [`ehbp/fixtures.dfy`](../ehbp/fixtures.dfy) | the non-crypto conformance fixtures as one program over the core |
-| [`std/`](../shared/std/README.md) | the Dafny standard library modules the core includes (`Option`, `Result`, the fixed-width integers, `Seq.Repeat`, `Math.Min`), vendored and pruned to what the core reaches (`std/KEEP`) |
+| [`sigstore/core.dfy`](../sigstore/core.dfy) | module `Sigstore`: the codes, the strict JSON reader, the bundle, policy and artifact, the trusted root, X.509 over `Kit.Der`, the Rekor bodies over `Kit.Jcs`, checkpoints and Merkle inclusion, timestamps and SCTs, DSSE and in-toto, the identity match, and `Verify` with its ghost postcondition `Proves` |
+| [`sigstore/rules.dfy`](../sigstore/rules.dfy) | one lemma per normative SPEC rule, `Sig_<section>_<slug>`; ghost |
+| [`sigstore/tests.dfy`](../sigstore/tests.dfy) | nine `{:test}` drivers on real fixture material |
+| [`sigstore/refcrypto.dfy`](../sigstore/refcrypto.dfy) | the reference primitives of the Dafny tests (SHA-256, SHA-384, ECDSA P-256 and P-384 over Dafny's integers), shared with the verifier tests; the ports use the native ones |
+| [`sigstore/fixtures.dfy`](../sigstore/fixtures.dfy) | `RunFixture`: one fixture in, `ok` or `<CODE>: <detail>` out; `conformance/tools/sigstore_run.py` translates it to Python and runs every fixture |
+| [`verifier/core.dfy`](../verifier/core.dfy) | module `Verifier`: the codes, the inputs and the document, the envelope, the provenance layer over `Sigstore.Verify`, the X.509 subset with CRLs and PEM, the SEV-SNP and TDX quote layers, the config profile, policy assembly and validation, the channel keys, and `Verify` with its ghost postcondition `Proves` |
+| [`verifier/rules.dfy`](../verifier/rules.dfy) | one lemma per normative SPEC rule, `Ver_<section>_<slug>`; ghost |
+| [`verifier/tests.dfy`](../verifier/tests.dfy) | nineteen `{:test}` drivers on real and synthetic material, with reference RSASSA-PSS over `sigstore/refcrypto.dfy` |
+| [`verifier/fixtures.dfy`](../verifier/fixtures.dfy) | `RunStage`: one fixture's stage in, the code and the verified facts out; `conformance/tools/verifier_run.py` translates it to Python and runs every fixture |
+| [`verifier/fixtures.py`](../verifier/fixtures.py) | materializes the `verifier` fixture family from the v3 stages of tinfoil-conformance and the embedded production roots |
+| [`verifier/config_fixtures.py`](../verifier/config_fixtures.py) | generates the synthetic config-profile fixtures: a Tinfoil key, registry certificates, a TSA, approvals, a runtime manifest and a container build |
 
-The event model below is verbatim from `ehbp/events.dfy`. The constructor
-order is the wire tag of the C ABI.
+### EHBP's event model
+
+EHBP is the core that drives I/O, so it alone has events and actions. The
+event model below is verbatim from `ehbp/events.dfy`. The constructor order
+is the wire tag of the C ABI.
 
 | Declaration | Line |
 | --- | --- |
@@ -95,7 +133,9 @@ over `SEvent` and `SAction`. Its crypto events and actions map one to one to
 the client's. Every field is a tag, integer, boolean, byte sequence, string
 or header list. That is what lets Swift drive the same `Step` over a C ABI.
 
-Where each SPEC section lives:
+Where each section of `ehbp/SPEC.md` lives (the Sigstore and verifier
+counterparts are the rule tables of [sigstore.md](sigstore.md) and
+[verifier.md](verifier.md) section 3):
 
 | SPEC | Dafny |
 | --- | --- |
@@ -113,14 +153,14 @@ Where each SPEC section lives:
 | 6 Recovery tokens | `EHBP.Token` ([`#L338`](../ehbp/core.dfy#L338)), `ParseToken` ([`#L431`](../ehbp/events.dfy#L504)), `FormatToken` ([`#L440`](../ehbp/events.dfy#L513)), `SessionApply` ([`#L460`](../ehbp/events.dfy#L533)), `DecryptStart` / `DeriveStart` / `KeysOf` ([`#L607`](../ehbp/events.dfy#L694)) |
 | 7.4 Bodyless requests | the `hasBody` branches of `Step` and the `PassRequest` action of `ServerStep` |
 
-The JSON the protocol needs is parsed in the core too: key configurations,
+The JSON EHBP needs is parsed in the core too: key configurations,
 422 problem documents, tokens. The parser is `Kit.Json.ParseJson`
 (`kit/Json.dfy` [`#L325`](../shared/kit/Json.dfy#L325)). No port carries a
 JSON dependency ([core.md](core.md) section 4).
 
 ## 3. The proofs
 
-Every `Step` ensures `Contract`
+EHBP first. Every `Step` ensures `Contract`
 ([`ehbp/events.dfy#L628`](../ehbp/events.dfy#L724)):
 
 ```
@@ -147,7 +187,7 @@ predicate Contract(s: SState, e: SEvent, r: (SState, seq<SAction>))
 }
 ```
 
-The ten properties, in plain words. [core.md](core.md) section 3 has each
+EHBP's ten properties, in plain words. [core.md](core.md) section 3 has each
 with its lemma names and line links.
 
 1. Plaintext is released only by the step that consumed a successful AEAD
@@ -194,14 +234,70 @@ of `ehbp/SPEC.md`. The 5.4.4 finding is recorded under its row.
 something that does not exist. It also fails when a `Spec_*` lemma is not
 in the table.
 
+### What Sigstore's `Verify` proves
+
+`Verify(c, bundle, root, policy, artifact)` is total. On `Success` the ghost
+predicate `Proves` (`sigstore/core.dfy`) holds, in plain words:
+
+1. The signature verified under the signing key over the signed message:
+   the leaf's key under a certificate identity, the trusted key the hint
+   names, or the pinned certificate; the message is the artifact or the PAE.
+2. Every observer time lies inside the chain's and the authority's validity
+   windows.
+3. The identity matched the policy: SAN, OIDC issuer, every extension.
+4. The log and SCT thresholds were met, counted over distinct supported
+   instances.
+5. At least one observer time exists unless the policy waives it, each at or
+   before `now`, each from a counted entry or a supported timestamp.
+6. The artifact is bound: its digest, or a selected subject of the statement.
+
+Unsupported entries of the root satisfy no witness, so a `Success` never
+rests on them alone. [sigstore.md](sigstore.md) section 2 states each clause
+with its predicate. Its section 3 maps every numbered rule of
+`sigstore/SPEC.md` to a `Sig_*` lemma, a test or a fixture.
+
+### What the verifier's `Verify` proves
+
+`Verify(c, document, nonce, trust, policy, now)` is total. On `Success` the
+ghost predicate `Proves` (`verifier/core.dfy`) holds, in plain words:
+
+1. The envelope is bound: the section hashes equal the endorsed hashes, the
+   challenge echoes the nonce, the expected REPORT_DATA derives from them.
+2. Every endorsement passed the Sigstore core under its kind's policy, and
+   the witness times lie inside the freshness window.
+3. Then one of three cases. SEV-SNP: the report passed its checks, the VCEK
+   chain verified against AMD's root at `now`, the CRL holds, the report
+   signature verified, and the policy resolved and held (REPORT_DATA,
+   MEASUREMENT, every floor). TDX: the quote parsed, the PCK chain and the
+   PCS collateral verified against Intel's root at `now`, the QE and quote
+   signatures verified, the TCB is up to date, and the five registers equal
+   the expected ones. Config profile: the config approval and both freshness
+   approvals passed under the key-set policies, the runtime manifest and
+   every required container passed under their exact SANs, and the policy
+   resolved with the config digest as HOST_DATA.
+4. The result carries the registers, the code artifact, the channel keys the
+   document endorsed and the expiry.
+
+[verifier.md](verifier.md) section 2 states each clause with its predicate.
+Its section 3 maps every numbered rule of `verifier/SPEC.md` to a `Ver_*`
+lemma, a test or a fixture.
+
 Not proven, and therefore trusted: the Dafny backends and runtimes, the
 runtime patches of `build/patch-runtime.py`, the native crypto, the HTTP
-stacks and the hand-written native files. [core.md](core.md) section 1 states
-the boundary. Section 7 below says how the trusted parts are cross-checked.
+stacks, the hand-written native files and the shims. [core.md](core.md)
+section 1 states the boundary for EHBP; [sigstore.md](sigstore.md) and
+[verifier.md](verifier.md) close their section 2 with theirs. Section 7
+below says how the trusted parts are cross-checked.
 
 ## 4. The pump and the native surface
 
-Every port runs the same loop by hand ([ports.md](ports.md) section 2):
+The pump is EHBP's: it is the core that drives I/O. Sigstore and the
+verifier are functions. Their shims call `Verify` once with a `Crypto`
+object and return. That call is synchronous; in JavaScript it is
+asynchronous, because the asyncify pass of `build/patch-runtime.py` makes
+every member that reaches WebCrypto `async` ([generated.md](generated.md)
+section 2). For EHBP every port runs the same loop by hand
+([ports.md](ports.md) section 2):
 
 ```
 run(first):
@@ -225,7 +321,7 @@ A port supplies three objects, one Dafny trait each
 
 | Trait | Supplies |
 | --- | --- |
-| `Crypto` | five primitives, bytes in and bytes out: `X25519`, `HmacSha256`, `AeadSeal` (AES-256-GCM, empty AAD), `AeadOpen`, `RandomBytes` |
+| `Crypto` | five primitives, bytes in and bytes out: `X25519`, `HmacSha256`, `AeadSeal` (AES-256-GCM, empty AAD), `AeadOpen`, `RandomBytes`; the Sigstore trait (`sigstore/core.dfy`) adds `Sha256`, `Sha384`, `VerifyEcdsa`, `VerifyEd25519`, the verifier's (`verifier/core.dfy`) `VerifyRsaPssSha384`, all in the same native crypto file |
 | `Http` | one HTTP transaction: `Send`, `Write`, `Read`, `Close`, and `EmitPlaintext` for its caller; the only block that holds native state |
 | `Session` | a mutex around one `SessionStore` value: `BeginSession`, `PublishToken`, `ClearToken`; every decision is `SessionApply` |
 
@@ -252,7 +348,8 @@ every case. `check.py actions` holds all six to the action tag list.
 
 ## 5. The ports, file by file
 
-Each port is the same role files. Go adds the server. To compare two ports,
+Each port is the same role files. Go adds the server. JavaScript adds the
+Sigstore and verifier shims. To compare two ports,
 open the same `native` file in both. The four files (`crypto`, `http`,
 `session`, `pump`) hold the same declarations in the same order. See
 [ports.md](ports.md) section 1; `check.py layout` and `bindings` enforce it.
@@ -265,13 +362,13 @@ region of it) rendered by `conformance/tools/gen.py`.
 | native: http | `ports/go/internal/native/http.go` 152 | `ports/python/src/ehbp/native/http.py` 107 | `ports/js/src/native/http.ts` 132 | `ports/rust/src/native/http.rs` 145 | `native/Http.kt` 143 | `Native/Http.swift` 150 |
 | native: session | `ports/go/internal/native/session.go` 52 | `ports/python/src/ehbp/native/session.py` 48 | `ports/js/src/native/session.ts` 37 | `ports/rust/src/native/session.rs` 72 | `native/Session.kt` 36 | `Native/Session.swift` 29 |
 | native: pump | `ports/go/internal/native/pump.go` 204 | `ports/python/src/ehbp/native/pump.py` 135 (+ `__init__.py` 9) | `ports/js/src/native/pump.ts` 175 | `ports/rust/src/native/pump.rs` 253 (+ `mod.rs` 11) | `native/Pump.kt` 140 | `Native/Pump.swift` 163 |
-| client (the shim) | `ports/go/client/client.go` 231 | `ports/python/src/ehbp/client.py` 192 | `ports/js/src/client.ts` 156 (+ `spool.ts` 148, `request-options.ts` 40) | `ports/rust/src/client.rs` 748 (tests inline) | `ports/go/client/Client.kt` 147 | `Client.swift` 152 |
+| client (the shim) | `ports/go/client/client.go` 231 | `ports/python/src/ehbp/client.py` 192 | `ports/js/src/client.ts` 156 (+ `spool.ts` 148, `request-options.ts` 40) | `ports/rust/src/client.rs` 748 (tests inline) | `client/Client.kt` 147 | `Client.swift` 152 |
 | core (test accessor) | `ports/go/client/core.go` 181, `core` region gen | `ports/python/src/ehbp/core.py` 142, region gen | `ports/js/src/core.ts` 84, region gen | `ports/rust/src/core.rs` 300, region gen | `Core.kt` 111, region gen | `Core.swift` 523: `ffi` and `core` regions gen, `CoreState` and `CoreHelpers` by hand |
 | errors | `ports/go/protocol/errors.go` 64 gen | `ports/python/src/ehbp/errors.py` 102 gen | `ports/js/src/errors.ts` 83 gen | `ports/rust/src/error.rs` 110 gen | `ports/go/protocol/Errors.kt` 38 gen | `Errors.swift` 49 (by hand: Swift has no Dafny bundle) |
 | protocol | `ports/go/protocol/protocol.go` 11 gen | `ports/python/src/ehbp/protocol.py` 24 gen | `ports/js/src/protocol.ts` 16 gen | `ports/rust/src/protocol.rs` 22 gen | `ports/go/protocol/Protocol.kt` 9 gen | `Protocol.swift` 64 (by hand) |
 | bundle (the Dafny output as the port sees it) | imports `ports/go/generated/*` | `ports/python/src/ehbp/_gen/__init__.py` 21 (path shim over `ports/python/generated`) | `ports/js/src/bundle.ts` 126, the typed view of `ports/js/generated/ehbp.js` | `ports/rust/generated` as crate `ehbp-core` (`ports/rust/src/lib.rs` 23) | `ports/kotlin/generated` as a `srcDir` | the `ffi` region of `Core.swift` over `ports/rust/ffi/src/lib.rs` 1212 (region gen) |
 | server | `ports/go/identity/identity.go` 182, `ports/go/identity/middleware.go` 62, `ports/go/identity/crypt.go` 65, `ports/go/internal/native/server.go` 151 | – | – | – | – | – |
-| other | – | – | `ports/js/src/index.ts` 37 | – | `identity/Identity.kt` 14: the public token type, package-bound | – |
+| other | – | – | `ports/js/src/index.ts` 37; `ports/js/src/sigstore.ts` and `ports/js/src/verifier.ts`, the Sigstore and verifier shims | – | `identity/Identity.kt` 14: the public token type, package-bound | – |
 
 What legitimately differs per language, and where it is:
 
@@ -285,7 +382,7 @@ What legitimately differs per language, and where it is:
 | redirects refused | `CheckRedirect` returns `ErrUseLastResponse` (`client.go#L208`) | `follow_redirects=False` (`client.py#L61`) | `redirect: 'manual'`; an `opaqueredirect` is reported as redirected (`http.ts#L60`) | `redirect::Policy::none()` (`client.rs#L70`) | `followRedirects(false)` (`Client.kt#L118`) | `willPerformHTTPRedirection` answers nil (`Http.swift#L147`) |
 | read chunk handed to the core | 128 KiB | 64 KiB | 64 KiB | the transport's | 64 KiB | the transport's |
 
-The core sees none of this. A redirect reaches it as `ResponseHead(..,
+The EHBP core sees none of this. A redirect reaches it as `ResponseHead(..,
 redirected)` and is refused by `Classify`. Chunk sizes only change how many
 `Chunk` events a body takes.
 
@@ -310,7 +407,8 @@ builds with one command ([generated.md](generated.md) section 2).
 | --- | --- | --- |
 | `ports/go/generated/{EHBP,Kit_Bytes,Kit_Hex,Std_Wrappers,Std_BoundedInts,dafny,System_}` | `ehbp/core.dfy` and the Go runtime | `build/generate.sh` |
 | `ports/go/generated/{EHBPEvents,EHBPServer,Kit_Utf8,Kit_Json,Kit_Hkdf,Std_Math,Std_Relations,Std_Collections_Seq}` | `ehbp/server.dfy` | `build/generate-events.sh` |
-| `ports/js/generated`, `ports/python/generated`, `ports/rust/generated`, `ports/kotlin/generated` | `ehbp/events.dfy` (client only, no tests) | `build/generate-events.sh` |
+| `ports/js/generated` | `build/program.dfy`: `ehbp/events.dfy` (client only), `sigstore/core.dfy`, `verifier/core.dfy` | `build/generate-events.sh` |
+| `ports/python/generated`, `ports/rust/generated`, `ports/kotlin/generated` | `ehbp/events.dfy` (client only, no tests) | `build/generate-events.sh` |
 
 Both scripts end in `build/patch-runtime.py`. It applies four runtime
 patches. It also rewrites the printer of every secret-bearing constructor
@@ -340,7 +438,8 @@ read `ports/<lang>/generated/`.
 (`ports/go/internal/conformance/oracle/main.go`) that writes exact bytes per
 scenario. The Go adapter sits next to it in `ports/go/internal/conformance/`.
 Both live inside the Go module because they import `ports/go/internal/native`. The
-fixtures in `conformance/vectors/conformance/*.json` come in six families.
+EHBP fixtures in `conformance/vectors/conformance/*.json` come in six
+families.
 
 | Family | Sealed by |
 | --- | --- |
@@ -355,6 +454,15 @@ Every family but `crypto` is one Dafny program, `ehbp/fixtures.dfy`.
 `conformance/tools/fixture_check.py` runs the fixture program on the Go and
 the Python backend. It fails if they differ from each other or from the
 committed files. That is the cross-check on the trusted backends.
+
+The Sigstore fixtures in `conformance/vectors/sigstore` are written by
+`conformance/tools/sigstore_fixtures.py`. The verifier fixtures in
+`conformance/vectors/verifier` by `verifier/fixtures.py` and
+`verifier/config_fixtures.py`. `conformance/tools/sigstore_run.py` and
+`conformance/tools/verifier_run.py` run each core's Dafny fixture driver,
+translated to Python, over every fixture and fail on a code that differs
+from the pinned one. The harness runs the same fixtures through the
+JavaScript shims.
 
 The harness (`conformance/harness/run.py`) builds the adapters it is asked
 for. It starts the oracle and runs every fixture through every adapter. It
@@ -385,13 +493,18 @@ the operation name.
 
 ## 8. How to review a change
 
-- A protocol change: `ehbp/SPEC.md` first. Then the Dafny function the SPEC
+- An EHBP change: `ehbp/SPEC.md` first. Then the Dafny function the SPEC
   table in section 2 names. Then its lemma in `ehbp/rules.dfy` and the row of
   the rule table in [core.md](core.md) section 3 (`test_spec_rules.py` fails
   on a rule without a row). Then `ehbp/fixtures.dfy` if a fixture pins it.
   The ports do not change unless an `Action` or `Event` constructor does.
   Then the ports' native files and the C ABI coders regenerate or fail to
   compile.
+- A Sigstore or verifier change: the SPEC paragraph first. Then the function
+  the rule table of [sigstore.md](sigstore.md) or [verifier.md](verifier.md)
+  section 3 names, and its `Sig_*` or `Ver_*` lemma. Then the fixture runner
+  (`sigstore_run.py`, `verifier_run.py`) and `spec_check.py`. The JavaScript
+  shim changes only if the inputs or the result do.
 - A port change: the role file of section 5, read against the same file in
   another port. `check.py` for the shape, the port's unit suite, the harness
   for its adapter.

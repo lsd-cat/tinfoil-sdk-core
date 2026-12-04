@@ -31,7 +31,9 @@ per core. The native files bind the four things a core cannot do itself:
 crypto, HTTP, the session store and the pump that drives the core. The core
 decides; the residue converts bytes and performs calls. Each crypto file
 carries a table of its methods and the core that uses them
-([docs/ports.md](docs/ports.md) section 1).
+([docs/ports.md](docs/ports.md) section 1). The entry points of the three
+cores, spelled per language, are one table in [docs/surface.md](docs/surface.md)
+section 4.
 
 | Port | EHBP crypto: X25519, HMAC-SHA-256, AES-256-GCM, random | Sigstore and verifier crypto: SHA-256/384, ECDSA P-256/P-384, Ed25519, RSA-PSS | HTTP | Native lines |
 | --- | --- | --- | --- | --- |
@@ -62,6 +64,8 @@ Generated code is not committed. CI generates it on every push. Locally:
 ```
 
 Then build any port with one command; see [docs/generated.md](docs/generated.md).
+Every bundle carries the EHBP client; the JavaScript bundle carries the Sigstore
+and verifier cores too.
 
 ## Verify
 

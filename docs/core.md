@@ -1,4 +1,4 @@
-# The verified core
+# The verified EHBP core
 
 Everything the protocol decides is Dafny. The files are listed below, one
 role each, in reading order. `ehbp/rules.dfy` holds the rule lemmas and
