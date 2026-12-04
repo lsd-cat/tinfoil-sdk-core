@@ -1,5 +1,21 @@
-// Deep links open their collapsed ancestors; j/k move between rule panels; / searches search.json.
+// Deep links open their collapsed ancestors; j/k move between rule panels; / searches search.json;
+// the theme toggle persists in localStorage (the head script applies it before paint); the menu button opens the nav.
 (function () {
+  var root = document.documentElement, dark = window.matchMedia('(prefers-color-scheme: dark)');
+  document.getElementById('theme').addEventListener('click', function () {
+    var next = (root.dataset.theme || (dark.matches ? 'dark' : 'light')) === 'dark' ? 'light' : 'dark';
+    root.dataset.theme = next;
+    try { localStorage.setItem('theme', next); } catch (e) {}
+  });
+  var menu = document.getElementById('menu'), nav = document.getElementById('nav');
+  menu.addEventListener('click', function () {
+    var open = nav.classList.toggle('open');
+    menu.setAttribute('aria-expanded', String(open));
+  });
+  document.addEventListener('click', function (e) {
+    if (nav.classList.contains('open') && !nav.contains(e.target) && e.target !== menu) nav.classList.remove('open');
+  });
+
   function reveal() {
     var el = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
     if (!el) return;

@@ -2,9 +2,21 @@
 
 A static site generated from the tree, so it cannot drift: `python3 docs/site/build.py`
 renders into `docs/site/_build/` (gitignored) and `--serve` serves it on 127.0.0.1. Plain
-HTML, `site.css`, `site.js` (no framework): the search box reads `search.json`, a deep link
-(`#rule-5.3.2`, `#decl-EHBPEvents.Step`) opens its collapsed ancestors, `j`/`k` move between
-rule panels, `/` focuses the search.
+HTML, `site.css`, `site.js`, `pygments.css` (no framework, no external font, script or
+stylesheet): the search box reads `search.json`, a deep link (`#rule-5.3.2`,
+`#decl-EHBPEvents.Step`) opens its collapsed ancestors, `j`/`k` move between rule panels, `/`
+focuses the search. Dark mode follows `prefers-color-scheme`; the top-bar toggle overrides it
+and persists in `localStorage`. Every color is a custom property of `site.css`; `pygments.css`
+is written by `build.py` from two Pygments styles (`default`, `github-dark`). Under 900 px the
+nav folds into the menu button; tables and excerpts scroll inside their box.
+
+Charts are inline SVG that `build.py` renders from the counts the pages already show, with a
+`<title>` tooltip per segment and the table beside each as its table view: on the home page
+rules per core by status, hand-written lines per language by role and Dafny lines per layer;
+on each core page its rule status bar; on each port page its lines by role and a bundle-size
+tile; on the conformance page fixtures per family. The series colors are the categorical
+palette of the dataviz method (`s1`..`s8` in `site.css`, light and dark steps validated with
+its `validate_palette.js`); the de-emphasis gray `s0` is "not yet proved" and "other".
 
 Pages: the home page with the bill of trust (every layer, who wrote it, how it is verified,
 what checks it; computed at build time); one page per component (`std`, every `Kit.*`

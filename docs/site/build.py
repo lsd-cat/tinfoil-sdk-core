@@ -136,7 +136,7 @@ def inline(md: str, base: str = "docs") -> str:
 def rows(cells: list[list[str]], head: list[str] | None = None, cell=inline, cls: str = "") -> str:
     h = "".join(f"<th>{c}</th>" for c in head or [])
     body = "".join("<tr>" + "".join(f"<td>{cell(c)}</td>" for c in r) + "</tr>" for r in cells)
-    return f"<table{' class=' + cls if cls else ''}>{'<tr>' + h + '</tr>' if h else ''}{body}</table>"
+    return f"<div class=tw><table{' class=' + cls if cls else ''}>{'<tr>' + h + '</tr>' if h else ''}{body}</table></div>"
 
 
 def esc(s: str) -> str:
@@ -390,7 +390,106 @@ def chunks_of(text: str) -> list[str]:
     return out
 
 
+# --- charts -----------------------------------------------------------------------
+# Inline SVG from the counts the pages already show; the table beside each chart is its table view.
+# Colors are the categorical slots of site.css (s1..s8, validated light and dark); `gray` names the one
+# series that is absence or a folded tail and wears the de-emphasis gray.
+
+DARK_TEXT = {4}  # the slot whose in-fill label is near-black (yellow)
+
+
+def nice_step(top: int) -> int:
+    raw = max(top, 1) / 4
+    mag = 10 ** len(str(int(raw))) // 10 or 1
+    return next(m * mag for m in (1, 2, 5, 10) if m * mag >= raw)
+
+
+def seg(x: float, y: float, w: float, h: float, cls: str, last: bool, title: str) -> str:
+    """One bar segment; the data end is rounded (r 4), the baseline end square."""
+    t = f"<title>{esc(title)}</title>"
+    if not last or w < 4:
+        return f'<rect class="{cls}" x="{x:.1f}" y="{y}" width="{w:.1f}" height="{h}">{t}</rect>'
+    r, x2 = 4, x + w
+    return (f'<path class="{cls}" d="M{x:.1f} {y}H{x2 - r:.1f}a{r} {r} 0 0 1 {r} {r}V{y + h - r}a{r} {r} 0 0 1 -{r} {r}H{x:.1f}Z">{t}</path>')
+
+
+def hbars(id_: str, caption: str, rows_: list[tuple[str, list[int]]], series: list[str], gray: str = "", unit: str = "") -> str:
+    """Horizontal stacked bars, one row per label, one shared axis, a legend for two or more series, the row
+    total at the tip, a segment's value inside it where it fits and in its <title> always."""
+    lw, cw, bh, pitch, top = max(80, 7 * max((len(l) for l, _ in rows_), default=0) + 16), 400, 20, 30, 6  # 7px per character at 12px
+    totals = [sum(v) for _, v in rows_]
+    step = nice_step(max(totals, default=1))
+    ticks = list(range(0, (max(totals, default=0) // step + 1) * step + 1, step))
+    scale = cw / max(ticks[-1], 1)
+    h = top + pitch * len(rows_) + 26
+    out = [f'<svg class="chart" viewBox="0 0 {lw + cw + 64} {h}" width="{lw + cw + 64}" height="{h}" role="img" aria-label="{esc(caption)}">']
+    for t in ticks:
+        x = lw + t * scale
+        out.append(f'<line class="grid" x1="{x:.1f}" y1="{top}" x2="{x:.1f}" y2="{h - 24}"/><text class="tick" x="{x:.1f}" y="{h - 8}" text-anchor="middle">{t:,}</text>')
+    for i, (label, vals) in enumerate(rows_):
+        y, x = top + pitch * i + (pitch - bh) // 2, float(lw)
+        out.append(f'<text class="lbl" x="{lw - 8}" y="{y + bh / 2 + 4}" text-anchor="end">{esc(label)}</text>')
+        last = max((j for j, v in enumerate(vals) if v), default=-1)
+        for j, (name, v) in enumerate(zip(series, vals)):
+            if not v:
+                continue
+            w = max(v * scale - (2 if j < last else 0), 1)  # the 2px surface gap between segments
+            cls = "s0" if name == gray else f"s{j + 1}"
+            out.append(seg(x, y, w, bh, cls, j == last, f"{label}: {name} {v:,}{unit} ({100 * v / totals[i]:.0f}%)"))
+            if w >= 7 * len(f"{v:,}") + 12 and len(series) > 1:
+                out.append(f'<text class="in{" dark" if cls == "s4" and j + 1 in DARK_TEXT else ""}" x="{x + w / 2:.1f}" y="{y + bh / 2 + 4}" text-anchor="middle">{v:,}</text>')
+            x += v * scale
+        out.append(f'<text class="lbl" x="{lw + totals[i] * scale + 6:.1f}" y="{y + bh / 2 + 4}">{totals[i]:,}{unit}</text>')
+    out.append(f'<line class="axis" x1="{lw}" y1="{top}" x2="{lw}" y2="{h - 24}"/></svg>')
+    legend = ("<ul class=legend>" + "".join(f'<li><i class="sw {"s0" if n == gray else f"s{j + 1}"}"></i>{esc(n)}</li>' for j, n in enumerate(series)) + "</ul>") if len(series) > 1 else ""
+    return f'<figure class="fig" id="{id_}"><figcaption>{caption}</figcaption><div class="scroll">{"".join(out)}</div>{legend}</figure>'
+
+
+def stat(label: str, value: str, note: str) -> str:
+    return f'<div class="stat"><span class="label">{label}</span><b class="value">{value}</b><small>{note}</small></div>'
+
+
+def fmt_bytes(n: int) -> str:
+    return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{n / 1e3:.0f} kB" if n >= 1e3 else f"{n} B"
+
+
+STATUSES = ["proved", "tested", "native", "informative", "not yet proved"]
+ROLE_SERIES = ["crypto", "http", "session", "client", "core", "errors", "other"]
+
+
+def residue(lang: str) -> list[int]:
+    """Hand-written lines per role: the three native files, then client, core, errors; every other role file folded into other."""
+    counts = {f: len(lines(check.native_path(lang, f))) for f in check.FILES}
+    for role, rel in check.ROLES[lang].items():
+        counts[role if role in ROLE_SERIES else "other"] = counts.get(role if role in ROLE_SERIES else "other", 0) + len(lines(rel))
+    return [counts.get(r, 0) for r in ROLE_SERIES]
+
+
+def dafny_lines() -> list[tuple[str, list[int]]]:
+    """Lines inside top-level declarations per layer: executable (compiled), proofs (lemmas and ghost), tests (the test, fixture and reference programs)."""
+    layers = [("std", lambda f: f.startswith("shared/std/")), ("kit", lambda f: f.startswith("shared/kit/"))] + [(s["title"], (lambda f, k=s["key"]: f.startswith(k + "/"))) for s in SPECS]
+    out = []
+    for name, mine in layers:
+        c = {"executable": 0, "proofs": 0, "tests": 0}
+        for d in P.decls:
+            if d.parent or not mine(d.file):
+                continue
+            kind = "tests" if d.test or (d.file in prune.PROGRAMS and not d.file.endswith("rules.dfy")) else "executable" if d.compiled else "proofs"
+            c[kind] += d.end - d.start + 1
+        out.append((name, list(c.values())))
+    return out
+
+
 # --- the site ---------------------------------------------------------------------
+
+def pygments_css() -> str:
+    """The light and dark highlighting styles, the dark one under the media query and the toggle's data-theme (site.css scopes the same way)."""
+    def defs(style: str) -> list[str]:
+        return [l for l in HtmlFormatter(style=style).get_style_defs(".hl").splitlines() if l.startswith(".hl ")]  # token rules only: the box is site.css's
+    dark = "\n".join(defs("github-dark"))
+    return ("\n".join(defs("default")) + "\n:root[data-theme=dark] " + dark.replace("\n", "\n:root[data-theme=dark] ")
+            + "\n@media (prefers-color-scheme: dark) {\n:root:not([data-theme=light]) " + dark.replace("\n", "\n:root:not([data-theme=light]) ") + "\n}\n")
+
 
 class Site:
     def __init__(self) -> None:
@@ -419,12 +518,16 @@ class Site:
 
     def html(self, name: str) -> str:
         title, body = self.pages[name]
-        return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-                f'<title>{esc(title)}</title><link rel="stylesheet" href="site.css"></head><body><nav><a class="brand" href="index.html">Tinfoil SDK core</a>'
-                f'<input id="q" type="search" placeholder="search rules and declarations (/)" autocomplete="off"><div id="hits"></div>{self.nav(name)}</nav>'
+        return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+                f'<title>{esc(title)}</title><link rel="stylesheet" href="site.css"><link rel="stylesheet" href="pygments.css">'
+                '<script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script></head><body>'  # before paint, so no flash
+                '<header class="top"><button id="menu" aria-label="menu" aria-expanded="false" aria-controls="nav">&#9776;</button><a class="brand" href="index.html">Tinfoil SDK core</a>'
+                '<div class="search"><input id="q" type="search" placeholder="search (/)" autocomplete="off"><div id="hits"></div></div>'
+                '<button id="theme" aria-label="toggle dark mode" title="dark mode">&#9680;</button></header>'
+                f'<div class="wrap"><nav id="nav">{self.nav(name)}</nav>'
                 f'<main><p class="stamp">generated from commit <a href="https://github.com/{REPO}/commit/{SHA}">{SHA}</a> on {TODAY}; <code>python3 docs/site/build.py</code>'
                 f' <button data-toggle="open">expand all</button> <button data-toggle="close">collapse all</button></p>'
-                f'<h1>{title}</h1>{body}<footer>The long form is <a href="{GH}/docs/WALKTHROUGH.md">docs/WALKTHROUGH.md</a>; keys: <kbd>j</kbd>/<kbd>k</kbd> next and previous rule, <kbd>/</kbd> search.</footer></main>'
+                f'<h1>{title}</h1>{body}<footer>The long form is <a href="{GH}/docs/WALKTHROUGH.md">docs/WALKTHROUGH.md</a>; keys: <kbd>j</kbd>/<kbd>k</kbd> next and previous rule, <kbd>/</kbd> search.</footer></main></div>'
                 f'<script src="site.js"></script></body></html>')
 
     # -- components --
@@ -507,7 +610,8 @@ class Site:
             if (s := section(doc, "### What is not proven")):
                 body.append("<h2>What is not proven</h2>" + prose(s))
         counts = self.counts(key)
-        body.append("<h2>Rules</h2><p>" + ", ".join(f"{v} {k}" for k, v in counts.items()) + f' of {len(rules)}; each rule path is folded under its rule on <a href="spec-{key}.html">the specification page</a>.</p>')
+        body.append("<h2>Rules</h2><p>" + ", ".join(f"{v} {k}" for k, v in counts.items()) + f' of {len(rules)}; each rule path is folded under its rule on <a href="spec-{key}.html">the specification page</a>.</p>'
+                    + hbars("chart-rules", f"Rules of {spec['title']} by status", [(spec["title"], [counts.get(st, 0) for st in STATUSES])], STATUSES, gray="not yet proved"))
         body.append(rows([[f'<a href="spec-{key}.html#rule-{r["number"]}">{r["number"]}</a>', inline(r.get("short") or r["text"].split("\n")[0][:160], spec["spec"].rsplit("/", 1)[0] if "/" in spec["spec"] else ""),
                            f'<span class="status {r["status"].replace(" ", "-")}">{r["status"]}</span>'] for r in rules], ["Rule", "Text", "Status"], cell=str, cls="rules"))
         if present:
@@ -535,10 +639,8 @@ class Site:
         return "".join(out)
 
     def counts(self, key: str) -> dict[str, int]:
-        out: dict[str, int] = {}
-        for r in self.rules[key]:
-            out[r["status"]] = out.get(r["status"], 0) + 1
-        return out
+        out = {st: sum(r["status"] == st for r in self.rules[key]) for st in STATUSES}
+        return {k: v for k, v in out.items() if v}
 
     def spec_page(self, spec: dict) -> None:
         """The specification itself, chunk by chunk in document order; a numbered rule paragraph (with its unnumbered
@@ -594,7 +696,11 @@ class Site:
 
     def port_page(self, lang: str) -> None:
         ports, gen, surf = read("docs/ports.md"), read("docs/generated.md"), read("docs/surface.md")
-        body = ["<h2>Native files</h2>" + rows([[f"`{check.native_path(lang, f)}`", str(len(lines(check.native_path(lang, f))))] for f in check.FILES], ["File", "Lines"])]
+        bundle = sum(p.stat().st_size for p in (ROOT / BUNDLE_OF[lang]).rglob("*") if p.is_file())
+        body = ['<div class="stats">' + stat("Hand-written lines", f"{sum(residue(lang)):,}", "native files, shims and role files")
+                + stat("Bundle size", fmt_bytes(bundle) if bundle else "not built", f"{BUNDLE_OF[lang]}" + ("" if bundle else ", absent from this checkout")) + "</div>",
+                hbars("chart-residue", f"Hand-written lines of the {lang} port by role", [(lang, residue(lang))], ROLE_SERIES, gray="other"),
+                "<h2>Native files</h2>" + rows([[f"`{check.native_path(lang, f)}`", str(len(lines(check.native_path(lang, f))))] for f in check.FILES], ["File", "Lines"])]
         for f in check.FILES:
             rel = check.native_path(lang, f)
             body.append(excerpt(rel, 1, len(lines(rel)), LEXER_OF[lang], open_=f == "crypto", title=f"{f}: {rel}"))
@@ -610,7 +716,6 @@ class Site:
         head, col = header(ports, "| Member |"), column(header(ports, "| Member |"))
         body.append("<h3>EHBP members</h3>" + rows([[r[0], r[col]] for r in table(ports, "| Member |")], ["Member", head[col]]))
         regions = [[r[0], r[2]] for r in table(gen, "| Target | Source |") if lang in r[3] or "all" in r[3]]
-        bundle = sum(p.stat().st_size for p in (ROOT / BUNDLE_OF[lang]).rglob("*") if p.is_file())
         body.append(f'<h2>Generated</h2><p>Bundle: <a href="{GH}/{BUNDLE_OF[lang]}">{BUNDLE_OF[lang]}</a>, {bundle:,} bytes' + (" (reached through the C ABI of ports/rust/ffi)" if lang == "swift" else "") + ".</p>" + rows(regions, ["Target", "Output"]))
         self.add(f"port-{lang}", f"Port: {lang}", "".join(body))
 
@@ -658,8 +763,17 @@ class Site:
             items = [re.sub(r"^\d+\. ", "", p) for p in paragraphs(section(self.walk, f"### What {title}'s `Verify` proves")) if re.match(r"\d+\. ", p)]
             proves += f'<h3>What {title}\'s <code>Verify</code> proves</h3><ol>' + "".join(f"<li>{inline(i)}</li>" for i in items) + f'</ol><p>Each clause with its predicate: <a href="core-{key}.html">the {title} core</a>.</p>'
         surf = read("docs/surface.md")
-        self.add("index", "The Tinfoil SDK core: the bill of trust", prose(section(self.walk, "## 1. What the core is")) + diagram + "<h2>Bill of trust</h2><p>Computed from the tree at every build: what each layer is, who wrote it, whether it is proved and what gate checks it.</p>"
-                 + self.bill() + "<h2>The surface per language</h2><p>The entry points of the three cores, spelled per language (docs/surface.md section 4).</p>" + rows(table(surf, SURFACE), header(surf, SURFACE))
+        cards = '<div class="cards">'
+        for s in SPECS:
+            c, fams, present = self.counts(s["key"]), fixtures_of(s), any(d.module in s["modules"] for d in P.decls)
+            cards += (f'<a class="card" href="core-{s["key"]}.html"><b>{s["title"]} core</b><span>{"Dafny, verified" if present else "spec only, not yet written"}</span>'
+                      f'<span>{len(self.rules[s["key"]])} rules: ' + ", ".join(f"{v} {k}" for k, v in c.items()) + f'</span><span>{sum(map(len, fams.values()))} fixtures in {len(fams)} families, {len(tests_of(s))} Dafny tests</span></a>')
+        cards += "</div>"
+        charts = (hbars("chart-rules", "Rules per core by status", [(s["title"], [self.counts(s["key"]).get(st, 0) for st in STATUSES]) for s in SPECS], STATUSES, gray="not yet proved")
+                  + hbars("chart-residue", "Hand-written lines per language by role", [(l, residue(l)) for l in check.LANGS], ROLE_SERIES, gray="other")
+                  + hbars("chart-lines", "Dafny lines per layer, inside top-level declarations", dafny_lines(), ["executable", "proofs", "tests"]))
+        self.add("index", "The Tinfoil SDK core: the bill of trust", prose(section(self.walk, "## 1. What the core is")) + diagram + cards + "<h2>Bill of trust</h2><p>Computed from the tree at every build: what each layer is, who wrote it, whether it is proved and what gate checks it.</p>"
+                 + charts + '<div class="card">' + self.bill() + "</div><h2>The surface per language</h2><p>The entry points of the three cores, spelled per language (docs/surface.md section 4).</p>" + rows(table(surf, SURFACE), header(surf, SURFACE))
                  + "<h2>What is proved</h2><h3>The ten properties of the EHBP core</h3><ol>" + plist + "</ol>" + proves)
 
     def conformance(self) -> None:
@@ -667,7 +781,8 @@ class Site:
         fams = [[s["title"], f"[`{fam}.json`]({GH}/{s['fixtures']}/{fam}.json)", str(len(fs))] for s in SPECS for fam, fs in fixtures_of(s).items()]
         sections = re.findall(r"^(\w+)\s{2,}(.+?)(?=^\w+\s{2,}|\Z)", check.__doc__.split("\n\n", 1)[1], re.M | re.S)
         self.add("conformance", "Conformance", "<h2>The oracle and the harness</h2>" + prose(section(self.walk, "## 7. Conformance"))
-                 + "<h2>Fixture families</h2>" + rows(fams, ["Core", "Family", "Fixtures"])
+                 + "<h2>Fixture families</h2>" + hbars("chart-fixtures", "Fixtures per family", [(f"{s['title']} {fam}", [len(fs)]) for s in SPECS for fam, fs in fixtures_of(s).items()], ["fixtures"])
+                 + rows(fams, ["Core", "Family", "Fixtures"])
                  + f"<h2>How to run</h2><pre>{esc(fenced(section(conf, '## Running'))[0])}</pre><p>The Sigstore family runs through the Dafny core translated to Python: <code>python3 conformance/tools/sigstore_run.py</code>.</p>"
                  + "<h2>check.py</h2>" + rows([[f"`{n}`", " ".join(d.split())] for n, d in sections], ["Section", "Checks"])
                  + "<h2>How to review a change</h2>" + prose(section(self.walk, "## 8. How to review a change")))
@@ -686,6 +801,7 @@ class Site:
         out.mkdir(parents=True, exist_ok=True)
         for f in ("site.css", "site.js"):
             shutil.copy(Path(__file__).with_name(f), out / f)
+        (out / "pygments.css").write_text(pygments_css())
         for name in self.pages:
             (out / f"{name}.html").write_text(self.html(name))
         (out / "search.json").write_text(json.dumps(self.index, separators=(",", ":")))
