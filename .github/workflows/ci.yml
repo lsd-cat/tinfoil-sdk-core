@@ -424,7 +424,7 @@ jobs:
       - name: Create the venv with the ehbp package and the tools' dependencies
         run: |
           python3 -m venv conformance/.venv
-          conformance/.venv/bin/pip install -e ports/python pytest cryptography jinja2 markdown pygments
+          conformance/.venv/bin/pip install -e ports/python pytest cryptography jinja2 jsonschema markdown pygments
       - name: Build the JS library and the browser bundle
         working-directory: ports/js
         run: |
