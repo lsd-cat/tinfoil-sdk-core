@@ -1,7 +1,7 @@
 """Swift: the native spellings of every generated region, the files they live
 in, and the forms the generators fill (`$name` holes; `$$` is a dollar).
-Swift runs the core through the C ABI (docs/swift-ffi.md): no errors file
-is generated; the `core` enum and the coders are."""
+Swift runs the core through the C ABI (docs/swift-ffi.md): the `core` enum,
+the coders and the errors and protocol files are generated."""
 
 casing = "camel"  # a core name as a member: parseConfig
 comment = "//"
@@ -9,8 +9,13 @@ end_gap = ""
 files = dict(
     core="ports/swift/Sources/EHBP/Core.swift",
     ffi="ports/swift/Sources/EHBP/Core.swift",
+    errors="ports/swift/Sources/EHBP/Errors.swift",
+    protocol="ports/swift/Sources/EHBP/Protocol.swift",
 )
 region_indent = {"core": "    "}
+
+# errors: the case names are the Dafny names in lowerCamel, spelled by the template.
+error_native = {}
 
 # ffi: the Swift side of the C ABI (swift-ffi.md). `ffi_ty`/`ffi_enc`/`ffi_dec`
 # spell one type, `ffi_decl` its Swift declaration, `ffi_coder` its Writer and

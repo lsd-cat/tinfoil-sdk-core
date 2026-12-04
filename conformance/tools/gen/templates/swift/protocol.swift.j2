@@ -1,0 +1,65 @@
+// Protocol constants. {{ header }}.
+import Foundation
+
+/// Protocol constants for EHBP (Encrypted HTTP Body Protocol)
+public enum EHBPProtocol {
+    /// Header name for the encapsulated HPKE key
+    public static let encapsulatedKeyHeader = {{ k.EncapsulatedKeyHeader }}
+
+    /// Header name for the response nonce
+    public static let responseNonceHeader = {{ k.ResponseNonceHeader }}
+
+    /// Media type for HPKE key configuration
+    public static let keysMediaType = {{ k.KeysMediaType }}
+
+    /// Media type of RFC 9457 problem-details error responses
+    public static let problemJSONMediaType = {{ k.ProblemJsonMediaType }}
+
+    /// Problem type identifying a key configuration mismatch (SPEC 5.4.2)
+    public static let keyConfigProblemType = {{ k.KeyConfigProblemType }}
+
+    /// Well-known path for HPKE keys endpoint
+    public static let keysPath = {{ k.KeysPath }}
+}
+
+/// HPKE suite identifiers (SPEC 3)
+public enum HPKEConfig {
+    /// KEM: X25519 HKDF SHA256
+    public static let kem: UInt16 = {{ "0x%04x"|format(k.KemX25519|int) }}
+
+    /// KDF: HKDF SHA256
+    public static let kdf: UInt16 = {{ "0x%04x"|format(k.KdfHkdfSha256|int) }}
+
+    /// AEAD: AES-256-GCM
+    public static let aead: UInt16 = {{ "0x%04x"|format(k.AeadAes256Gcm|int) }}
+}
+
+/// Cryptographic constants
+public enum EHBPConstants {
+    /// Info string for HPKE sender/receiver setup
+    public static let hpkeRequestInfo = {{ k.HpkeRequestInfo }}
+
+    /// Context string for HPKE Export
+    public static let exportLabel = {{ k.ExportLabel }}
+
+    /// Length of the exported secret (Nk for AES-256)
+    public static let exportLength = {{ k.ExportLength }}
+
+    /// Length of the random response nonce: max(Nn, Nk) = max(12, 32) = 32
+    public static let responseNonceLength = {{ k.ResponseNonceLength }}
+
+    /// AES-256 key length
+    public static let aes256KeyLength = {{ k.KeyLength }}
+
+    /// AES-GCM nonce length
+    public static let aesGCMNonceLength = {{ k.NonceLength }}
+
+    /// X25519 encapsulated key length
+    public static let requestEncLength = {{ k.RequestEncLength }}
+
+    /// Label for deriving response key
+    public static let responseKeyLabel = {{ k.ResponseKeyLabel }}
+
+    /// Label for deriving response nonce
+    public static let responseNonceLabel = {{ k.ResponseNonceLabel }}
+}
