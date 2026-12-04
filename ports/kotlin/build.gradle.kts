@@ -69,6 +69,13 @@ kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 
 tasks.test { useJUnitPlatform() }
 
+// The golden-happy bench of src/test/kotlin/sh/tinfoil/ehbp/Bench.kt.
+tasks.register<JavaExec>("bench") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("sh.tinfoil.ehbp.BenchKt")
+    args(providers.gradleProperty("rounds").getOrElse("5"))
+}
+
 // Reproducible archives: fixed entry timestamps and order, so two clean builds
 // of the same commit produce byte-identical jars (checked in CI).
 tasks.withType<AbstractArchiveTask>().configureEach {

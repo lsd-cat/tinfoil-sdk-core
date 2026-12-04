@@ -61,7 +61,7 @@ PATTERNS = {
 NATIVE = {
     "go": ("ports/go/internal/native/{}.go", {"crypto": 190, "http": 260, "session": 60}),  # crypto: as js
     "python": ("ports/python/src/ehbp/native/{}.py", {"crypto": 190, "http": 180, "session": 55}),  # crypto: as js
-    "kotlin": ("ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/{}.kt", {"crypto": 70, "http": 230, "session": 40}),
+    "kotlin": ("ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/{}.kt", {"crypto": 140, "http": 230, "session": 40}),  # crypto: EHBP's five, the Sigstore trait's six and the verifier's RSASSA-PSS
     "rust": ("ports/rust/src/native/{}.rs", {"crypto": 80, "http": 290, "session": 60}),
     "js": ("ports/js/src/native/{}.ts", {"crypto": 195, "http": 230, "session": 40}),  # crypto: EHBP's five, the Sigstore trait's six and the verifier's RSASSA-PSS
     "swift": ("ports/swift/Sources/EHBP/Native/{}.swift", {"crypto": 45, "http": 300, "session": 35}),  # http: the C callback that is the three traits
