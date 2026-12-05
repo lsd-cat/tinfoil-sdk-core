@@ -54,7 +54,7 @@ column order.
 | swift | ehbp | echo-64KiB | median | 119 | ms | tinfoil-swift client |
 | kotlin | ehbp | echo-64KiB | median | 481 | ms | tinfoil-kotlin client |
 | go | ehbp | exchange-1KiB | median | pending | ms | tinfoil-go client |
-| python | ehbp | exchange-1KiB | median | pending | ms | tinfoil-python client |
+| python | ehbp | exchange-1KiB | median | 0.8 | ms | tinfoil-python's hand-written `tinfoil-ehbp` 0.4.2 client, warm, in process (2026-12-05, load 8) |
 | js | ehbp | exchange-1KiB | median | pending | ms | tinfoil-js client (Node) |
 | rust | ehbp | exchange-1KiB | median | pending | ms | tinfoil-rs |
 | swift | ehbp | exchange-1KiB | median | pending | ms | tinfoil-swift client |
