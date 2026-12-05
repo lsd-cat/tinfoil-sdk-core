@@ -310,6 +310,39 @@ module VerifierRules {
   {}
 
   // ---------------------------------------------------------------------------
+  // 3.9 API inputs
+
+  /** 3.9.1 "the policy as one JSON object ... repo or project (exactly one ...); tag and digest ...; max_age ...; pinned_launch ...; registry_ids ... A member outside this list, a required member missing, or a member of another type is INVALID_INPUT with the member named" */
+  lemma Ver_API_PolicyMembers(json: bytes)
+    ensures ParsePolicyJson(json).Err? ==> ParsePolicyJson(json).fault.code == InvalidInput
+    ensures ParsePolicyJson(json).Ok? ==> var ms := ParseObj(json, InvalidInput, "policy").value; var p := ParsePolicyJson(json).value;
+              && OnlyMembers(ms, PolicyMembers) && PinMembers(ms) && p.pin.project == Has(ms, "project") && ParsePinOf(PinText(ms), Has(ms, "project")) == Ok(p.pin)
+              && p.maxAge == (if Has(ms, "max_age") then OptIntIn(ms, "max_age", 0, MaxInt64, InvalidInput).value.value else 0)
+              && (p.pinnedLaunch.Some? <==> Has(ms, "pinned_launch"))
+              && |Arr(ms, "registry_ids", InvalidInput).value| == |p.registryIds| && forall i :: 0 <= i < |p.registryIds| ==> Arr(ms, "registry_ids", InvalidInput).value[i] == JString(p.registryIds[i])
+    ensures forall ms, allowed, what :: Closed(ms, allowed, what, InvalidInput).Err? ==> !OnlyMembers(ms, allowed) && Closed(ms, allowed, what, InvalidInput).fault.message == what + ": unknown member " + Sigstore.Unknown(ms, allowed)
+  {}
+
+  /** 3.9.2 "the trust member of the fixture schema with every anchor inline: amd ...; intel ...; sigstore ...; tinfoil ... An absent anchor is empty; tinfoil absent is the signing key of 4.4.1 for each set" */
+  lemma Ver_API_TrustMembers(json: bytes)
+    ensures ParseTrustJson(json).Err? ==> ParseTrustJson(json).fault.code == InvalidInput
+    ensures ParseTrustJson(json).Ok? ==> var ms := ParseObj(json, InvalidInput, "trust").value; var t := ParseTrustJson(json).value;
+              && OnlyMembers(ms, TrustMembers)
+              && |Arr(ms, "amd", InvalidInput).value| == |t.amdChains| && (forall i :: 0 <= i < |t.amdChains| ==> ChainOf(Arr(ms, "amd", InvalidInput).value[i]) == Ok(t.amdChains[i]))
+              && (!Has(ms, "intel") ==> t.intelRootPem == []) && (!Has(ms, "sigstore") ==> t.sigstoreRoot == [])
+              && (Has(ms, "sigstore") ==> Member(ms, "sigstore").value.JObject? && B64(Member(ms, "sigstore").value.members, "trusted_root_json", InvalidInput) == Ok(t.sigstoreRoot))
+              && (!Has(ms, "tinfoil") ==> t.configKeys == DefaultKeys && t.freshnessKeys == DefaultKeys && t.registryRoots == DefaultKeys)
+              && (Has(ms, "tinfoil") ==> Member(ms, "tinfoil").value.JObject? && TinfoilKeysOf(Member(ms, "tinfoil").value.members) == Ok((t.configKeys, t.freshnessKeys, t.registryRoots)))
+  {}
+
+  /** 3.9.2 "tinfoil, { config_keys_pem, freshness_keys_pem, registry_roots_pem } (3.6.6, each a list of PUBLIC KEY PEM blocks read as their SPKI DER)" */
+  lemma Ver_API_TrustKeys(ms: Members, v: Value, what: string)
+    ensures TinfoilKeysOf(ms).Ok? ==> OnlyMembers(ms, TinfoilMembers) && PemKeys(ms, "config_keys_pem") == Ok(TinfoilKeysOf(ms).value.0) && PemKeys(ms, "freshness_keys_pem") == Ok(TinfoilKeysOf(ms).value.1) && PemKeys(ms, "registry_roots_pem") == Ok(TinfoilKeysOf(ms).value.2)
+    ensures PemKeyOf(v, what).Ok? ==> v.JString? && PemKey(v.s) == Some(PemKeyOf(v, what).value)
+    ensures PemKeyOf(v, what).Err? ==> PemKeyOf(v, what).fault.code == InvalidInput
+  {}
+
+  // ---------------------------------------------------------------------------
   // 4 Trusted material
 
   /** 4.2.1 "the AMD KDS cert_chain: exactly two PEM CERTIFICATE blocks, the ASK (subject CN SEV-<product>) then the ARK" */

@@ -1,7 +1,6 @@
-// The program of the JavaScript, Python and Rust ports: every core they carry, translated as one
-// bundle by build/generate-events.sh (ports/<lang>/generated). The other
-// backends translate ehbp/events.dfy alone. Never verified here: each core is
-// verified from its own directory.
-include "../ehbp/events.dfy"
-include "../sigstore/core.dfy"
-include "../verifier/core.dfy"
+// The program of the JavaScript, Python, Rust and Kotlin ports: every core they carry
+// and the native trait over them, translated as one bundle by
+// build/generate-events.sh (ports/<lang>/generated). Go translates the
+// cores one by one. Never verified here: each core is verified from its own
+// directory, the trait from shared/native.dfy.
+include "../shared/native.dfy"

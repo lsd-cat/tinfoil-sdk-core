@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Runs every verifier fixture (conformance/vectors/verifier/*.json) through the Dafny
-core: verifier/fixtures.dfy is translated to Python (cached under
-verifier/fixtures-py, rebuilt when a source is newer), the Crypto trait is the
+core: verifier/core.dfy is translated to Python (cached under
+verifier/fixtures-py, rebuilt when a source is newer), the native object is the
 Python port's (ports/python/src/ehbp/native/crypto.py: `cryptography`, NOTES
-section 5), and RunStage's outcome is
+section 5), and RunStage's outcome (the trust anchors inlined and the pin
+as the policy, verifier/SPEC.md 3.9) is
 compared with the fixture's expectation: the pinned `error_code` and `cause`,
 else the layer of `tinfoil_code`, and the pinned outputs. Exit 1 on any
 divergence.
@@ -35,25 +36,12 @@ FACT_KEYS = {"code_digest": "code_digest", "tls_public_key_fp": "tls_public_key_
 LIST_FACTS = ("code_measurement", "enclave_measurement", "container_digests")
 
 
-def pem_der(pem: str) -> bytes:
-    """The DER of a PEM public key: its base64 body."""
-    return base64.b64decode("".join(l for l in pem.strip().splitlines() if not l.startswith("-----")))
-
-
-def tinfoil_keys(anchor: dict | None, _dafny, Verifier):
-    """The three key sets of SPEC 3.6.6 as the core takes them; the signing key of 4.4.1 when the fixture names none."""
-    if anchor is None:
-        d = Verifier.default__.DefaultKeys
-        return d, d, d
-    return tuple(_dafny.Seq([_dafny.Seq(pem_der(p)) for p in anchor[k]]) for k in ("config_keys_pem", "freshness_keys_pem", "registry_roots_pem"))
-
-
 def translate() -> None:
-    sources = [ROOT / "verifier/fixtures.dfy", ROOT / "verifier/core.dfy", ROOT / "sigstore/core.dfy", *ROOT.glob("shared/kit/*.dfy"), *ROOT.glob("shared/std/**/*.dfy")]
-    stamp = OUT / "VerifierMain.py"
+    sources = [ROOT / "verifier/core.dfy", ROOT / "sigstore/core.dfy", *ROOT.glob("shared/kit/*.dfy"), *ROOT.glob("shared/std/**/*.dfy")]
+    stamp = OUT / "Verifier.py"
     if stamp.exists() and stamp.stat().st_mtime > max(p.stat().st_mtime for p in sources):
         return
-    subprocess.run(["dafny", "translate", "py", "--no-verify", "--include-runtime", "--output", str(ROOT / "verifier/fixtures"), str(ROOT / "verifier/fixtures.dfy")],
+    subprocess.run(["dafny", "translate", "py", "--no-verify", "--include-runtime", "--output", str(ROOT / "verifier/fixtures"), str(ROOT / "verifier/core.dfy")],
                    check=True, cwd=ROOT, stdout=subprocess.DEVNULL)
 
 
@@ -65,15 +53,14 @@ def load():
     sys.setrecursionlimit(100000)
     import _dafny  # noqa: E402
     import Verifier  # noqa: E402
-    import VerifierMain  # noqa: E402
     import Std_Wrappers  # noqa: E402
-    return _dafny, Verifier, VerifierMain, Std_Wrappers
+    return _dafny, Verifier, Std_Wrappers
 
 
-def make_crypto(_dafny, Verifier):
-    """The port's trait object (ports/python/src/ehbp/native/crypto.py): the same cryptography bindings the SDK ships."""
-    from ehbp.native.crypto import VerifierCrypto
-    return VerifierCrypto()
+def make_crypto():
+    """The port's native object (ports/python/src/ehbp/native/crypto.py): the same cryptography bindings the SDK ships."""
+    from ehbp.native.crypto import Native
+    return Native()
 
 
 def fixtures() -> list[dict]:
@@ -87,30 +74,22 @@ def anchor(a: dict) -> dict:
     return json.loads((VECTORS / "trust" / f"{a['ref']}.json").read_text()) if "ref" in a else a
 
 
-def run_one(fx: dict, crypto, _dafny, VerifierMain, Std_Wrappers) -> tuple[str, dict]:
+def run_one(fx: dict, crypto, _dafny, Verifier, Std_Wrappers) -> tuple[str, dict]:
     inp = fx["inputs"]
     document = base64.b64decode(inp["document_json"])
-    none = Std_Wrappers.Option_None()
-    nonce = Std_Wrappers.Option_Some(_dafny.Seq(bytes.fromhex(inp["nonce_hex"]))) if inp["nonce_hex"] else none
-    trust = inp["trust"]
-    chains = [anchor(a) for a in trust.get("amd", [])]
-    amd = _dafny.Seq([_dafny.Seq((c["ask_pem"].strip() + "\n" + c["ark_pem"].strip() + "\n").encode()) for c in chains])
-    intel = _dafny.Seq(anchor(trust["intel"])["root_pem"].encode()) if "intel" in trust else _dafny.Seq(b"")
-    sigstore = _dafny.Seq(base64.b64decode(anchor(trust["sigstore"])["trusted_root_json"])) if "sigstore" in trust else _dafny.Seq(b"")
-    import Verifier  # noqa: E402
-    config_keys, freshness_keys, registry_roots = tinfoil_keys(anchor(trust["tinfoil"]) if "tinfoil" in trust else None, _dafny, Verifier)
-    t = Verifier.Trust_Trust(sigstore, amd, intel, config_keys, freshness_keys, registry_roots)
+    nonce = Std_Wrappers.Option_Some(_dafny.Seq(bytes.fromhex(inp["nonce_hex"]))) if inp["nonce_hex"] else Std_Wrappers.Option_None()
+    trust = {k: [anchor(a) for a in v] if isinstance(v, list) else anchor(v) for k, v in inp["trust"].items()}
+    policy = {inp.get("pin_kind", "repo"): inp["repo"], **({"registry_ids": inp["registry_ids"]} if "registry_ids" in inp else {})}
     now = inp.get("verification_time_unix", NEEDS_CLOCK_NOW)
-    registry_ids = _dafny.Seq([_dafny.Seq(r) for r in inp.get("registry_ids", [])])
-    outcome, facts = VerifierMain.default__.RunStage(crypto, _dafny.Seq(fx["operation"]), _dafny.Seq(document), nonce, _dafny.Seq(inp["repo"]),
-                                                      inp.get("pin_kind", "repo") == "project", registry_ids, t, now)
-    text = "".join(str(ch) for ch in outcome)
+    r = Verifier.default__.RunStage(crypto, _dafny.SeqOfStr(fx["operation"]), _dafny.Seq(document), nonce, _dafny.Seq(json.dumps(trust).encode()), _dafny.Seq(json.dumps(policy).encode()), now)
+    if r.is_Failure:
+        return "".join(str(ch) for ch in Verifier.default__.FaultString(r.error)), {}
     got = {}
-    for kv in "".join(str(ch) for ch in facts).split(";"):
+    for kv in "".join(str(ch) for ch in r.value).split(";"):
         if "=" in kv:
             k, v = kv.split("=", 1)
             got[k] = ([x for x in v.split(",") if x] if k == "container_digests" else v.split(",")) if k in LIST_FACTS else v
-    return text, got
+    return "ok", got
 
 
 def check(fx: dict, got: str, facts: dict) -> list[str]:
@@ -158,15 +137,15 @@ def main() -> int:
     ap.add_argument("--only", default="")
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
-    _dafny, Verifier, VerifierMain, Std_Wrappers = load()
-    crypto = make_crypto(_dafny, Verifier)
+    _dafny, Verifier, Std_Wrappers = load()
+    crypto = make_crypto()
     per_stage: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
     bad = []
     for fx in fixtures():
         if a.only not in fx["id"]:
             continue
         stage = per_stage[fx["operation"]]
-        got, facts = run_one(fx, crypto, _dafny, VerifierMain, Std_Wrappers)
+        got, facts = run_one(fx, crypto, _dafny, Verifier, Std_Wrappers)
         problems = check(fx, got, facts)
         stage["run"] += 1
         if problems:

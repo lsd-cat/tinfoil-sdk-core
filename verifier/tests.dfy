@@ -2074,4 +2074,23 @@ module VerifierTests {
     // 5.2.28: canonical semver tags
     expect IsCanonicalTag("v1.2.3") && IsCanonicalTag("v1.2.3-rc.1+build.7") && !IsCanonicalTag("1.2.3") && !IsCanonicalTag("v1.2") && !IsCanonicalTag("v01.2.3") && Canonical("v1.2.3+7") == "v1.2.3";
   }
+
+  // --- 3.9: the policy and the trust material as JSON ------------------------------
+
+  method {:test} ApiJsonPinsTheShape() {
+    var pem := "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEcadRPBdmNf1LPWYcY9AZ2Crrqxsy\nnqzLE7k3kahjPxIM42bgZbze0GnT/EmGqe1w6So5AhmXci8By8Azt8gAhw==\n-----END PUBLIC KEY-----\n";
+    expect PemKey(pem) == Some(TinfoilSigningKey);  // 4.4.1
+    var p := ParsePolicyJson(AsciiBytes("{\"project\":\"org/app\",\"tag\":\"r1\",\"max_age\":60,\"registry_ids\":[\"https://registry.tinfoil.sh/scopes/public\"]}"));
+    expect p.Ok? && p.value == Policy(Pin("org/app", Some("r1"), None, true), 60, None, ["https://registry.tinfoil.sh/scopes/public"]);
+    var q := ParsePolicyJson(AsciiBytes("{\"repo\":\"o/n@v1\",\"digest\":\"" + EncodeHex(seq(32, _ => 1 as uint8)) + "\",\"pinned_launch\":\"00\"}"));
+    expect q.Ok? && q.value == Policy(Pin("o/n", Some("v1"), Some(seq(32, _ => 1 as uint8)), false), 0, Some([0]), []);
+    expect ParsePolicyJson(AsciiBytes("{\"repo\":\"o/n\",\"registry_id\":[]}")) == Fail(InvalidInput, "policy: unknown member registry_id");
+    expect ParsePolicyJson(AsciiBytes("{\"tag\":\"v1\"}")) == Fail(InvalidInput, "policy: exactly one of repo and project");
+    expect ParsePolicyJson(AsciiBytes("{\"repo\":\"o/n\",\"max_age\":-1}")).Err?;
+    var t := ParseTrustJson(AsciiBytes("{\"amd\":[{\"ask_pem\":\"a\",\"ark_pem\":\"b\"}],\"intel\":{\"root_pem\":\"c\"},\"tinfoil\":{\"config_keys_pem\":[\"" + Jcs.Quote(pem)[1..|Jcs.Quote(pem)| - 1] + "\"],\"freshness_keys_pem\":[],\"registry_roots_pem\":[]}}"));
+    expect t.Ok? && t.value == Trust([], [AsciiBytes("a\nb\n")], AsciiBytes("c"), [TinfoilSigningKey], [], []);
+    expect ParseTrustJson(AsciiBytes("{}")) == Ok(Trust([], [], [], DefaultKeys, DefaultKeys, DefaultKeys));
+    expect ParseTrustJson(AsciiBytes("{\"sigstore\":{\"ref\":\"x\"}}")) == Fail(InvalidInput, "sigstore: unknown member ref");
+    expect ParseTrustJson(AsciiBytes("{\"tinfoil\":{\"config_keys_pem\":[\"nope\"],\"freshness_keys_pem\":[],\"registry_roots_pem\":[]}}")) == Fail(InvalidInput, "config_keys_pem: not a PEM public key");
+  }
 }

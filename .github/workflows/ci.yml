@@ -38,7 +38,8 @@ jobs:
           - { name: sigstore, files: "sigstore/*.dfy", tests: "sigstore/tests.dfy" }
           - { name: verifier-core, files: "verifier/core.dfy", tests: "" }
           - { name: verifier-rules, files: "verifier/rules.dfy", tests: "" }
-          - { name: verifier-tests, files: "verifier/tests.dfy verifier/fixtures.dfy", tests: "verifier/tests.dfy" }
+          - { name: verifier-tests, files: "verifier/tests.dfy", tests: "verifier/tests.dfy" }
+          - { name: native, files: "shared/native.dfy", tests: "" }
     name: verify (${{ matrix.group.name }})
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

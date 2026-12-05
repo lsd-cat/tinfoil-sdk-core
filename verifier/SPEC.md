@@ -463,6 +463,37 @@ line breaks) and the decoded DER is what is used. Where a rule says "exactly
 another label, a non-base64 line inside a block (an RFC 7468 header), an
 empty block or an unterminated block is a violation of that rule.
 
+### 3.9 API inputs
+
+3.9.1 A port's entry point MAY take the policy as one JSON object
+(`VerifyJson`) read under 3.1: `repo` or `project` (exactly one; the pin
+text of 3.6.1, its kind by the member); `tag` and `digest` (optional,
+appended to the pin text as `@tag` and `@sha256:digest`); `max_age` (3.6.4,
+optional, a non-negative integer); `pinned_launch` (3.6.3, optional, the
+register as hex); `registry_ids` (3.6.5, optional, a list of strings). A
+member outside this list, a required member missing, or a member of another
+type is `INVALID_INPUT` with the member named, so a misspelt member never
+drops a pin.
+
+3.9.2 The trust material MAY likewise be one JSON object, the `trust` member
+of `conformance/schema/verifier-fixture.schema.json` with every anchor
+inline: `amd`, a list of `{ ask_pem, ark_pem }` (4.2, each chain in KDS
+cert_chain order); `intel`, `{ root_pem }` (4.3); `sigstore`,
+`{ trusted_root_json }` (4.1, the exact bytes in base64); `tinfoil`,
+`{ config_keys_pem, freshness_keys_pem, registry_roots_pem }` (3.6.6, each a
+list of `PUBLIC KEY` PEM blocks read as their SPKI DER). An absent anchor is
+empty; `tinfoil` absent is the signing key of 4.4.1 for each set. The rule
+of 3.9.1 applies to every member.
+
+3.9.3 The outcome of 5.8 MAY be rendered as one JSON object (`OutcomeJson`):
+`platform`; `enclave_measurement`, `expected_measurement` and
+`code_measurement`, lists of registers as lowercase hex (an unfixed one
+empty); `items`, the `crypto_material` items as `{ id, format, data }`;
+`tls_key` and `hpke_key`, hex; `expiry` and `now`, seconds; `code`,
+`{ repo, tag, commit, subject_name, digest }`; `config`,
+`{ name, digest, endorsement_ref, signing_key_hint, registry_id, approval_time }`
+or `null`; `containers`, hex digests.
+
 ## 4. Trusted material and windows
 
 ### 4.1 The Sigstore trusted root
@@ -1698,7 +1729,7 @@ asserted.
 
 6.1.2 The list is append-only once published: codes are never renamed or
 removed. The usage errors `INVALID_INPUT` (a malformed caller input, 3.5 to
-3.7, 4.1.3, or a malformed embedded root) and `INTERNAL` (5.0.4) are not
+3.7, 3.9, 4.1.3, or a malformed embedded root) and `INTERNAL` (5.0.4) are not
 verification results and carry no layer.
 
 6.1.3 Sigstore nesting. Choice: a failure of the Sigstore core is
@@ -1754,7 +1785,7 @@ lists every rule that names the code.
 | `POLICY_FIELD_MISMATCH` | 5.5.13.2, 5.5.15, 5.5.19, 5.5.21, 5.5.27, 5.5.31 | policy |
 | `POLICY_FLOOR` | 5.5.12, 5.5.13.1, 5.5.17, 5.5.18, 5.5.20, 5.5.30, 5.5.32 | policy |
 | `POLICY_SIGNER` | 5.5.22, 5.5.23 | policy |
-| `INVALID_INPUT` | 3.5.1, 3.6.1, 3.6.3, 3.6.5, 3.6.6, 4.1.3 | none (usage error) |
+| `INVALID_INPUT` | 3.5.1, 3.6.1, 3.6.3, 3.6.5, 3.6.6, 3.9.1, 4.1.3 | none (usage error) |
 | `INTERNAL` | 5.0.4 | none (usage error) |
 
 6.1.5 Codes are distinct strings; a Dafny lemma

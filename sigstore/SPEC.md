@@ -363,6 +363,37 @@ two positive INTEGERs each less than the curve order, an Ed25519 signature not
 64 bytes or with a non-canonical `S`) does not verify; the failing rule's code
 applies.
 
+### 3.8 API inputs
+
+3.8.1 A port's entry point MAY take the policy as one JSON object
+(`VerifyJson`) read under 3.1, in the shape of
+`conformance/schema/sigstore-fixture.schema.json`: `identity` (3.8.2) or
+`keys` (3.8.3), exactly one; `tlog_threshold` and `sct_threshold` (3.5.6,
+non-negative integers); `require_observer_time` (3.5.8, boolean);
+`subject_selector` (3.5.7, a string: `any`, `first` or a name); `now`
+(3.6.2, optional, seconds since the epoch). A member outside this list, a
+required member missing, or a member of another type is `INVALID_POLICY`
+with the member named, so a misspelt member never drops a pin.
+
+3.8.2 `identity` is an object with `san` or `san_pattern` (exactly one),
+`san_type`, `issuer` and `extensions`, a list of `{ oid, value }` objects:
+the certificate identity of 3.5.2 member by member. 3.8.1 applies to its
+members.
+
+3.8.3 `keys` is a list of objects, each `{ spki_hex, algorithm, hint?,
+valid_for? }` (a trusted key of 3.5.4, `spki_hex` the DER as hex) or
+`{ certificate_der_hex, hint?, valid_for? }` (a pinned certificate of 3.5.9);
+`valid_for` is `{ start, end? }` in RFC 3339 (4.1.6). Hex is decoded
+strictly. 3.8.1 applies to the members.
+
+3.8.4 The outcome of a successful verification MAY be rendered as one JSON
+object (`VerifiedJson`): `signer`, `{ hint }` for a trusted key or
+`{ san_type, san, issuer?, extensions }` (`extensions` a list of
+`[oid, value]` pairs) for a certificate identity; `observer_times`, the
+instants as seconds; `logs` and `ctlogs`, the counts of 5.3.12 and 5.7.8;
+`statement`, the DSSE payload as lowercase hex, absent for a message
+signature.
+
 ## 4. The trusted root and validity windows
 
 4.1.1 The trusted root is a JSON object with the members `mediaType` (string,
@@ -956,7 +987,7 @@ column lists the rules that name the code.
 | `INVALID_BUNDLE` | 3.1 (as the bundle's code), 3.1.11, 3.2.1, 3.2.3 to 3.2.10, 5.1.3 |
 | `UNSUPPORTED_BUNDLE_VERSION` | 3.2.2 |
 | `INVALID_TRUSTED_ROOT` | 3.1 (as the root's code), 3.1.11, 3.3.1, 4.1.1 to 4.1.8, 4.2.1 to 4.2.4 |
-| `INVALID_POLICY` | 3.4.1, 3.5.1 to 3.5.4, 3.5.8, 3.5.9 |
+| `INVALID_POLICY` | 3.4.1, 3.5.1 to 3.5.4, 3.5.8, 3.5.9, 3.8.1 |
 | `UNSUPPORTED_ALGORITHM` | 5.2.1, 5.9.3 |
 | `CERTIFICATE_INVALID` | 5.2.1 to 5.2.6, 5.6.3 |
 | `CERTIFICATE_EXPIRED` | 5.6.6 |

@@ -381,6 +381,45 @@ module SigstoreRules {
   {}
 
   // ---------------------------------------------------------------------------
+  // 3.8 API inputs
+
+  /** 3.8.1 "the policy as one JSON object ... identity or keys, exactly one; tlog_threshold and sct_threshold; require_observer_time; subject_selector; now ... A member outside this list, a required member missing, or a member of another type is INVALID_POLICY with the member named" */
+  lemma Sig_API_PolicyMembers(json: bytes)
+    ensures ParsePolicyJson(json).Err? ==> ParsePolicyJson(json).fault.code == InvalidPolicy
+    ensures ParsePolicyJson(json).Ok? ==> var ms := ParseObject(json, InvalidPolicy, "policy").value; var p := ParsePolicyJson(json).value;
+                                          && OnlyMembers(ms, PolicyMembers) && Has(ms, "identity") != Has(ms, "keys")
+                                          && ReqInt64(ms, "tlog_threshold", InvalidPolicy) == Ok(p.tlogThreshold as int) && ReqInt64(ms, "sct_threshold", InvalidPolicy) == Ok(p.sctThreshold as int)
+                                          && Member(ms, "require_observer_time") == Some(JBool(p.requireObserverTime)) && Member(ms, "subject_selector") == Some(JString(SelectorName(p.selector)))
+                                          && (p.now.Some? <==> Has(ms, "now")) && (p.now.Some? ==> Int64(ms, "now", InvalidPolicy) == Ok(Some(p.now.value.sec)))
+    ensures forall ms, allowed, what :: Closed(ms, allowed, what, InvalidPolicy).Err? ==> !OnlyMembers(ms, allowed) && Closed(ms, allowed, what, InvalidPolicy).fault.message == what + ": unknown member " + Unknown(ms, allowed)
+  {}
+
+  /** 3.8.2 "identity is an object with san or san_pattern (exactly one), san_type, issuer and extensions, a list of { oid, value } objects: the certificate identity of 3.5.2 member by member" */
+  lemma Sig_API_IdentityMembers(json: bytes, id: Members)
+    ensures ParsePolicyJson(json).Ok? && ParsePolicyJson(json).value.kind.CertIdentity? ==>
+              var ms := ParseObject(json, InvalidPolicy, "policy").value; Member(ms, "identity").Some? && Member(ms, "identity").value.JObject? && IdentityOf(Member(ms, "identity").value.members) == Ok(ParsePolicyJson(json).value.kind.id)
+    ensures IdentityOf(id).Ok? ==> var r := IdentityOf(id).value;
+              && OnlyMembers(id, IdentityMembers) && Has(id, "san") != Has(id, "san_pattern")
+              && (r.san.Exact? ==> Member(id, "san") == Some(JString(r.san.value))) && (r.san.Pat? ==> Member(id, "san_pattern") == Some(JString(r.san.pattern)))
+              && Member(id, "san_type") == Some(JString(SanTypeName(r.sanType))) && Member(id, "issuer") == Some(JString(r.issuer))
+              && Member(id, "extensions").Some? && Member(id, "extensions").value.JArray? && |Member(id, "extensions").value.items| == |r.extensions|
+              && forall i :: 0 <= i < |r.extensions| ==> ExtOf(Member(id, "extensions").value.items[i]) == Ok(r.extensions[i])
+  {}
+
+  /** 3.8.3 "keys is a list of objects, each { spki_hex, algorithm, hint?, valid_for? } ... or { certificate_der_hex, hint?, valid_for? } ... Hex is decoded strictly" */
+  lemma Sig_API_KeyMembers(json: bytes, v: Value)
+    ensures ParsePolicyJson(json).Ok? && ParsePolicyJson(json).value.kind.KeySet? ==>
+              var ms := ParseObject(json, InvalidPolicy, "policy").value; var keys := ParsePolicyJson(json).value.kind.keys;
+              Member(ms, "keys").Some? && Member(ms, "keys").value.JArray? && |Member(ms, "keys").value.items| == |keys| && forall i :: 0 <= i < |keys| ==> KeyOf(Member(ms, "keys").value.items[i]) == Ok(keys[i])
+    ensures KeyOf(v).Ok? ==> var k := KeyOf(v).value;
+              && v.JObject? && OnlyMembers(v.members, KeyMembers) && OptStr(v.members, "hint", InvalidPolicy) == Ok(k.hint) && (k.validFor.Some? <==> Has(v.members, "valid_for"))
+              && (k.PinnedCert? <==> Has(v.members, "certificate_der_hex"))
+              && (k.PinnedCert? ==> HexOf(v.members, "certificate_der_hex", InvalidPolicy) == Ok(Some(k.der)) && !Has(v.members, "spki_hex") && !Has(v.members, "algorithm"))
+              && (k.TrustedKey? ==> HexOf(v.members, "spki_hex", InvalidPolicy) == Ok(Some(k.spki)) && Str(v.members, "algorithm", InvalidPolicy) == Ok(k.keyDetails))
+    ensures forall ms, name :: HexOf(ms, name, InvalidPolicy).Ok? && HexOf(ms, name, InvalidPolicy).value.Some? ==> Member(ms, name).value.JString? && DecodeHex(Member(ms, name).value.s) == HexOf(ms, name, InvalidPolicy).value
+  {}
+
+  // ---------------------------------------------------------------------------
   // 4. The trusted root
 
   /** 4.1.1 "The trusted root is a JSON object with the members mediaType (string, required), tlogs, certificateAuthorities, ctlogs and timestampAuthorities (arrays, each optional, absent meaning empty)" */

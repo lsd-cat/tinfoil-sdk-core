@@ -6,10 +6,10 @@ shape of the Sigstore core ([sigstore.md](sigstore.md)): `verifier/core.dfy`
 machine over the Sigstore core (`Sigstore.Verify` for every endorsement
 bundle, its DER and X.509 node helpers for the AMD material) and the kit;
 `verifier/rules.dfy` (module `VerifierRules`) one lemma per rule the core
-decides; `verifier/tests.dfy` the `{:test}` drivers; `verifier/fixtures.dfy`
-the fixture driver that `conformance/tools/verifier_run.py` translates to
-Python and runs over every fixture of `conformance/vectors/verifier`. Rules,
-tests and the driver are never translated. Every port carries the core in its
+decides; `verifier/tests.dfy` the `{:test}` drivers;
+`conformance/tools/verifier_run.py` translates the core to Python and runs
+every fixture of `conformance/vectors/verifier` through `RunStage`. Rules
+and tests are never translated. Every port carries the core in its
 bundle (`build/program.dfy`; `verifier/core.dfy` for Go; Swift links the Rust
 one through the C ABI); `ports/js/src/verifier.ts`,
 `ports/python/src/ehbp/verifier.py`, `ports/go/verifier/verifier.go`,
@@ -32,10 +32,9 @@ runtime manifest and the container builds; the fixtures are synthetic
 
 | File | Role |
 |---|---|
-| `verifier/core.dfy` | Module `Verifier`: the 44 codes (`VerCode`, `CodeString`, `Codes`, `Layer`), `VerFault` with its nested Sigstore cause, the inputs (3.5 to 3.7: `Pin`, `Policy`, `Trust`), the document (3.2 to 3.4: `Doc`, `Entry`, `Item`), the envelope (5.1: `CheckEnvelope`, `EnvelopeBound`), the provenance layer over `Sigstore.Verify` (5.2: `VerifyBundle`, `AuthenticateCode`, `AuthenticatePlatform`, `VerifyWitness`, `AuthenticateProvenance`), the X.509 subset, CRLs and PEM (3.8.4 to 3.8.6: `XCert`, `Crl`, `VerifyChain`), the SEV-SNP quote layer (5.3: `CheckReport`, `ParseVcek`, `ReadVcekExts`, `AuthenticateSev`), the TDX quote layer (5.4: `ParseTdxQuote`, `PckChain`, `ReadPckExts`, `Collateral`, `Statements`, `CheckTdBody`, `CheckQeReport`, `AuthenticateTdx`), the config profile (5.2.20 to 5.2.35: `ApprovalLayout`, `TimestampInput`, `ParseConfigStatement`, `VerifyRegistryCerts`, `VerifyApprovalTime`, `VerifyConfigApproval`, `VerifyRuntime`, `VerifyContainers`, `VerifyConfigPlatform`, `VerifyFreshness`, `AuthenticateConfig`), policy assembly and validation (5.5: `AssembleSev`, `AssembleSevConfig`, `ValidateSev`, `AssembleTdx`, `AssembleTdxConfig`, `ValidateTdx`), the channel keys (5.6: `BindChannel`) and `Verify` with its ghost postcondition `Proves`. |
+| `verifier/core.dfy` | Module `Verifier`: the 44 codes (`VerCode`, `CodeString`, `Codes`, `Layer`), `VerFault` with its nested Sigstore cause, the inputs (3.5 to 3.7: `Pin`, `Policy`, `Trust`), the document (3.2 to 3.4: `Doc`, `Entry`, `Item`), the envelope (5.1: `CheckEnvelope`, `EnvelopeBound`), the provenance layer over `Sigstore.Verify` (5.2: `VerifyBundle`, `AuthenticateCode`, `AuthenticatePlatform`, `VerifyWitness`, `AuthenticateProvenance`), the X.509 subset, CRLs and PEM (3.8.4 to 3.8.6: `XCert`, `Crl`, `VerifyChain`), the SEV-SNP quote layer (5.3: `CheckReport`, `ParseVcek`, `ReadVcekExts`, `AuthenticateSev`), the TDX quote layer (5.4: `ParseTdxQuote`, `PckChain`, `ReadPckExts`, `Collateral`, `Statements`, `CheckTdBody`, `CheckQeReport`, `AuthenticateTdx`), the config profile (5.2.20 to 5.2.35: `ApprovalLayout`, `TimestampInput`, `ParseConfigStatement`, `VerifyRegistryCerts`, `VerifyApprovalTime`, `VerifyConfigApproval`, `VerifyRuntime`, `VerifyContainers`, `VerifyConfigPlatform`, `VerifyFreshness`, `AuthenticateConfig`), policy assembly and validation (5.5: `AssembleSev`, `AssembleSevConfig`, `ValidateSev`, `AssembleTdx`, `AssembleTdxConfig`, `ValidateTdx`), the channel keys (5.6: `BindChannel`), `Verify` with its ghost postcondition `Proves`, the API of 3.9 (`ParsePolicyJson`, `ParseTrustJson`, `VerifyJson`, `OutcomeJson`) and the conformance stage runner `RunStage`. |
 | `verifier/rules.dfy` | One lemma per SPEC rule the core decides, named `Ver_<section>_<slug>`, quoting the rule. |
 | `verifier/tests.dfy` | Nineteen `{:test}` drivers on real fixture material: the real-frozen production document piece by piece under the production Genoa chain, the synthetic `sev-happy` and `tdx-happy` quote stages (the TDX quote layout, PCK extensions, collateral and TCB evaluation pinned with Python), `golden-happy` and `tdx-golden-happy` end to end with their policy mutations, `config-happy-key-signed` end to end; reference RSASSA-PSS written in Dafny for the tests only, over `sigstore/refcrypto.dfy`. |
-| `verifier/fixtures.dfy` | `RunStage`: one fixture's stage in, `ok` or `<CODE>: <detail>` and the verified facts out; translated to Python by the runner only. |
 | `verifier/config_fixtures.py` | The config-profile fixture generator: synthetic Tinfoil key, registry certificates, TSA, approvals, runtime manifest and container build over the golden SEV-SNP material of tinfoil-conformance, written to `conformance/vectors/verifier/config.json`. |
 
 The gate: `dafny verify --verification-time-limit 120 verifier/*.dfy`,
@@ -49,8 +48,9 @@ verifier --adapter js --adapter js-chromium --adapter python --adapter go
 
 ## 1. The native surface
 
-One trait, `Verifier.Crypto`, extending `Sigstore.Crypto` so that the single
-per-language crypto class implements both:
+One trait, `Verifier.Crypto`, extending `Sigstore.Crypto`; the `Native`
+trait of `shared/native.dfy` extends it in turn, so one object per port
+serves every core ([surface.md](surface.md) section 3):
 
 ```
 method Sha256(b: bytes) returns (h: bytes)
@@ -78,8 +78,10 @@ agree with it. NOTES section 5 names the native call per language.
 ## 2. What `Verify` proves
 
 `Verify(c, document, nonce, trust, policy, now)` returns `Result<Outcome,
-VerFault>` and is total. On `Success`, the ghost predicate `Proves`
-(`verifier/core.dfy`) holds:
+VerFault>` and is total; the ports call `VerifyJson`, the same over
+`ParsePolicyJson` and `ParseTrustJson` (SPEC 3.9), which ensures `Proves`
+for the parsed inputs and fails with the parser's fault otherwise. On
+`Success`, the ghost predicate `Proves` (`verifier/core.dfy`) holds:
 
 - the inputs are well formed (`CheckInputs`: a 32-byte nonce, a repository
   pin) and the document parsed strictly (`ParseDocument`: 3.2 to 3.4);
@@ -246,6 +248,9 @@ terms or state scope. `conformance/tools/check.py`
 | 3.8.4 | X.509 certificates of sections 4 and 5.3 to 5.4 are parsed by this | `Ver_3_8_4_CertificateSubset`, `Ver_3_8_4_ChainVerification` |
 | 3.8.5 | A CRL is a strict DER CertificateList of version 2 (INTEGER 1) or | `Ver_3_8_5_CrlSubset` |
 | 3.8.6 | PEM: a CERTIFICATE block is -----BEGIN CERTIFICATE-----, base64 | `Ver_3_8_6_PemBlocks` |
+| 3.9.1 | A port's entry point MAY take the policy as one JSON object | `Ver_API_PolicyMembers`; test: `ApiJsonPinsTheShape` |
+| 3.9.2 | The trust material MAY likewise be one JSON object | `Ver_API_TrustMembers`, `Ver_API_TrustKeys`; test: `ApiJsonPinsTheShape` |
+| 3.9.3 | The outcome of 5.8 MAY be rendered as one JSON object | informative: `OutcomeJson` |
 | 4.1.1 | The verifier embeds the Sigstore public-good trusted_root.json | informative: `Trust.sigstoreRoot`, parsed by the Sigstore core on every call |
 | 4.1.2 | Conformance builds MAY replace the root with a supplied one | informative: `Trust` is an input; a port embeds the production roots |
 | 4.1.3 | The root MUST list at least one tlog instance (the approval bundles | `Ver_4_1_3_RootListsATlog` |

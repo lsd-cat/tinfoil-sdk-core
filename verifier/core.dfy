@@ -361,7 +361,7 @@ module Verifier {
     ensures r.Err? ==> r.fault.code == code
     ensures r.Ok? <==> OnlyMembers(ms, allowed)
   {
-    if OnlyMembers(ms, allowed) then Ok(()) else Fail(code, what + ": unknown member")
+    if OnlyMembers(ms, allowed) then Ok(()) else Fail(code, what + ": unknown member " + Sigstore.Unknown(ms, allowed))
   }
 
   /** The first error of a sequence of results, or every value. */
@@ -3101,6 +3101,70 @@ module Verifier {
     else if s[0] as int >= 128 then Fail(QuoteCollateralInvalid, "issuer chain: not ASCII")
     else var rest :- PercentDecode(s[1..]); Ok([(if s[0] == '+' then 32 else s[0] as int) as uint8] + rest)
   }
+  by method {
+    // One pass into a preallocated array (the recursion above is one frame per byte): the invariant is the
+    // definition unfolded up to i, Glue joining the bytes so far with the rest.
+    var a := new uint8[|s|];
+    var i, n := 0, 0;
+    GlueEmpty(PercentDecode(s));
+    assert s[0..] == s;
+    while i < |s|
+      invariant i <= |s| && n <= i
+      invariant PercentDecode(s) == Glue(a[..n], PercentDecode(s[i..]))
+      decreases |s| - i
+    {
+      var t := s[i..];
+      assert |t| == |s| - i && forall k :: 0 <= k < |t| ==> t[k] == s[i + k];
+      if s[i] == '%' {
+        if |s| - i < 3 || HexDigitValue(s[i + 1]).None? || HexDigitValue(s[i + 2]).None? {
+          assert PercentDecode(t) == Fail(QuoteCollateralInvalid, "issuer chain: malformed percent escape");
+          return Fail(QuoteCollateralInvalid, "issuer chain: malformed percent escape");
+        }
+        var b: uint8 := HexDigitValue(s[i + 1]).value * 16 + HexDigitValue(s[i + 2]).value;
+        assert t[3..] == s[i + 3..];
+        assert PercentDecode(t) == Glue([b], PercentDecode(s[i + 3..]));
+        GlueGlue(a[..n], b, PercentDecode(s[i + 3..]));
+        a[n] := b;
+        assert a[..n + 1] == a[..n] + [b];
+        i, n := i + 3, n + 1;
+      } else if s[i] as int >= 128 {
+        assert PercentDecode(t) == Fail(QuoteCollateralInvalid, "issuer chain: not ASCII");
+        return Fail(QuoteCollateralInvalid, "issuer chain: not ASCII");
+      } else {
+        var b: uint8 := (if s[i] == '+' then 32 else s[i] as int) as uint8;
+        assert t[1..] == s[i + 1..];
+        assert PercentDecode(t) == Glue([b], PercentDecode(s[i + 1..]));
+        GlueGlue(a[..n], b, PercentDecode(s[i + 1..]));
+        a[n] := b;
+        assert a[..n + 1] == a[..n] + [b];
+        i, n := i + 1, n + 1;
+      }
+    }
+    assert s[i..] == [];
+    GlueNil(a[..n]);
+    return Ok(a[..n]);
+  }
+
+  /** `pre` before the bytes of a decoding, its fault otherwise. */
+  function Glue(pre: bytes, r: Chk<bytes>): Chk<bytes> { match r case Ok(b) => Ok(pre + b) case Err(f) => Err(f) }
+
+  lemma GlueEmpty(r: Chk<bytes>)
+    ensures Glue([], r) == r
+  {
+    match r { case Ok(b) => assert [] + b == b; case Err(_) => }
+  }
+
+  lemma GlueNil(pre: bytes)
+    ensures Glue(pre, Ok([])) == Ok(pre)
+  {
+    assert pre + [] == pre;
+  }
+
+  lemma GlueGlue(pre: bytes, b: uint8, r: Chk<bytes>)
+    ensures Glue(pre, Glue([b], r)) == Glue(pre + [b], r)
+  {
+    match r { case Ok(c) => assert pre + ([b] + c) == (pre + [b]) + c; case Err(_) => }
+  }
 
   /** 5.4.11: the two certificates of an issuer-chain header; with a signing CN the first MUST carry it and the second is the Intel root. */
   function IssuerChain(resp: Response, name: string, signingCn: Option<string>): (r: Chk<(XCert, XCert)>)
@@ -5196,5 +5260,265 @@ module Verifier {
     assert SevCase(c, doc, trust, policy, now, env.reportData.value, prov, out) || TdxCase(c, doc, trust, policy, now, env.reportData.value, prov, out);
     assert Proves(c, document, nonce, trust, policy, now, out);
     return Ok(out);
+  }
+
+  // ---------------------------------------------------------------------------
+  // SPEC 3.9: the API inputs and outputs. The policy and the trust material
+  // as JSON in the shape of conformance/schema/verifier-fixture.schema.json
+  // (`inputs.trust` with the anchors inline; the policy members below), read
+  // with the strict reader (a member outside the shape is INVALID_INPUT
+  // naming it); the outcome as JSON; the conformance stage runner.
+
+  const PolicyMembers := ["repo", "project", "tag", "digest", "max_age", "pinned_launch", "registry_ids"]
+  const TrustMembers := ["amd", "intel", "sigstore", "tinfoil"]
+  const TinfoilMembers := ["config_keys_pem", "freshness_keys_pem", "registry_roots_pem"]
+
+  function StrOf(v: Value, what: string): (r: Chk<string>)
+    ensures r.Err? ==> r.fault.code == InvalidInput
+    ensures r.Ok? ==> v == JString(r.value)
+  {
+    match v { case JString(s) => Ok(s) case _ => Fail(InvalidInput, what + ": not a string") }
+  }
+
+  /** The four pin members are strings when present. */
+  predicate PinMembers(ms: Members)
+  {
+    Has(ms, "repo") != Has(ms, "project") && forall n <- ["repo", "project", "tag", "digest"] :: OptStr(ms, n, InvalidInput).Ok?
+  }
+
+  /** 3.9.1: the pin text of the policy members: `repo` or `project`, then `@tag`, then `@sha256:digest`. */
+  function PinText(ms: Members): string
+    requires PinMembers(ms)
+  {
+    var m := (n: string) requires OptStr(ms, n, InvalidInput).Ok? => OptStr(ms, n, InvalidInput).value;
+    m(if Has(ms, "repo") then "repo" else "project").value
+    + (if m("tag").Some? then "@" + m("tag").value else "")
+    + (if m("digest").Some? then "@sha256:" + m("digest").value else "")
+  }
+
+  /** 3.9.1: the policy object. */
+  function ParsePolicyJson(json: bytes): (r: Chk<Policy>)
+    ensures r.Err? ==> r.fault.code == InvalidInput
+    ensures r.Ok? ==> ParseObj(json, InvalidInput, "policy").Ok?
+    ensures r.Ok? ==> var ms := ParseObj(json, InvalidInput, "policy").value;
+                      && OnlyMembers(ms, PolicyMembers)
+                      && PinMembers(ms)
+                      && r.value.pin.project == Has(ms, "project")
+                      && ParsePinOf(PinText(ms), Has(ms, "project")) == Ok(r.value.pin)
+                      && OptIntIn(ms, "max_age", 0, MaxInt64, InvalidInput).Ok?
+                      && r.value.maxAge == (if Has(ms, "max_age") then OptIntIn(ms, "max_age", 0, MaxInt64, InvalidInput).value.value else 0)
+                      && (r.value.pinnedLaunch.Some? <==> Has(ms, "pinned_launch"))
+                      && (r.value.pinnedLaunch.Some? ==> Sigstore.HexOf(ms, "pinned_launch", Sigstore.InvalidPolicy).Ok? && Sigstore.HexOf(ms, "pinned_launch", Sigstore.InvalidPolicy).value == r.value.pinnedLaunch)
+                      && (|r.value.registryIds| > 0 ==> Has(ms, "registry_ids"))
+                      && Arr(ms, "registry_ids", InvalidInput).Ok? && |Arr(ms, "registry_ids", InvalidInput).value| == |r.value.registryIds|
+                      && forall i :: 0 <= i < |r.value.registryIds| ==> Arr(ms, "registry_ids", InvalidInput).value[i] == JString(r.value.registryIds[i])
+  {
+    var ms :- ParseObj(json, InvalidInput, "policy");
+    var _ :- Closed(ms, PolicyMembers, "policy", InvalidInput);
+    var repo :- OptStr(ms, "repo", InvalidInput);
+    var project :- OptStr(ms, "project", InvalidInput);
+    var tag :- OptStr(ms, "tag", InvalidInput);
+    var digest :- OptStr(ms, "digest", InvalidInput);
+    var maxAge :- OptIntIn(ms, "max_age", 0, MaxInt64, InvalidInput);
+    var launch :- Lift(Sigstore.HexOf(ms, "pinned_launch", Sigstore.InvalidPolicy), InvalidInput);
+    var idsV :- Arr(ms, "registry_ids", InvalidInput);
+    var ids :- Collect(seq(|idsV|, i requires 0 <= i < |idsV| => StrOf(idsV[i], "registry_ids")));
+    if repo.Some? == project.Some? then Fail(InvalidInput, "policy: exactly one of repo and project")
+    else
+      assert PinMembers(ms);
+      var pin :- ParsePinOf(PinText(ms), project.Some?);
+      Ok(Policy(pin, if maxAge.Some? then maxAge.value else 0, launch, ids))
+  }
+
+  const MaxInt64: int := 0x7FFF_FFFF_FFFF_FFFF
+
+  /** 3.9.2: one AMD chain `{ ask_pem, ark_pem }` as the KDS cert_chain text, ASK then ARK. */
+  function ChainOf(v: Value): (r: Chk<bytes>)
+    ensures r.Err? ==> r.fault.code == InvalidInput
+    ensures r.Ok? ==> v.JObject? && OnlyMembers(v.members, ["ask_pem", "ark_pem"]) && Str(v.members, "ask_pem", InvalidInput).Ok? && Str(v.members, "ark_pem", InvalidInput).Ok?
+                      && r.value == AsciiBytes(Str(v.members, "ask_pem", InvalidInput).value + "\n" + Str(v.members, "ark_pem", InvalidInput).value + "\n")
+  {
+    match v {
+      case JObject(ms) =>
+        var _ :- Closed(ms, ["ask_pem", "ark_pem"], "amd", InvalidInput);
+        var ask :- Str(ms, "ask_pem", InvalidInput);
+        var ark :- Str(ms, "ark_pem", InvalidInput);
+        Ok(AsciiBytes(ask + "\n" + ark + "\n"))
+      case _ => Fail(InvalidInput, "amd: not an object")
+    }
+  }
+
+  /** The non-blank lines of a PEM text, each trimmed. */
+  function PemLines(ls: seq<string>): seq<string>
+  {
+    if |ls| == 0 then [] else (var l := Sigstore.TrimWs(ls[0]); (if l == "" then [] else [l]) + PemLines(ls[1..]))
+  }
+
+  /** 3.9.2: a `PUBLIC KEY` PEM block as its DER: the two labels around base64 lines, nothing else. */
+  function PemKey(s: string): Option<bytes>
+  {
+    var ls := PemLines(Sigstore.Lines(s));
+    if |ls| < 3 || ls[0] != "-----BEGIN PUBLIC KEY-----" || ls[|ls| - 1] != "-----END PUBLIC KEY-----" then None
+    else Base64.DecodeStrict(Jcs.Concat(ls[1..|ls| - 1]))
+  }
+
+  function PemKeyOf(v: Value, what: string): (r: Chk<bytes>)
+    ensures r.Err? ==> r.fault.code == InvalidInput
+    ensures r.Ok? ==> v.JString? && PemKey(v.s) == Some(r.value)
+  {
+    match v {
+      case JString(s) => (match PemKey(s) { case Some(der) => Ok(der) case None => Fail(InvalidInput, what + ": not a PEM public key") })
+      case _ => Fail(InvalidInput, what + ": not a string")
+    }
+  }
+
+  function PemKeys(ms: Members, name: string): (r: Chk<seq<bytes>>)
+    ensures r.Err? ==> r.fault.code == InvalidInput
+    ensures r.Ok? ==> ReqArr(ms, name, InvalidInput).Ok? && |ReqArr(ms, name, InvalidInput).value| == |r.value|
+                      && forall i :: 0 <= i < |r.value| ==> PemKeyOf(ReqArr(ms, name, InvalidInput).value[i], name) == Ok(r.value[i])
+  {
+    var vs :- ReqArr(ms, name, InvalidInput);
+    Collect(seq(|vs|, i requires 0 <= i < |vs| => PemKeyOf(vs[i], name)))
+  }
+
+  /** 3.9.2: the Tinfoil key sets of 3.6.6, each PEM public key as its SPKI DER. */
+  function TinfoilKeysOf(ms: Members): (r: Chk<(seq<bytes>, seq<bytes>, seq<bytes>)>)
+    ensures r.Err? ==> r.fault.code == InvalidInput
+    ensures r.Ok? ==> OnlyMembers(ms, TinfoilMembers) && PemKeys(ms, "config_keys_pem") == Ok(r.value.0) && PemKeys(ms, "freshness_keys_pem") == Ok(r.value.1) && PemKeys(ms, "registry_roots_pem") == Ok(r.value.2)
+  {
+    var _ :- Closed(ms, TinfoilMembers, "tinfoil", InvalidInput);
+    var c :- PemKeys(ms, "config_keys_pem");
+    var f :- PemKeys(ms, "freshness_keys_pem");
+    var rr :- PemKeys(ms, "registry_roots_pem");
+    Ok((c, f, rr))
+  }
+
+  /** 3.9.2: the trust object; an absent anchor is empty (the Tinfoil keys: the signing key of 4.4.1). */
+  function ParseTrustJson(json: bytes): (r: Chk<Trust>)
+    ensures r.Err? ==> r.fault.code == InvalidInput
+    ensures r.Ok? ==> ParseObj(json, InvalidInput, "trust").Ok?
+    ensures r.Ok? ==> var ms := ParseObj(json, InvalidInput, "trust").value;
+                      && OnlyMembers(ms, TrustMembers)
+                      && Arr(ms, "amd", InvalidInput).Ok? && |Arr(ms, "amd", InvalidInput).value| == |r.value.amdChains|
+                      && (forall i :: 0 <= i < |r.value.amdChains| ==> ChainOf(Arr(ms, "amd", InvalidInput).value[i]) == Ok(r.value.amdChains[i]))
+                      && (Has(ms, "intel") ==> Member(ms, "intel").value.JObject? && OnlyMembers(Member(ms, "intel").value.members, ["root_pem"]) && Str(Member(ms, "intel").value.members, "root_pem", InvalidInput).Ok? && r.value.intelRootPem == AsciiBytes(Str(Member(ms, "intel").value.members, "root_pem", InvalidInput).value))
+                      && (!Has(ms, "intel") ==> r.value.intelRootPem == [])
+                      && (Has(ms, "sigstore") ==> Member(ms, "sigstore").value.JObject? && OnlyMembers(Member(ms, "sigstore").value.members, ["trusted_root_json"]) && B64(Member(ms, "sigstore").value.members, "trusted_root_json", InvalidInput) == Ok(r.value.sigstoreRoot))
+                      && (!Has(ms, "sigstore") ==> r.value.sigstoreRoot == [])
+                      && (Has(ms, "tinfoil") ==> Member(ms, "tinfoil").value.JObject? && TinfoilKeysOf(Member(ms, "tinfoil").value.members) == Ok((r.value.configKeys, r.value.freshnessKeys, r.value.registryRoots)))
+                      && (!Has(ms, "tinfoil") ==> r.value.configKeys == DefaultKeys && r.value.freshnessKeys == DefaultKeys && r.value.registryRoots == DefaultKeys)
+  {
+    var ms :- ParseObj(json, InvalidInput, "trust");
+    var _ :- Closed(ms, TrustMembers, "trust", InvalidInput);
+    var amd :- Arr(ms, "amd", InvalidInput);
+    var chains :- Collect(seq(|amd|, i requires 0 <= i < |amd| => ChainOf(amd[i])));
+    var intel :- OptObj(ms, "intel", InvalidInput);
+    var intelPem :- (if intel.Some? then (var _ :- Closed(intel.value, ["root_pem"], "intel", InvalidInput); Str(intel.value, "root_pem", InvalidInput)) else Ok(""));
+    var sig :- OptObj(ms, "sigstore", InvalidInput);
+    var root :- (if sig.Some? then (var _ :- Closed(sig.value, ["trusted_root_json"], "sigstore", InvalidInput); B64(sig.value, "trusted_root_json", InvalidInput)) else Ok([]));
+    var tinfoil :- OptObj(ms, "tinfoil", InvalidInput);
+    var keys :- (if tinfoil.Some? then TinfoilKeysOf(tinfoil.value) else Ok((DefaultKeys, DefaultKeys, DefaultKeys)));
+    Ok(Trust(root, chains, AsciiBytes(intelPem), keys.0, keys.1, keys.2))
+  }
+
+  /** 3.9.1, 3.9.2: Verify with the policy and the trust material as JSON; the policy is read first (3.6.7). */
+  method VerifyJson(c: Crypto, document: bytes, nonce: bytes, trustJson: bytes, policyJson: bytes, now: int) returns (r: Result<Outcome, VerFault>)
+    ensures r.Success? ==> ParsePolicyJson(policyJson).Ok? && ParseTrustJson(trustJson).Ok?
+                           && Proves(c, document, nonce, ParseTrustJson(trustJson).value, ParsePolicyJson(policyJson).value, now, r.value)
+    ensures ParsePolicyJson(policyJson).Err? ==> r.Failure? && r.error == ParsePolicyJson(policyJson).fault
+    ensures ParsePolicyJson(policyJson).Ok? && ParseTrustJson(trustJson).Err? ==> r.Failure? && r.error == ParseTrustJson(trustJson).fault
+  {
+    var p := ParsePolicyJson(policyJson);
+    if p.Err? { return Failure(p.fault); }
+    var t := ParseTrustJson(trustJson);
+    if t.Err? { return Failure(t.fault); }
+    r := Verify(c, document, nonce, t.value, p.value, now);
+  }
+
+  // 3.9.3: the outcome as JSON, every string quoted as JCS does, bytes as lowercase hex.
+
+  function Hexes(xs: seq<bytes>): string { Sigstore.JsonHexes(xs) }
+
+  function ItemJson(i: Item): string { "{\"id\":" + Jcs.Quote(i.id) + ",\"format\":" + Jcs.Quote(i.format) + ",\"data\":" + Jcs.Quote(i.data) + "}" }
+
+  function ConfigJson(c: ConfigId): string
+  {
+    "{\"name\":" + Jcs.Quote(c.name) + ",\"digest\":" + Jcs.Quote(EncodeHex(c.digest)) + ",\"endorsement_ref\":" + Jcs.Quote(c.endorsementRef)
+    + ",\"signing_key_hint\":" + Jcs.Quote(c.signingKeyHint) + ",\"registry_id\":" + Jcs.Quote(c.registryId) + ",\"approval_time\":" + Sigstore.IntText(c.approvalTime) + "}"
+  }
+
+  /** 3.9.3: `{ platform, enclave_measurement, expected_measurement, code_measurement, items, tls_key, hpke_key, expiry, now, code, config, containers }`. */
+  function OutcomeJson(o: Outcome): string
+  {
+    "{\"platform\":" + Jcs.Quote(o.platform)
+    + ",\"enclave_measurement\":" + Hexes(o.enclaveMeasurement) + ",\"expected_measurement\":" + Hexes(o.expectedMeasurement) + ",\"code_measurement\":" + Hexes(o.codeMeasurement)
+    + ",\"items\":[" + Jcs.Join(seq(|o.items|, i requires 0 <= i < |o.items| => ItemJson(o.items[i])), ",") + "]"
+    + ",\"tls_key\":" + Jcs.Quote(EncodeHex(o.tlsKey)) + ",\"hpke_key\":" + Jcs.Quote(EncodeHex(o.hpkeKey))
+    + ",\"expiry\":" + Sigstore.IntText(o.expiry) + ",\"now\":" + Sigstore.IntText(o.now)
+    + ",\"code\":{\"repo\":" + Jcs.Quote(o.code.repo) + ",\"tag\":" + Jcs.Quote(o.code.tag) + ",\"commit\":" + Jcs.Quote(o.code.commit) + ",\"subject_name\":" + Jcs.Quote(o.code.subjectName) + ",\"digest\":" + Jcs.Quote(EncodeHex(o.code.digest)) + "}"
+    + ",\"config\":" + (if o.config.Some? then ConfigJson(o.config.value) else "null")
+    + ",\"containers\":" + Hexes(o.containers) + "}"
+  }
+
+  // ---------------------------------------------------------------------------
+  // The conformance stage runner (docs/conformance.md, the verifier family):
+  // one tinfoil-conformance stage over the core, for the harness.
+
+  /** Registers as comma-separated lowercase hex, an unfixed one empty. */
+  function Regs(rs: seq<bytes>): string { Jcs.Join(seq(|rs|, i requires 0 <= i < |rs| => EncodeHex(rs[i])), ",") }
+
+  /** The verified facts of a result as `name=value;...`. */
+  function Facts(o: Outcome): string
+  {
+    "code_digest=" + EncodeHex(o.code.digest) + ";code_measurement=" + Regs(o.codeMeasurement) + ";enclave_measurement=" + Regs(o.enclaveMeasurement)
+    + ";tls_public_key_fp=" + EncodeHex(o.tlsKey) + ";hpke_public_key=" + EncodeHex(o.hpkeKey)
+    + (if o.config.Some? then ";config_digest=" + EncodeHex(o.config.value.digest) + ";config_name=" + o.config.value.name + ";registry_id=" + o.config.value.registryId
+                                + ";runtime_tag=" + o.code.tag + ";container_digests=" + Regs(o.containers) else "")
+  }
+
+  /** One stage of a fixture: `verify-attestation-v3` is Verify; the block stages run one layer over the envelope. The facts, or the fault. */
+  method RunStage(c: Crypto, stage: string, document: bytes, nonce: Option<bytes>, trustJson: bytes, policyJson: bytes, now: int) returns (r: Result<string, VerFault>)
+  {
+    var pR := ParsePolicyJson(policyJson);
+    if pR.Err? { return Failure(pR.fault); }
+    var tR := ParseTrustJson(trustJson);
+    if tR.Err? { return Failure(tR.fault); }
+    var policy, trust := pR.value, tR.value;
+    if stage == "verify-attestation-v3" {
+      if nonce.None? || |nonce.value| != 32 { return Failure(VerFault(InvalidInput, "nonce: not 32 bytes", None)); }
+      var v := Verify(c, document, nonce.value, trust, policy, now);
+      match v {
+        case Success(o) => return Success(Facts(o));
+        case Failure(f) => return Failure(f);
+      }
+    }
+    if nonce.Some? && |nonce.value| != 32 { return Failure(VerFault(InvalidInput, "nonce: not 32 bytes", None)); }
+    var envR := CheckEnvelope(c, document, nonce);
+    if envR.Err? { return Failure(envR.fault); }
+    var doc := envR.value.doc;
+    if stage == "v3-check-envelope" { return Success("cpu_evidence_format=" + doc.cpuFormat); }
+    if stage == "v3-authenticate-provenance" {
+      var out := AuthenticateCode(c, doc, policy.pin, trust.sigstoreRoot);
+      if out.Err? { return Failure(out.fault); }
+      var v := out.value.values;
+      return Success("code_digest=" + EncodeHex(out.value.artifact.digest) + ";code_measurement=" + Regs([v.launch, v.rtmr1, v.rtmr2]));
+    }
+    if stage == "v3-assemble-policy" {
+      var out := AuthenticatePlatform(c, doc, trust.sigstoreRoot);
+      if out.Err? { return Failure(out.fault); }
+      return Success("");
+    }
+    if stage == "v3-authenticate-quote" {
+      if doc.cpuFormat == SevFormat {
+        var q := AuthenticateSev(c, doc, trust, now);
+        if q.Err? { return Failure(q.fault); }
+        return Success("enclave_measurement=" + EncodeHex(q.value.report.measurement));
+      }
+      if doc.cpuFormat != TdxFormat { return Failure(VerFault(Internal, "cpu_evidence.format: not a known platform", None)); }
+      var t := AuthenticateTdx(c, doc, trust, now);
+      if t.Err? { return Failure(t.fault); }
+      return Success("enclave_measurement=" + Regs(Registers(t.value.quote)));
+    }
+    return Failure(VerFault(InvalidInput, "unknown stage " + stage, None));
   }
 }

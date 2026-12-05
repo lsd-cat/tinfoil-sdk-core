@@ -7,10 +7,9 @@ holds the datatypes, the parsers and the verification machine over the kit
 `Kit.Merkle`, `Kit.Time`, `Kit.Pattern`; `shared/kit/README.md`);
 `sigstore/rules.dfy` (module `SigstoreRules`) holds one lemma per
 rule the core decides; `sigstore/tests.dfy` the `{:test}` drivers;
-`sigstore/fixtures.dfy` the fixture driver that
-`conformance/tools/sigstore_run.py` translates to Python and runs over
-every fixture of `conformance/vectors/sigstore`. Rules, tests and the driver are
-never translated into a port. Every port carries the core in its bundle
+`conformance/tools/sigstore_run.py` translates the core to Python and runs
+every fixture of `conformance/vectors/sigstore` through `VerifyJson`. Rules
+and tests are never translated into a port. Every port carries the core in its bundle
 (`build/program.dfy`; `verifier/core.dfy` for Go; Swift links the Rust one
 through the C ABI); `ports/js/src/sigstore.ts`,
 `ports/python/src/ehbp/sigstore.py`, `ports/go/sigstore/sigstore.go`,
@@ -21,10 +20,9 @@ fixtures through them ([conformance.md](conformance.md), the sigstore family).
 
 | File | Role |
 |---|---|
-| `sigstore/core.dfy` | Module `Sigstore`: the 26 codes (`SigCode`, `CodeString`, `Codes`), `SigFault`, the strict JSON reader of 3.1, the bundle (3.2), the policy and artifact (3.4, 3.5), the trusted root with its unsupported entries (section 4), X.509 over `Kit.Der`, the Rekor bodies over `Kit.Jcs`, checkpoints, `Kit.Merkle` inclusion, signed entry timestamps, RFC 3161 tokens, SCTs with the precert TBS, DSSE, in-toto statements, the identity match over `Kit.Pattern`, and `Verify` with its ghost postcondition `Proves`. |
+| `sigstore/core.dfy` | Module `Sigstore`: the 26 codes (`SigCode`, `CodeString`, `Codes`), `SigFault`, the strict JSON reader of 3.1, the bundle (3.2), the policy and artifact (3.4, 3.5), the trusted root with its unsupported entries (section 4), X.509 over `Kit.Der`, the Rekor bodies over `Kit.Jcs`, checkpoints, `Kit.Merkle` inclusion, signed entry timestamps, RFC 3161 tokens, SCTs with the precert TBS, DSSE, in-toto statements, the identity match over `Kit.Pattern`, `Verify` with its ghost postcondition `Proves`, and the API of 3.8 (`ParsePolicyJson`, `VerifyJson`, `VerifyJsonWithRoot`, `VerifiedJson`, `FaultString`). |
 | `sigstore/rules.dfy` | One lemma per SPEC rule, named `Sig_<section>_<slug>`, quoting the rule. |
 | `sigstore/tests.dfy` | Nine `{:test}` drivers on real fixture material with reference SHA-256, SHA-384 and ECDSA P-256 / P-384 written in Dafny for the tests only. |
-| `sigstore/fixtures.dfy` | `RunFixture`: the fixture inputs in, `ok` or `<CODE>: <detail>` out; translated to Python by the runner only. |
 
 The gate: `cd dafny && dafny verify --verification-time-limit 120 sigstore/core.dfy
 sigstore/rules.dfy sigstore/tests.dfy`, `dafny test sigstore/tests.dfy`,
@@ -35,8 +33,9 @@ compiled declarations).
 
 ## 1. The native surface
 
-One trait, `Sigstore.Crypto`, so that the single per-language crypto class
-can implement both `EHBPEvents.Crypto` and this one:
+One trait, `Sigstore.Crypto`, which the `Native` trait of
+`shared/native.dfy` extends so that one object per port serves every core
+([surface.md](surface.md) section 3):
 
 ```
 method Sha256(b: bytes) returns (h: bytes)
@@ -69,7 +68,10 @@ trusted to agree with them, as EHBP trusts its primitives.
 SigFault>` and is total. It is `LoadRoot(c, root)` (section 4, once per
 root) then `VerifyWithRoot(c, bundle, rt, policy, artifact)` over the loaded
 `Root`, which a port may call separately to parse a root once; `VerifyWithRoot`
-ensures the same `Proves` with the root's bytes as a ghost argument. On `Success`, the ghost predicate `Proves`
+ensures the same `Proves` with the root's bytes as a ghost argument. The
+ports call `VerifyJson` and `VerifyJsonWithRoot`, the same two over
+`ParsePolicyJson` (SPEC 3.8): they ensure `Proves` for the parsed policy,
+and a policy that does not parse fails with its fault. On `Success`, the ghost predicate `Proves`
 (`sigstore/core.dfy`) holds for the trusted keys as `CheckPolicy` resolved
 them and the artifact digest (`H(artifact)` or the supplied digest):
 
@@ -197,6 +199,10 @@ parsed vectors; they verify with `{:isolate_assertions}` and a 300 s
 | 3.7.3 | chain and CMS signature algorithms | `Sig_3_7_3_ChainSignatureAlgorithms`; native: `upstream-bundle-with-sct-with-extensions` |
 | 3.7.4 | digest algorithms | `Sig_3_7_4_DigestAlgorithms` |
 | 3.7.5 | a malformed signature does not verify | native: `tinfoil-100-rekor-v1-set-tampered`, `tinfoil-092-sct-signature-invalid` |
+| 3.8.1 | the policy as JSON: the listed members only, the required ones present, a stray member named | `Sig_API_PolicyMembers`; test: `PolicyJsonPinsTheShape` |
+| 3.8.2 | `identity` member by member | `Sig_API_IdentityMembers` |
+| 3.8.3 | `keys` entries, hex decoded strictly | `Sig_API_KeyMembers`; test: `PolicyJsonPinsTheShape` |
+| 3.8.4 | the outcome as JSON | informative: `VerifiedJson` |
 | 4.1.1 | root members | `Sig_4_1_1_RootShape` |
 | 4.1.2 | root media types; v0.2 members gated | `Sig_4_1_2_RootMediaTypes` |
 | 4.1.3 | log instance members | `Sig_4_1_3_InstanceShape` |

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Runs every Sigstore fixture (conformance/vectors/sigstore/*.json) through the Dafny
-core: sigstore/fixtures.dfy is translated to Python (cached under
-sigstore/fixtures-py, rebuilt when a source is newer), the Crypto trait is the
+core: sigstore/core.dfy is translated to Python (cached under
+sigstore/fixtures-py, rebuilt when a source is newer), the native object is the
 Python port's (ports/python/src/ehbp/native/crypto.py: `cryptography`, NOTES
-section 5), and RunFixture's outcome is compared with the fixture's
+section 5), and VerifyJson's outcome is compared with the fixture's
 expectation. Exit 1 on any divergence.
 
     conformance/.venv/bin/python conformance/tools/sigstore_run.py [--only id-substring] [-v]
@@ -28,11 +28,11 @@ VECTORS = ROOT / "conformance/vectors" / "sigstore"
 
 
 def translate() -> None:
-    sources = [ROOT / "sigstore/fixtures.dfy", ROOT / "sigstore/core.dfy", *ROOT.glob("shared/kit/*.dfy"), *ROOT.glob("shared/std/**/*.dfy")]
-    stamp = OUT / "SigstoreMain.py"
+    sources = [ROOT / "sigstore/core.dfy", *ROOT.glob("shared/kit/*.dfy"), *ROOT.glob("shared/std/**/*.dfy")]
+    stamp = OUT / "Sigstore.py"
     if stamp.exists() and stamp.stat().st_mtime > max(p.stat().st_mtime for p in sources):
         return
-    subprocess.run(["dafny", "translate", "py", "--no-verify", "--include-runtime", "--output", str(ROOT / "sigstore/fixtures"), str(ROOT / "sigstore/fixtures.dfy")],
+    subprocess.run(["dafny", "translate", "py", "--no-verify", "--include-runtime", "--output", str(ROOT / "sigstore/fixtures"), str(ROOT / "sigstore/core.dfy")],
                    check=True, cwd=ROOT, stdout=subprocess.DEVNULL)
 
 
@@ -44,15 +44,14 @@ def load():
     sys.setrecursionlimit(100000)
     import _dafny  # noqa: E402
     import Sigstore  # noqa: E402
-    import SigstoreMain  # noqa: E402
     import Std_Wrappers  # noqa: E402
-    return _dafny, Sigstore, SigstoreMain, Std_Wrappers
+    return _dafny, Sigstore, Std_Wrappers
 
 
-def make_crypto(_dafny, Sigstore):
-    """The port's trait object (ports/python/src/ehbp/native/crypto.py): the same cryptography bindings the SDK ships."""
-    from ehbp.native.crypto import SigstoreCrypto
-    return SigstoreCrypto()
+def make_crypto():
+    """The port's native object (ports/python/src/ehbp/native/crypto.py): the same cryptography bindings the SDK ships."""
+    from ehbp.native.crypto import Native
+    return Native()
 
 
 def fixtures() -> list[dict]:
@@ -62,7 +61,7 @@ def fixtures() -> list[dict]:
     return out
 
 
-def run_one(fx: dict, crypto, _dafny, SigstoreMain, Std_Wrappers) -> str:
+def run_one(fx: dict, crypto, _dafny, Sigstore, Std_Wrappers) -> str:
     inp = fx["inputs"]
     bundle = base64.b64decode(inp["bundle_json"])
     root = base64.b64decode(inp["trusted_root_json"]) if "trusted_root_json" in inp else (VECTORS / "roots" / f"{inp['trusted_root_ref']}.json").read_bytes()
@@ -70,8 +69,8 @@ def run_one(fx: dict, crypto, _dafny, SigstoreMain, Std_Wrappers) -> str:
     artifact = Std_Wrappers.Option_Some(_dafny.Seq(bytes.fromhex(inp["artifact_hex"]))) if "artifact_hex" in inp else none
     digest = Std_Wrappers.Option_Some(_dafny.Seq(bytes.fromhex(inp["digest_hex"]))) if "digest_hex" in inp else none
     policy = json.dumps(inp["policy"]).encode()
-    out = SigstoreMain.default__.RunFixture(crypto, _dafny.Seq(bundle), _dafny.Seq(root), artifact, digest, _dafny.Seq(policy))
-    return "".join(str(ch) for ch in out)
+    r = Sigstore.default__.VerifyJson(crypto, _dafny.Seq(bundle), _dafny.Seq(root), _dafny.Seq(policy), Sigstore.ArtifactInput_ArtifactInput(artifact, digest))
+    return "ok" if r.is_Success else "".join(str(ch) for ch in Sigstore.default__.FaultString(r.error))
 
 
 def main() -> int:
@@ -79,13 +78,13 @@ def main() -> int:
     ap.add_argument("--only", default="")
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
-    _dafny, Sigstore, SigstoreMain, Std_Wrappers = load()
-    crypto = make_crypto(_dafny, Sigstore)
+    _dafny, Sigstore, Std_Wrappers = load()
+    crypto = make_crypto()
     counts, bad = collections.Counter(), []
     for fx in fixtures():
         if a.only not in fx["id"]:
             continue
-        got = run_one(fx, crypto, _dafny, SigstoreMain, Std_Wrappers)
+        got = run_one(fx, crypto, _dafny, Sigstore, Std_Wrappers)
         code = got.split(":", 1)[0]
         want = "ok" if fx["expect"]["outcome"] == "ok" else fx["expect"]["error_code"]
         counts[code] += 1

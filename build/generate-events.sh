@@ -1,14 +1,15 @@
 #!/bin/sh
 # Regenerates the event bundles under generated/: the Go output of
 # ehbp/server.dfy (modules EHBPEvents and EHBPServer; Go is the only
-# server) and of verifier/core.dfy (modules Sigstore and Verifier) into
+# server), of verifier/core.dfy (modules Sigstore and Verifier) and of
+# shared/native.dfy (module Native, the trait every port implements) into
 # ports/go/generated next to the EHBP module and the patched runtime
 # from build/generate.sh (the included EHBP, Kit_Bytes/Kit_Hex and
 # Std_Wrappers/Std_BoundedInts modules and the runtime are not copied again:
 # the imports are rewritten to them);
 # build/program.dfy (the client core ehbp/events.dfy, no server, no tests,
-# the Sigstore core sigstore/core.dfy and the verifier core verifier/core.dfy
-# in one bundle) for JavaScript (ports/js/generated), Python
+# the Sigstore core sigstore/core.dfy, the verifier core verifier/core.dfy and
+# the native trait shared/native.dfy in one bundle) for JavaScript (ports/js/generated), Python
 # (ports/python/generated), Rust (ports/rust/generated, crate
 # ehbp-events-core) and Java (ports/kotlin/generated).
 # Tests live in ehbp/tests.dfy and are never translated. Pass
@@ -43,9 +44,15 @@ for m in Sigstore Verifier $(cd "$TMP/verifier-go" && ls -d Kit_* Std_*); do
   gofmt -w "$OUT/go/generated/$m"
 done
 
+# The native trait over all three cores: its module alone is new.
+dafny translate go --no-verify --go-module-name "$MOD" --output "$TMP/native" shared/native.dfy
+mkdir -p "$OUT/go/generated/Native"
+sed -E -e "s#github.com/dafny-lang/DafnyRuntimeGo/v4/(dafny|System_)\"#$MOD/\\1\"#" "$TMP/native-go/Native/Native.go" > "$OUT/go/generated/Native/Native.go"
+gofmt -w "$OUT/go/generated/Native"
+
 dafny translate js --no-verify --include-runtime --output "$TMP/program" build/program.dfy
 mkdir -p "$OUT/js/generated"
-{ cat "$TMP/program.js"; echo 'module.exports = { EHBP, EHBPEvents, Sigstore, Verifier, Kit_Bytes, Kit_Hex, Kit_Hkdf, Std_Wrappers, _dafny };'; } > "$OUT/js/generated/ehbp.js"
+{ cat "$TMP/program.js"; echo 'module.exports = { EHBP, EHBPEvents, Sigstore, Verifier, Native, Kit_Bytes, Kit_Hex, Kit_Hkdf, Std_Wrappers, _dafny };'; } > "$OUT/js/generated/ehbp.js"
 cat > "$OUT/js/generated/package.json" <<'JSON'
 {
   "name": "ehbp-dafny-gen",

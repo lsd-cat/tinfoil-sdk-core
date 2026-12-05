@@ -374,4 +374,23 @@ module SigstoreTests {
     var r := Verify(c, R2Bundle, StagingRoot, HpPolicy, DigestOnly(HpDigest));
     expect CodeOf(r) == "CHECKPOINT_INVALID";
   }
+
+  // --- 3.8: the policy as JSON ---------------------------------------------------
+
+  method {:test} PolicyJsonPinsTheShape() {
+    var base := "\"tlog_threshold\":0,\"sct_threshold\":0,\"require_observer_time\":false,\"subject_selector\":\"first\",\"now\":7";
+    var ok := ParsePolicyJson(AsciiBytes("{\"keys\":[{\"spki_hex\":\"3059\",\"algorithm\":\"PKIX_ECDSA_P256_SHA_256\",\"hint\":\"k\"}]," + base + "}"));
+    expect ok.Ok? && ok.value == Policy(KeySet([TrustedKey([0x30, 0x59], "PKIX_ECDSA_P256_SHA_256", Some("k"), None)]), 0, 0, First, false, Some(Instant(7, 0)));
+    var id := ParsePolicyJson(AsciiBytes("{\"identity\":{\"san_pattern\":\"*\",\"san_type\":\"EMAIL\",\"issuer\":\"i\",\"extensions\":[{\"oid\":\"1.3.6.1.4.1.57264.1.8\",\"value\":\"v\"}]}," + base + "}"));
+    expect id.Ok? && id.value.kind == CertIdentity(Identity(Pat("*"), EMAIL, "i", [("1.3.6.1.4.1.57264.1.8", "v")]));
+    // A stray member is named; a missing required one, both kinds, a bad hex and a wrong type are refused.
+    var stray := ParsePolicyJson(AsciiBytes("{\"keys\":[],\"tlog_treshold\":1," + base + "}"));
+    expect stray.Err? && stray.fault == SigFault(InvalidPolicy, "policy: unknown member tlog_treshold");
+    expect ParsePolicyJson(AsciiBytes("{\"keys\":[],\"tlog_threshold\":0,\"sct_threshold\":0,\"require_observer_time\":false}")) == Fail(InvalidPolicy, "subject_selector: missing");
+    expect ParsePolicyJson(AsciiBytes("{\"keys\":[],\"identity\":{}," + base + "}")) == Fail(InvalidPolicy, "policy: exactly one of identity and keys");
+    expect ParsePolicyJson(AsciiBytes("{\"keys\":[{\"spki_hex\":\"3g\",\"algorithm\":\"PKIX_ED25519\"}]," + base + "}")) == Fail(InvalidPolicy, "spki_hex: not hex");
+    expect ParsePolicyJson(AsciiBytes("{\"keys\":[{\"certificate_der_hex\":\"30\",\"hint\":1}]," + base + "}")) == Fail(InvalidPolicy, "hint: not a string");
+    expect ParsePolicyJson(AsciiBytes("{\"keys\":[]," + base + ",\"require_observer_time\":\"no\"}")) == Fail(InvalidPolicy, "policy: not JSON");  // a duplicate member (3.1.2)
+    expect VerifiedJson(Verified(KeyOut("k\"q"), [Instant(3, 0)], 1, 2, Some([0xAB]))) == "{\"signer\":{\"hint\":\"k\\\"q\"},\"observer_times\":[3],\"logs\":1,\"ctlogs\":2,\"statement\":\"ab\"}";
+  }
 }

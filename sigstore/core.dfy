@@ -3316,4 +3316,218 @@ module Sigstore {
     return Ok(v);
   }
 
+  // ---------------------------------------------------------------------------
+  // SPEC 3.8: the API inputs and outputs. The policy as JSON in the shape of
+  // conformance/schema/sigstore-fixture.schema.json, read with the strict
+  // reader of 3.1 (a member outside the shape is INVALID_POLICY naming it),
+  // and the outcome as JSON.
+
+  const PolicyMembers := ["identity", "keys", "tlog_threshold", "sct_threshold", "require_observer_time", "subject_selector", "now"]
+  const IdentityMembers := ["san", "san_pattern", "san_type", "issuer", "extensions"]
+  const KeyMembers := ["spki_hex", "algorithm", "certificate_der_hex", "hint", "valid_for"]
+
+  /** The first member of `ms` outside `allowed`, or "". */
+  function Unknown(ms: Members, allowed: seq<string>): string
+  {
+    if |ms| == 0 then "" else if ms[0].0 !in allowed then ms[0].0 else Unknown(ms[1..], allowed)
+  }
+
+  /** 3.8.1: only the listed members, else the code naming the first other one. */
+  function Closed(ms: Members, allowed: seq<string>, what: string, code: SigCode): (r: Chk<()>)
+    ensures r.Err? ==> r.fault.code == code
+    ensures r.Ok? <==> OnlyMembers(ms, allowed)
+  {
+    if OnlyMembers(ms, allowed) then Ok(()) else Fail(code, what + ": unknown member " + Unknown(ms, allowed))
+  }
+
+  function ReqBool(ms: Members, name: string, code: SigCode): (r: Chk<bool>)
+    ensures r.Err? ==> r.fault.code == code
+    ensures r.Ok? ==> Member(ms, name) == Some(JBool(r.value))
+  {
+    match Member(ms, name) { case Some(JBool(b)) => Ok(b) case Some(_) => Fail(code, name + ": not a boolean") case None => Fail(code, name + ": missing") }
+  }
+
+  /** An optional hex member, decoded strictly. */
+  function HexOf(ms: Members, name: string, code: SigCode): (r: Chk<Option<bytes>>)
+    ensures r.Err? ==> r.fault.code == code
+    ensures r.Ok? ==> (r.value.Some? <==> Member(ms, name).Some?)
+    ensures r.Ok? && r.value.Some? ==> Member(ms, name).value.JString? && DecodeHex(Member(ms, name).value.s) == r.value
+  {
+    match Member(ms, name) {
+      case Some(JString(v)) => (match DecodeHex(v) { case Some(b) => Ok(Some(b)) case None => Fail(code, name + ": not hex") })
+      case Some(_) => Fail(code, name + ": not a string")
+      case None => Ok(None)
+    }
+  }
+
+  /** 3.8.2: one Fulcio extension `{ oid, value }`. */
+  function ExtOf(v: Value): (r: Chk<(string, string)>)
+    ensures r.Err? ==> r.fault.code == InvalidPolicy
+    ensures r.Ok? ==> v.JObject? && OnlyMembers(v.members, ["oid", "value"]) && Str(v.members, "oid", InvalidPolicy) == Ok(r.value.0) && Str(v.members, "value", InvalidPolicy) == Ok(r.value.1)
+  {
+    match v {
+      case JObject(ms) =>
+        var _ :- Closed(ms, ["oid", "value"], "extensions", InvalidPolicy);
+        var oid :- Str(ms, "oid", InvalidPolicy);
+        var value :- Str(ms, "value", InvalidPolicy);
+        Ok((oid, value))
+      case _ => Fail(InvalidPolicy, "extensions: not an object")
+    }
+  }
+
+  function SanTypeOf(s: string): (r: Chk<SanType>)
+    ensures r.Err? ==> r.fault.code == InvalidPolicy
+    ensures r.Ok? ==> (s == "URI" && r.value == URI) || (s == "EMAIL" && r.value == EMAIL) || (s == "OTHER_NAME" && r.value == OTHER_NAME)
+  {
+    if s == "URI" then Ok(URI) else if s == "EMAIL" then Ok(EMAIL) else if s == "OTHER_NAME" then Ok(OTHER_NAME) else Fail(InvalidPolicy, "san_type: unknown")
+  }
+
+  /** 3.8.2: the certificate identity object. */
+  function IdentityOf(id: Members): (r: Chk<Identity>)
+    ensures r.Err? ==> r.fault.code == InvalidPolicy
+    ensures r.Ok? ==> OnlyMembers(id, IdentityMembers) && Has(id, "san") != Has(id, "san_pattern")
+                      && (r.value.san.Exact? ==> Member(id, "san") == Some(JString(r.value.san.value)))
+                      && (r.value.san.Pat? ==> Member(id, "san_pattern") == Some(JString(r.value.san.pattern)))
+                      && Member(id, "san_type") == Some(JString(SanTypeName(r.value.sanType)))
+                      && Member(id, "issuer") == Some(JString(r.value.issuer))
+                      && Member(id, "extensions").Some? && Member(id, "extensions").value.JArray? && |Member(id, "extensions").value.items| == |r.value.extensions|
+                      && forall i :: 0 <= i < |r.value.extensions| ==> ExtOf(Member(id, "extensions").value.items[i]) == Ok(r.value.extensions[i])
+  {
+    var _ :- Closed(id, IdentityMembers, "identity", InvalidPolicy);
+    var san :- OptStr(id, "san", InvalidPolicy);
+    var pattern :- OptStr(id, "san_pattern", InvalidPolicy);
+    var st :- Str(id, "san_type", InvalidPolicy);
+    var sanType :- SanTypeOf(st);
+    var issuer :- Str(id, "issuer", InvalidPolicy);
+    var exts :- ReqArr(id, "extensions", InvalidPolicy);
+    var extensions :- Collect(seq(|exts|, i requires 0 <= i < |exts| => ExtOf(exts[i])));
+    if san.Some? == pattern.Some? then Fail(InvalidPolicy, "identity: exactly one of san and san_pattern")
+    else Ok(Identity(if san.Some? then Exact(san.value) else Pat(pattern.value), sanType, issuer, extensions))
+  }
+
+  /** 3.8.3: one key-set entry: an SPKI with its algorithm, or a pinned certificate (3.5.9). */
+  function KeyOf(v: Value): (r: Chk<TrustedKey>)
+    ensures r.Err? ==> r.fault.code == InvalidPolicy
+    ensures r.Ok? ==> v.JObject? && OnlyMembers(v.members, KeyMembers)
+                      && OptStr(v.members, "hint", InvalidPolicy) == Ok(r.value.hint)
+                      && (r.value.validFor.Some? <==> Has(v.members, "valid_for"))
+                      && (r.value.PinnedCert? <==> Has(v.members, "certificate_der_hex"))
+                      && (r.value.PinnedCert? ==> HexOf(v.members, "certificate_der_hex", InvalidPolicy) == Ok(Some(r.value.der)) && !Has(v.members, "spki_hex") && !Has(v.members, "algorithm"))
+                      && (r.value.TrustedKey? ==> HexOf(v.members, "spki_hex", InvalidPolicy) == Ok(Some(r.value.spki)) && Str(v.members, "algorithm", InvalidPolicy) == Ok(r.value.keyDetails))
+  {
+    match v {
+      case JObject(ms) =>
+        var _ :- Closed(ms, KeyMembers, "keys", InvalidPolicy);
+        var hint :- OptStr(ms, "hint", InvalidPolicy);
+        var vf :- OptObj(ms, "valid_for", InvalidPolicy);
+        var window :- (if vf.Some? then (var _ :- Closed(vf.value, ["start", "end"], "valid_for", InvalidPolicy); var w :- WindowOf(vf.value, InvalidPolicy); Ok(Some(w))) else Ok(None));
+        var cert :- HexOf(ms, "certificate_der_hex", InvalidPolicy);
+        var spki :- HexOf(ms, "spki_hex", InvalidPolicy);
+        var algorithm :- OptStr(ms, "algorithm", InvalidPolicy);
+        if cert.Some? then
+          (if spki.Some? || algorithm.Some? then Fail(InvalidPolicy, "keys: certificate_der_hex with spki_hex or algorithm") else Ok(PinnedCert(cert.value, hint, window)))
+        else if spki.None? then Fail(InvalidPolicy, "keys: spki_hex: missing")
+        else if algorithm.None? then Fail(InvalidPolicy, "keys: algorithm: missing")
+        else Ok(TrustedKey(spki.value, algorithm.value, hint, window))
+      case _ => Fail(InvalidPolicy, "keys: not an object")
+    }
+  }
+
+  /** 3.8.1: the policy object. */
+  function ParsePolicyJson(json: bytes): (r: Chk<Policy>)
+    ensures r.Err? ==> r.fault.code == InvalidPolicy
+    ensures r.Ok? ==> ParseObject(json, InvalidPolicy, "policy").Ok?
+    ensures r.Ok? ==> var ms := ParseObject(json, InvalidPolicy, "policy").value;
+                      && OnlyMembers(ms, PolicyMembers)
+                      && Has(ms, "identity") != Has(ms, "keys")
+                      && (r.value.kind.CertIdentity? <==> Has(ms, "identity"))
+                      && (r.value.kind.CertIdentity? ==> Member(ms, "identity").value.JObject? && IdentityOf(Member(ms, "identity").value.members) == Ok(r.value.kind.id))
+                      && (r.value.kind.KeySet? ==> Member(ms, "keys").value.JArray? && |Member(ms, "keys").value.items| == |r.value.kind.keys|
+                                                   && forall i :: 0 <= i < |r.value.kind.keys| ==> KeyOf(Member(ms, "keys").value.items[i]) == Ok(r.value.kind.keys[i]))
+                      && ReqInt64(ms, "tlog_threshold", InvalidPolicy) == Ok(r.value.tlogThreshold as int)
+                      && ReqInt64(ms, "sct_threshold", InvalidPolicy) == Ok(r.value.sctThreshold as int)
+                      && Member(ms, "require_observer_time") == Some(JBool(r.value.requireObserverTime))
+                      && Member(ms, "subject_selector") == Some(JString(SelectorName(r.value.selector)))
+                      && (r.value.now.Some? <==> Has(ms, "now"))
+                      && (r.value.now.Some? ==> Int64(ms, "now", InvalidPolicy) == Ok(Some(r.value.now.value.sec)) && r.value.now.value.nanos == 0)
+  {
+    var ms :- ParseObject(json, InvalidPolicy, "policy");
+    var _ :- Closed(ms, PolicyMembers, "policy", InvalidPolicy);
+    var identity :- OptObj(ms, "identity", InvalidPolicy);
+    var keys :- Arr(ms, "keys", InvalidPolicy);
+    if identity.Some? == Has(ms, "keys") then Fail(InvalidPolicy, "policy: exactly one of identity and keys")
+    else
+      var kind :- (if identity.Some? then (var id :- IdentityOf(identity.value); Ok(CertIdentity(id)))
+                   else (var ks :- Collect(seq(|keys|, i requires 0 <= i < |keys| => KeyOf(keys[i]))); Ok(KeySet(ks))));
+      var tlog :- ReqInt64(ms, "tlog_threshold", InvalidPolicy);
+      var sct :- ReqInt64(ms, "sct_threshold", InvalidPolicy);
+      var req :- ReqBool(ms, "require_observer_time", InvalidPolicy);
+      var sel :- Str(ms, "subject_selector", InvalidPolicy);
+      var now :- Int64(ms, "now", InvalidPolicy);
+      if tlog < 0 then Fail(InvalidPolicy, "tlog_threshold: negative")
+      else if sct < 0 then Fail(InvalidPolicy, "sct_threshold: negative")
+      else if now.Some? && now.value < 0 then Fail(InvalidPolicy, "now: negative")
+      else Ok(Policy(kind, tlog, sct, if sel == "any" then Any else if sel == "first" then First else Named(sel), req, if now.Some? then Some(Secs(now.value)) else None))
+  }
+
+  /** The selector as the policy member spells it. */
+  function SelectorName(s: Selector): string { match s case Any => "any" case First => "first" case Named(n) => n }
+
+  /** The SAN type as the policy member spells it. */
+  function SanTypeName(t: SanType): string { match t case URI => "URI" case EMAIL => "EMAIL" case OTHER_NAME => "OTHER_NAME" }
+
+  /** 3.8.1: Verify with the policy as JSON. */
+  method VerifyJson(c: Crypto, bundle: bytes, root: bytes, policyJson: bytes, artifact: ArtifactInput) returns (r: Result<Verified, SigFault>)
+    ensures r.Success? ==> ParsePolicyJson(policyJson).Ok?
+                           && exists keys, digest :: Proves(c, bundle, root, ParsePolicyJson(policyJson).value, artifact, keys, digest, r.value)
+                                                     && (artifact.data.Some? ==> digest == c.Sha256Of(artifact.data.value)) && (artifact.digest.Some? ==> digest == artifact.digest.value)
+    ensures ParsePolicyJson(policyJson).Err? ==> r.Failure? && r.error == ParsePolicyJson(policyJson).fault
+  {
+    var p := ParsePolicyJson(policyJson);
+    if p.Err? { return Failure(p.fault); }
+    r := Verify(c, bundle, root, p.value, artifact);
+  }
+
+  /** VerifyWithRoot with the policy as JSON, over a root LoadRoot returned for `root`. */
+  method VerifyJsonWithRoot(c: Crypto, bundle: bytes, rt: Root, ghost root: bytes, policyJson: bytes, artifact: ArtifactInput) returns (r: Result<Verified, SigFault>)
+    requires Loaded(c, root, rt)
+    ensures r.Success? ==> ParsePolicyJson(policyJson).Ok?
+                           && exists keys, digest :: Proves(c, bundle, root, ParsePolicyJson(policyJson).value, artifact, keys, digest, r.value)
+                                                     && (artifact.data.Some? ==> digest == c.Sha256Of(artifact.data.value)) && (artifact.digest.Some? ==> digest == artifact.digest.value)
+    ensures ParsePolicyJson(policyJson).Err? ==> r.Failure? && r.error == ParsePolicyJson(policyJson).fault
+  {
+    var p := ParsePolicyJson(policyJson);
+    if p.Err? { return Failure(p.fault); }
+    var out := VerifyWithRoot(c, bundle, rt, root, p.value, artifact);
+    match out {
+      case Ok(v) => return Success(v);
+      case Err(f) => return Failure(f);
+    }
+  }
+
+  /** The message of a fault as `<CODE>: <detail>` (6.1.1). */
+  function FaultString(f: SigFault): string { CodeString(f.code) + ": " + f.message }
+
+  // 3.8.4: the outcome as JSON, every string quoted as JCS does, bytes as lowercase hex.
+
+  function IntText(n: int): string { if n < 0 then "-" + NatText(-n) else NatText(n) }
+
+  function JsonStrings(xs: seq<string>): string { "[" + Jcs.Join(seq(|xs|, i requires 0 <= i < |xs| => Jcs.Quote(xs[i])), ",") + "]" }
+
+  function JsonHexes(xs: seq<bytes>): string { JsonStrings(seq(|xs|, i requires 0 <= i < |xs| => EncodeHex(xs[i]))) }
+
+  /** 3.8.4: `{ signer, observer_times, logs, ctlogs, statement? }`; the signer is `{ hint }` or `{ san_type, san, issuer?, extensions }`. */
+  function VerifiedJson(v: Verified): string
+  {
+    var signer := match v.signer
+      case KeyOut(hint) => "{\"hint\":" + Jcs.Quote(hint) + "}"
+      case IdentityOut(san, issuer, fulcio) =>
+        "{\"san_type\":" + Jcs.Quote(SanTypeName(san.sanType)) + ",\"san\":" + Jcs.Quote(san.value)
+        + (if issuer.Some? then ",\"issuer\":" + Jcs.Quote(issuer.value) else "")
+        + ",\"extensions\":[" + Jcs.Join(seq(|fulcio|, i requires 0 <= i < |fulcio| => "[" + Jcs.Quote(fulcio[i].0) + "," + Jcs.Quote(fulcio[i].1) + "]"), ",") + "]}";
+    "{\"signer\":" + signer
+    + ",\"observer_times\":[" + Jcs.Join(seq(|v.observerTimes|, i requires 0 <= i < |v.observerTimes| => IntText(v.observerTimes[i].sec)), ",") + "]"
+    + ",\"logs\":" + NatText(v.logs) + ",\"ctlogs\":" + NatText(v.ctlogs)
+    + (if v.statement.Some? then ",\"statement\":" + Jcs.Quote(EncodeHex(v.statement.value)) else "") + "}"
+  }
 }
