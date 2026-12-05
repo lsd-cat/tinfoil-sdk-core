@@ -131,6 +131,11 @@ def prose(md: str, base: str = "docs") -> str:
     return markdown.markdown(links(md, base), extensions=["fenced_code", "tables"])
 
 
+def wrap_tables(html: str) -> str:
+    """Every table scrolls inside its box: the Markdown renderer emits bare tables, rows() wraps its own."""
+    return re.sub(r'(?<!<div class="tw">)<table\b', '<div class="tw"><table', html).replace("</table>", "</table></div>") if "<table" in html else html
+
+
 def inline(md: str, base: str = "docs") -> str:
     return re.sub(r"^<p>|</p>$", "", prose(md.replace("\\|", "|"), base).strip())
 
@@ -585,6 +590,7 @@ class Site:
 
     def html(self, name: str) -> str:
         title, body = self.pages[name]
+        body = wrap_tables(body)
         return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
                 f'<title>{esc(title)}</title><link rel="stylesheet" href="site.css"><link rel="stylesheet" href="pygments.css">'
                 '<script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script></head><body>'  # before paint, so no flash
