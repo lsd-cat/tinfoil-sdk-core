@@ -8,7 +8,7 @@ of 16 and 128 MiB with the adapter's peak RSS). The in-process benches are the p
 ports/<lang>/scripts, `go test -bench`, the Kotlin `bench` task, the Rust examples, the Swift
 `ehbp-bench` target of the adapter package. Swift's verifier and Sigstore rows time the
 conformance adapter, one process per call (note `whole process`). The artifact is what the port
-ships, built here: the minified gzipped browser bundle, the wheel, the stripped Go adapter, the
+ships, built here: the gzipped browser bundle (minified by its build), the wheel, the stripped Go adapter, the
 release rlibs, the jar, the macOS slice of the xcframework.
 
     conformance/.venv/bin/python conformance/tools/bench_ports.py --lang js [--rounds 5] [--out conformance/bench]
@@ -158,9 +158,7 @@ def artifact(lang: str) -> dict:
     """The size of what the port ships, built here (KiB); the note says what was measured."""
     quiet = dict(capture_output=True, text=True, check=True, env=env())
     if lang == "js":
-        esbuild = ROOT / "ports/js/node_modules/.bin/esbuild"
-        out = subprocess.run(([str(esbuild)] if esbuild.exists() else ["npx", "esbuild"]) + ["dist/browser.js", "--minify"], cwd=ROOT / "ports/js", **quiet).stdout
-        size, note = len(gzip.compress(out.encode())), "dist/browser.js minified and gzipped"
+        size, note = len(gzip.compress((ROOT / "ports/js/dist/browser.js").read_bytes())), "dist/browser.js (minified by build:browser) gzipped"
     elif lang == "python":
         try:
             subprocess.run([str(VENV), "-m", "build", "--wheel", "--outdir", "build/bench", "."], cwd=ROOT / "ports/python", **quiet)

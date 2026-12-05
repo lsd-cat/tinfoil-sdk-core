@@ -20,7 +20,7 @@ static reference below, measured once by hand. The site shows both, and the rati
 | ehbp | `full-flow` | median ms | the verifier over `golden-happy`, then a new client (key discovery) and one exchange as above: the client's connection-setup cost, 20 rounds, `--mode full` (`BenchmarkFullFlow`, `-Pbench=full`, `ehbp-bench full`) |
 | ehbp | `echo-64KiB` | median ms | `conformance/tools/bench.py`: the conformance adapter against the Go oracle, one process per request |
 | ehbp | `upload-16MiB`, `upload-128MiB` | MiB/s and peak RSS MiB | `bench.py`, the `large_body` operation (`digest` scenario) |
-| artifact | `bundle` | size KiB | what the port ships, built by `bench_ports.py`: JS the browser bundle of `npm run build:browser` minified (esbuild) and gzipped; Python the wheel (`python -m build`, else the generated package on disk, the note says which); Go the conformance adapter binary stripped (`-ldflags=-s -w`); Rust the release rlibs of `tinfoil-ehbp` and the generated crate; Kotlin the jar; Swift the macOS slice of `EHBPCore.xcframework` |
+| artifact | `bundle` | size KiB | what the port ships, built by `bench_ports.py`: JS the browser bundle of `npm run build:browser` (minified by esbuild there) gzipped; Python the wheel (`python -m build`, else the generated package on disk, the note says which); Go the conformance adapter binary stripped (`-ldflags=-s -w`); Rust the release rlibs of `tinfoil-ehbp` and the generated crate; Kotlin the jar; Swift the macOS slice of `EHBPCore.xcframework` |
 
 CI runners are shared machines. Compare the ratio to the reference, not the ms
 between two runs. Each JSON records the runner's OS, core count and load.

@@ -23,7 +23,7 @@ def test_go_bench_lines_parse_to_ms_per_sub_benchmark():
 
 
 def test_document_matches_the_schema():
-    rows = [bench_ports.row("artifact", "bundle", "size", 153.4, "KiB", 1, "dist/browser.js minified and gzipped"),
+    rows = [bench_ports.row("artifact", "bundle", "size", 153.4, "KiB", 1, "dist/browser.js (minified by build:browser) gzipped"),
             bench_ports.row("verifier", "golden-happy", "median", 62.04, "ms", 5),
             bench_ports.row("sigstore", "accepting bundles", "mean", 17.5, "ms", 3, "go test -bench"),
             bench_ports.row("ehbp", "exchange-1KiB", "median", 4.5, "ms", 50),

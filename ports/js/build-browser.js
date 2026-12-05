@@ -22,7 +22,7 @@ async function buildBrowser() {
       platform: 'browser',
       external: [],
       sourcemap: true,
-      minify: false,
+      minify: true, // the shipped bundle; the source map keeps it readable
       define: {
         'process.env.NODE_ENV': '"production"',
       },

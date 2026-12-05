@@ -18,7 +18,7 @@ TILES = ["Bundle size", "Verifier", "Sigstore", "EHBP exchange", "Full flow", "U
 SPECS = {"ehbp": "ehbp/SPEC.md", "sigstore": "sigstore/SPEC.md", "verifier": "verifier/SPEC.md"}
 LANGS = ("go", "python", "kotlin", "rust", "js", "swift")
 BENCH = {"lang": "js", "commit": "abc1234", "date": "2026-12-04", "runner": {"os": "Linux-6.8", "cpus": 4, "load": 1.5}, "rows": [
-    {"core": "artifact", "workload": "bundle", "metric": "size", "value": 153.4, "unit": "KiB", "rounds": 1, "note": "dist/browser.js minified and gzipped"},
+    {"core": "artifact", "workload": "bundle", "metric": "size", "value": 153.4, "unit": "KiB", "rounds": 1, "note": "dist/browser.js (minified by build:browser) gzipped"},
     {"core": "verifier", "workload": "golden-happy", "metric": "median", "value": 62.0, "unit": "ms", "rounds": 5},
     {"core": "ehbp", "workload": "exchange-1KiB", "metric": "median", "value": 4.5, "unit": "ms", "rounds": 50},
     {"core": "ehbp", "workload": "full-flow", "metric": "median", "value": 68.5, "unit": "ms", "rounds": 20},
@@ -125,7 +125,7 @@ def test_benchmarks_absent_say_so(site):
 def test_benchmarks_present_render_tiles_table_and_home_charts(site_bench):
     port = site_bench["port-js"]
     assert "Not measured" not in port and port.count('<div class="stat">') == 2 + len(TILES)  # lines and bundle at the top, then one tile per GLANCE entry
-    assert port.count("153 KiB") == 3 and port.count("dist/browser.js minified and gzipped") == 3  # the artifact row: both bundle tiles and the table
+    assert port.count("153 KiB") == 3 and port.count("dist/browser.js (minified by build:browser) gzipped") == 3  # the artifact row: both bundle tiles and the table
     assert [m.group(1) for m in re.finditer(r'<span class="label">([^<]+)</span>', port.split('id="benchmarks"')[1])] == TILES
     assert "62 ms" in port and "8.5 ms (tinfoil-js)" in port and "7.3&times; slower" in port  # golden-happy against docs/benchmarks.md
     assert "no reference" in port and "whole process" in port  # accepting bundles has no hand-written row; the note travels
