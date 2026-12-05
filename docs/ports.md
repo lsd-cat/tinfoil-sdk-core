@@ -1,8 +1,9 @@
 # The ports: native glue, the call into Run and the API surface
 
 Every port is the same program in a different language. Each port has three
-small objects of *native glue* driven by the core's actions, one call into
-the core's loop, and an API shim. The three objects are `Crypto`, `Http` and `Session`. The
+small objects of *native glue*, one call into the core's loop, and an API
+shim. The three objects are `Native` (the one crypto object every core
+takes, [surface.md](surface.md) section 3), `Http` and `Session`. The
 core itself is [core.md](core.md). What is rendered rather than written is
 [generated.md](generated.md). The SDK-facing summary of this surface is
 [surface.md](surface.md). `conformance/tools/check.py` holds every port to
@@ -14,13 +15,14 @@ the shape described here. Its sections are `layout`, `bindings`, `budgets`,
 Every port has three files in a directory named `native` (`NATIVE` in
 `conformance/tools/check.py`), one per object. Each file has the same
 declarations in the same order (`CANONICAL`). Names are compared with case
-and underscores removed. The files implement the three Dafny traits of
+and underscores removed. The files implement the `Native` trait of
+`shared/native.dfy` and the `Http` and `Session` traits of
 `ehbp/events.dfy`; Swift implements them behind the C callback of the FFI
 ([swift-ffi.md](swift-ffi.md)), which lives in its `http` file.
 
-| File | Trait (`ehbp/events.dfy`) | Declarations, in order | What it is |
+| File | Trait | Declarations, in order | What it is |
 | --- | --- | --- | --- |
-| `crypto` | `Crypto`: `X25519`, `HmacSha256`, `AeadSeal`, `AeadOpen`, `RandomBytes` | `x25519`, `hmacSha256`, `aeadSeal`, `aeadOpen`, `randomBytes` | one native call each, bytes in, bytes out; then the trait methods, one conversion and one binding call each |
+| `crypto` | `Native` (`shared/native.dfy`): EHBP's `X25519`, `HmacSha256`, `AeadSeal`, `AeadOpen`, `RandomBytes`; Sigstore's `Sha256`, `Sha384`, `VerifyEcdsa`, `VerifyEd25519`, `VerifyEcdsaSha256`, `VerifyEcdsaSha384`; the verifier's `VerifyRsaPssSha384` | `x25519`, `hmacSha256`, `aeadSeal`, `aeadOpen`, `randomBytes`, then the seven others | one native call each, bytes in, bytes out; then one object (Go `native.Native`, Python `Native`, JavaScript `native`, Rust `Native`, Kotlin `Native`, Swift the callback's tags) with one conversion and one binding call per method, handed to every core |
 | `http` | `Http`: `Send`, `ReadHead`, `Write`, `Read`, `Close`, `EmitPlaintext` | `feed`; `send`, `readHead`, `write`, `read`, `close`; `headerSeq`, `headerPairs` | the only block holding native state: one `Http` per request or discovery with its core state, request and response handles and body readers; `feed` is the one call into the core's `Run` (section 2); `send` starts the transaction on its own goroutine, thread or task and returns at once, `readHead` waits for its response head, `write` blocks until the chunk is accepted; `read` and `close` dispatch on the `Stream` tag, `write` on the `BodyEnd` tag. `EmitPlaintext` is here because the plaintext goes to the caller of this exchange, and so are the bodies handed to the caller (the decrypted body drives `feed` with `CallerRead`) and the header conversions, the one shape the runtime lacks |
 | `session` | `Session`: `BeginSession`, `PublishToken`, `ClearToken` | `beginSession`, `publishToken`, `clearToken`, `token` | a mutex around one `SessionStore`; every decision is `SessionApply`; `token` is the shim's accessor, not an action |
 
@@ -53,48 +55,34 @@ byte-backed sequence and `toBytes` returns a view of it, not a copy: the
 core never writes a sequence, so a caller must not mutate the `Uint8Array`
 it gets back while the core may still hold it.
 
-JavaScript's `crypto` also carries the Sigstore core's `Crypto` trait
-(`sigstore/core.dfy`): `sha256`, `sha384`, `verifyEcdsa` (over a digest, DER
-signature), `verifyEcdsaSha256` and `verifyEcdsaSha384` (over the message)
-and `verifyEd25519` after EHBP's five, and `sigstoreCrypto`, the trait
-object the shim hands `Sigstore.Verify`. Its header table says which core
-uses each method and through which library. The core's methods are made
-`async` by the `asyncify` pass of `build/patch-runtime.py`
-([generated.md](generated.md) section 2), so the trait object is WebCrypto:
+The `Native` trait (`shared/native.dfy`) extends the three cores' `Crypto`
+traits unchanged, so one object serves every core; its doc comment is the
+table of the twelve methods and their contracts, and each port's `crypto`
+header says which library performs each one. JavaScript's `native` is
+WebCrypto, since the `asyncify` pass of `build/patch-runtime.py` makes the
+cores' methods `async` ([generated.md](generated.md) section 2):
 `subtle.digest`, `subtle.verify` for ECDSA over the message (the key
 imported as SPKI, the DER signature converted to fixed-width `r || s` here,
-malformed DER refused) and Ed25519 (noble where the runtime lacks it). Only
-the digest form `verifyEcdsa`, which the artifact signature needs when the
-artifact is given as a digest, stays on @noble/curves (`prehash: false`);
-the curve and raw point come from the core's own `ParseSpki`. The verifier
-core's trait (`verifier/core.dfy`, `Verifier.Crypto`) adds `verifyRsaPssSha384`
-(RSASSA-PSS, SHA-384, MGF1-SHA-384, salt 48, over the message), WebCrypto
-too. `verifierCrypto` is `sigstoreCrypto` plus that method; `verifier.ts`
-hands it `Verifier.Verify`.
-
-Python's `crypto` carries the same two traits, synchronous, over
-`cryptography` and `hashlib`: the seven primitives after EHBP's five, then
-`SigstoreCrypto` and `VerifierCrypto`, classes over the translated traits as
-`Crypto` is over EHBP's; `sigstore.py` and `verifier.py` hand them to the
-cores. Its header carries the same used-by table. Go's `crypto.go` does the
-same on the standard library's `sha256`, `sha512`, `ecdsa`, `ed25519` and
-`rsa` packages (`x509` parses the SPKI) with `SigstoreCrypto` and `VerifierCrypto` structs; Kotlin's `Crypto.kt` on
-the JDK's `MessageDigest` and `Signature` for the hashes and ECDSA and on
-BouncyCastle for Ed25519 and RSA-PSS (the JDK's need Android 33 and 23).
-
-Rust's `crypto` does the same over `sha2`, `p256` and `p384` (ECDSA, the
-digest form through `verify_prehash`, the curve chosen by which crate parses
-the SPKI), `ed25519-dalek` (`verify_strict`, the SPKI's one fixed prefix
-checked by hand) and `rsa` (`Pss::new_with_salt::<Sha384>(48)` over the
-message digest); `CoreCrypto` implements both translated traits and
-`CoreCrypto::object()` is the handle `sigstore.rs` and `verifier.rs` pass.
-Swift's `Crypto.swift` has the seven primitives on CryptoKit (`SHA256`,
+malformed DER refused), Ed25519 (noble where the runtime lacks it) and
+RSA-PSS; only the digest form `verifyEcdsa`, which the artifact signature
+needs when the artifact is given as a digest, stays on @noble/curves
+(`prehash: false`), the curve and raw point from the core's own
+`ParseSpki`. Python's `Native` is synchronous over `cryptography` and
+`hashlib`; Go's over the standard library's `sha256`, `sha512`, `ecdsa`,
+`ed25519` and `rsa` (`x509` parses the SPKI); Kotlin's over the JDK's
+`MessageDigest` and `Signature` for the hashes and ECDSA and BouncyCastle
+for Ed25519 and RSA-PSS (the JDK's need Android 33 and 23); Rust's over
+`sha2`, `p256` and `p384` (`verify_prehash` for the digest form, the curve
+chosen by which crate parses the SPKI), `ed25519-dalek` (`verify_strict`)
+and `rsa` (`Pss::new_with_salt::<Sha384>(48)`), with `Native::ehbp()`,
+`Native::sigstore()` and `Native::verifier()` the handles the shims pass.
+Swift's `Crypto.swift` has the twelve primitives on CryptoKit (`SHA256`,
 `SHA384`, `P256`/`P384.Signing` with a `Digest` wrapper so the digest form
 verifies without rehashing, `Curve25519.Signing`) and Security
 (`SecKeyVerifySignature` with `.rsaSignatureMessagePSSSHA384`, over the
-PKCS#1 key a small DER walk lifts out of the SPKI); the two cores reach them
-through `cryptoCallback`, the C callback of [swift-ffi.md](swift-ffi.md) by
-method tag, as EHBP's traits reach `callback` in `Http.swift`.
+PKCS#1 key a small DER walk lifts out of the SPKI); every core reaches them
+through `callback` in `Http.swift`, the one C callback of
+[swift-ffi.md](swift-ffi.md), by method tag.
 
 `check.py` fails on four things. A native or role file is missing
 (`layout`). A declaration is missing or misordered (`bindings`). A file
@@ -273,13 +261,13 @@ Some ports add files:
 | --- | --- | --- |
 | Go | `ports/go/identity/`, `ports/go/internal/native/server.go` | the server |
 | JavaScript | `ports/js/src/bundle.ts` | the typed view of the Dafny bundle: the `bundle` region rendered from the Dafny declarations ([generated.md](generated.md) section 1), the runtime's shapes by hand |
-| JavaScript | `ports/js/src/sigstore.ts` | the Sigstore verifier shim: `verifyBundle(bundleJson, trustedRoot, policy, artifact, now?)` over `Sigstore.Verify` of the same bundle, or over `Sigstore.VerifyWithRoot` when `trustedRoot` is a `TrustedRoot` from `loadTrustedRoot(trustedRootJson)` (`Sigstore.LoadRoot` once per root) ([generated.md](generated.md) section 2), a `SigstorePolicy` in the fixture shape, `SigstoreError` carrying the SPEC section 6 code; the `sigstore` role of `ROLES` |
-| JavaScript | `ports/js/src/verifier.ts` | the attestation verifier shim ([verifier.md](verifier.md)): `verifyAttestation(document, nonce, trust, policy, now)` over `Verifier.Verify`, a `VerifierTrust` (the Sigstore root bytes, the AMD chain PEMs, the Intel root PEM, the optional `TinfoilKeys`), a `VerifierPolicy` (the pin and its kind, the maximum age, the pinned launch, the registry ids), a `VerifierResult` of the SPEC 5.8 facts (with the `VerifierConfig` identity and the container digests under the config profile), `VerifierError` carrying the section 6 `code` and the nested Sigstore `cause`; `verifierStage` runs one conformance stage as `RunStage` of `verifier/fixtures.dfy` for the harness; the `verifier` role of `ROLES` |
-| Python | `ports/python/src/ehbp/sigstore.py`, `ports/python/src/ehbp/verifier.py` | the same two shims in Python: `verify_bundle(bundle, root, policy, artifact, now=None)`, `load_trusted_root(root)` and `verify_with_root(bundle, root, policy, artifact, now=None)` with `SigstoreArtifact`, `SigstoreResult` and `SigstoreError`; `verify_attestation(document, nonce, trust, policy, now)` with `VerifierTrust`, `VerifierPolicy` (over `VerifierPin`), `VerifierResult` and `VerifierError`, and `verifier_stage(...)` for the harness; the `sigstore` and `verifier` roles of `ROLES` |
-| Go | `ports/go/sigstore/sigstore.go`, `ports/go/verifier/verifier.go` | the same two shims as packages `sigstore` and `verifier`: `VerifyBundle(bundle, root, policy, artifact)`, `LoadTrustedRoot(root)` and `VerifyWithRoot(bundle, root, policy, artifact)` with a typed `Policy` (the fixture shape as JSON tags, the clock inside it), `Artifact`, `Result` and `*Error` (`Code`); `VerifyAttestation(document, nonce, trust, policy, now)` with `Trust`, `Policy` (over `Pin`), `Result` and `*Error` (`Code`, `Cause`), and `Stage(...)` for the harness; the `sigstore` and `verifier` roles of `ROLES` |
-| Kotlin | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Sigstore.kt`, `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Verifier.kt` | the same two shims in Kotlin: `verifyBundle(bundle, root, policy, artifact)`, `loadTrustedRoot(root)` and `verifyWithRoot(bundle, root, policy, artifact)` with `SigstorePolicy` (typed, the clock inside it), `SigstoreArtifact`, `SigstoreResult` and `SigstoreError`; `verifyAttestation(document, nonce, trust, policy, now)` with `VerifierTrust`, `VerifierPolicy` (over `VerifierPin`), `VerifierResult` and `VerifierError` (`code`, `causeCode`), and `verifierStage(...)` for the harness; the `sigstore` and `verifier` roles of `ROLES` |
-| Rust | `ports/rust/src/sigstore.rs`, `ports/rust/src/verifier.rs`, `ports/rust/src/stage.rs` | the same two shims in Rust, typed in the core's shape: `verify_bundle(bundle, root, policy, artifact, now)`, `load_trusted_root(root)` and `verify_with_root(..)` with `SigstorePolicy` (`SigstorePolicyKind::Identity` or `Keys`, `SigstoreSelector`), `SigstoreArtifact`, `SigstoreResult` and `SigstoreError` (`code`, `detail`); `verify_attestation(document, nonce, trust, policy, now)` with `VerifierTrust`, `VerifierPolicy` (over `VerifierPin`), `VerifierResult` and `VerifierError` (`code`, `detail`, `cause`); `verifier_stage(..)` over `stage.rs`, the stage runner (`RunStage` of `verifier/fixtures.dfy` replayed over the core) that `ports/rust/ffi` includes by `#[path]` for Swift |
-| Swift | `ports/swift/Sources/EHBP/Sigstore.swift`, `ports/swift/Sources/EHBP/Verifier.swift` | the same two shims over the C ABI ([swift-ffi.md](swift-ffi.md)): the generated public types of `Core.swift` are the inputs and outputs (`SigstorePolicy`, `SigstoreArtifactInput`, `SigstoreVerified`; `VerifierTrust`, `VerifierPolicy`, `VerifierOutcome`); `verifyBundle`, `TrustedRoot` (an opaque core root, freed on deinit) with `verifyWithRoot`, `SigstoreError`; `verifyAttestation`, `verifierStage`, `VerifierError`; the `sigstore` and `verifier` roles of `ROLES` |
+| JavaScript | `ports/js/src/sigstore.ts` | the Sigstore verifier shim: `verifyBundle(bundleJson, trustedRoot, policy, artifact)` over `Sigstore.VerifyJson` (the policy a `SigstorePolicy` object of SPEC 3.8 or its JSON bytes), or over `Sigstore.VerifyJsonWithRoot` when `trustedRoot` is a `TrustedRoot` from `loadTrustedRoot(trustedRootJson)` (`Sigstore.LoadRoot` once per root), `SigstoreError` carrying the SPEC section 6 code; the `sigstore` role of `ROLES` |
+| JavaScript | `ports/js/src/verifier.ts` | the attestation verifier shim ([verifier.md](verifier.md)): `verifyAttestation(document, nonce, trust, policy, now)` over `Verifier.VerifyJson` (`VerifierTrust` and `VerifierPolicy` the objects of SPEC 3.9 or their JSON bytes), a `VerifierResult` of the SPEC 5.8 facts (with the `VerifierConfig` identity and the container digests under the config profile), `VerifierError` carrying the section 6 `code` and the nested Sigstore `cause`; `verifierStage` runs one conformance stage over the core's `RunStage` for the harness; the `verifier` role of `ROLES` |
+| Python | `ports/python/src/ehbp/sigstore.py`, `ports/python/src/ehbp/verifier.py` | the same two shims in Python: `verify_bundle(bundle, root, policy, artifact)`, `load_trusted_root(root)` and `verify_with_root(bundle, root, policy, artifact)` with `SigstoreArtifact`, `SigstoreResult` and `SigstoreError`; `verify_attestation(document, nonce, trust, policy, now)` with `VerifierResult` and `VerifierError`, and `verifier_stage(...)` for the harness; a policy or trust is a mapping or its JSON bytes; the `sigstore` and `verifier` roles of `ROLES` |
+| Go | `ports/go/sigstore/sigstore.go`, `ports/go/verifier/verifier.go` | the same two shims as packages `sigstore` and `verifier`: `VerifyBundle(bundle, root, policy, artifact)`, `LoadTrustedRoot(root)` and `VerifyWithRoot(bundle, root, policy, artifact)` with `Artifact`, `Result` and `*Error` (`Code`); `VerifyAttestation(document, nonce, trust, policy, now)` with `Result` and `*Error` (`Code`, `Cause`), and `Stage(...)` for the harness; a policy or trust is its JSON bytes; the `sigstore` and `verifier` roles of `ROLES` |
+| Kotlin | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Sigstore.kt`, `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Verifier.kt` | the same two shims in Kotlin: `verifyBundle(bundle, root, policy, artifact)`, `loadTrustedRoot(root)` and `verifyWithRoot(bundle, root, policy, artifact)` with `SigstoreArtifact`, `SigstoreResult` and `SigstoreError`; `verifyAttestation(document, nonce, trust, policy, now)` with `VerifierResult` and `VerifierError` (`code`, `causeCode`), and `verifierStage(...)` for the harness; a policy or trust is its JSON text; the `sigstore` and `verifier` roles of `ROLES` |
+| Rust | `ports/rust/src/sigstore.rs`, `ports/rust/src/verifier.rs` | the same two shims in Rust: `verify_bundle(bundle, root, policy, artifact)`, `load_trusted_root(root)` and `verify_with_root(..)` with `SigstoreArtifact`, `SigstoreResult` and `SigstoreError` (`code`, `detail`); `verify_attestation(document, nonce, trust, policy, now)` with `VerifierResult` and `VerifierError` (`code`, `detail`, `cause`); `verifier_stage(..)` for the harness; a policy or trust is its JSON bytes |
+| Swift | `ports/swift/Sources/EHBP/Sigstore.swift`, `ports/swift/Sources/EHBP/Verifier.swift` | the same two shims over the C ABI ([swift-ffi.md](swift-ffi.md)): a policy or trust is its JSON `Data`, the generated public types of `Core.swift` are the artifact and the outcomes (`SigstoreArtifactInput`, `SigstoreVerified`, `VerifierOutcome`); `verifyBundle`, `TrustedRoot` (an opaque core root, freed on deinit) with `verifyWithRoot`, `SigstoreError`; `verifyAttestation`, `verifierStage`, `VerifierError`; the `sigstore` and `verifier` roles of `ROLES` |
 | Swift | the `ffi` region of `Core.swift` | the same typed view |
 | Kotlin | `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/identity/Identity.kt` | the public token type stays here because its package name is API |
 

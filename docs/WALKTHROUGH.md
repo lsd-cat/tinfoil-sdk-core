@@ -59,8 +59,9 @@ Sigstore and verifier codes are section 6 of their specifications.
 ## 2. The cores
 
 Everything a core decides is Dafny under its directory. The three directories
-hold the same role files: `SPEC.md`, `core`, `rules`, `tests`, `fixtures`.
-Rules, tests and fixture drivers are never translated into a port. The file
+hold the same role files: `SPEC.md`, `core`, `rules`, `tests`. Rules and
+tests are never translated into a port; `shared/native.dfy` is the one
+trait every port implements. The file
 tables with every declaration are [core.md](core.md),
 [sigstore.md](sigstore.md) and [verifier.md](verifier.md).
 
@@ -78,11 +79,10 @@ tables with every declaration are [core.md](core.md),
 | [`sigstore/rules.dfy`](../sigstore/rules.dfy) | one lemma per normative SPEC rule, `Sig_<section>_<slug>`; ghost |
 | [`sigstore/tests.dfy`](../sigstore/tests.dfy) | nine `{:test}` drivers on real fixture material |
 | [`sigstore/refcrypto.dfy`](../sigstore/refcrypto.dfy) | the reference primitives of the Dafny tests (SHA-256, SHA-384, ECDSA P-256 and P-384 over Dafny's integers), shared with the verifier tests; the ports use the native ones |
-| [`sigstore/fixtures.dfy`](../sigstore/fixtures.dfy) | `RunFixture`: one fixture in, `ok` or `<CODE>: <detail>` out; `conformance/tools/sigstore_run.py` translates it to Python and runs every fixture |
 | [`verifier/core.dfy`](../verifier/core.dfy) | module `Verifier`: the codes, the inputs and the document, the envelope, the provenance layer over `Sigstore.Verify`, the X.509 subset with CRLs and PEM, the SEV-SNP and TDX quote layers, the config profile, policy assembly and validation, the channel keys, and `Verify` with its ghost postcondition `Proves` |
 | [`verifier/rules.dfy`](../verifier/rules.dfy) | one lemma per normative SPEC rule, `Ver_<section>_<slug>`; ghost |
 | [`verifier/tests.dfy`](../verifier/tests.dfy) | nineteen `{:test}` drivers on real and synthetic material, with reference RSASSA-PSS over `sigstore/refcrypto.dfy` |
-| [`verifier/fixtures.dfy`](../verifier/fixtures.dfy) | `RunStage`: one fixture's stage in, the code and the verified facts out; `conformance/tools/verifier_run.py` translates it to Python and runs every fixture |
+| [`shared/native.dfy`](../shared/native.dfy) | module `Native`: the one trait a port implements, extending the three cores' `Crypto` traits; its doc comment is the table of the twelve methods ([surface.md](surface.md) section 3) |
 | [`verifier/fixtures.py`](../verifier/fixtures.py) | materializes the `verifier` fixture family from the v3 stages of tinfoil-conformance and the embedded production roots |
 | [`verifier/config_fixtures.py`](../verifier/config_fixtures.py) | generates the synthetic config-profile fixtures: a Tinfoil key, registry certificates, a TSA, approvals, a runtime manifest and a container build |
 
@@ -292,8 +292,8 @@ below says how the trusted parts are cross-checked.
 ## 4. The loop and the native surface
 
 The loop is EHBP's: it is the core that drives I/O. Sigstore and the
-verifier are functions. Their shims call `Verify` once with a `Crypto`
-object and return. That call is synchronous; in JavaScript it is
+verifier are functions. Their shims call `VerifyJson` once with the port's
+`Native` object ([surface.md](surface.md) section 3) and return. That call is synchronous; in JavaScript it is
 asynchronous, because the asyncify pass of `build/patch-runtime.py` makes
 every member that reaches WebCrypto `async` ([generated.md](generated.md)
 section 2). For EHBP the loop is `Run` in `ehbp/events.dfy`, verified with
@@ -319,7 +319,7 @@ A port supplies three objects, one Dafny trait each
 
 | Trait | Supplies |
 | --- | --- |
-| `Crypto` | five primitives, bytes in and bytes out: `X25519`, `HmacSha256`, `AeadSeal` (AES-256-GCM, empty AAD), `AeadOpen`, `RandomBytes`; the Sigstore trait (`sigstore/core.dfy`) adds `Sha256`, `Sha384`, `VerifyEcdsa`, `VerifyEd25519`, the verifier's (`verifier/core.dfy`) `VerifyRsaPssSha384`, all in the same native crypto file |
+| `Crypto` | five primitives, bytes in and bytes out: `X25519`, `HmacSha256`, `AeadSeal` (AES-256-GCM, empty AAD), `AeadOpen`, `RandomBytes`; the Sigstore trait (`sigstore/core.dfy`) adds `Sha256`, `Sha384`, `VerifyEcdsa`, `VerifyEd25519`, `VerifyEcdsaSha256`, `VerifyEcdsaSha384`, the verifier's (`verifier/core.dfy`) `VerifyRsaPssSha384`; `Native` (`shared/native.dfy`) extends all three and is the one object in the native crypto file |
 | `Http` | one HTTP transaction: `Send` (starts it, returns at once), `ReadHead` (waits for the response head), `Write` (returns once the chunk is accepted), `Read`, `Close`, and `EmitPlaintext` for its caller; the only block that holds native state, and where the concurrency lives: a goroutine, thread, task or unawaited promise pumps the upload to the HTTP client |
 | `Session` | a mutex around one `SessionStore` value: `BeginSession`, `PublishToken`, `ClearToken`; every decision is `SessionApply` |
 
@@ -355,7 +355,7 @@ region of it) rendered by `conformance/tools/gen.py`.
 | protocol | `ports/go/protocol/protocol.go` 11 gen | `ports/python/src/ehbp/protocol.py` 24 gen | `ports/js/src/protocol.ts` 16 gen | `ports/rust/src/protocol.rs` 22 gen | `protocol/Protocol.kt` 9 gen | `Protocol.swift` 65 gen |
 | bundle (the Dafny output as the port sees it) | imports `ports/go/generated/*` | `ports/python/src/ehbp/_gen/__init__.py` 28 (path shim over `ports/python/generated`) | `ports/js/src/bundle.ts` 435, the typed view of `ports/js/generated/ehbp.js`: `bundle` region gen, the runtime's shapes by hand | `ports/rust/generated` as crate `ehbp-core` (`ports/rust/src/lib.rs` 26) | `ports/kotlin/generated` as a `srcDir` | the `ffi` region of `Core.swift` over `ports/rust/ffi/src/lib.rs` 1375 (region gen) |
 | server | `ports/go/identity/identity.go` 182, `ports/go/identity/middleware.go` 62, `ports/go/identity/crypt.go` 65, `ports/go/internal/native/server.go` 154 | – | – | – | – | – |
-| other | `ports/go/sigstore/sigstore.go` 327 and `ports/go/verifier/verifier.go` 290, the Sigstore and verifier shims | `ports/python/src/ehbp/sigstore.py` 176 and `ports/python/src/ehbp/verifier.py` 217, the Sigstore and verifier shims | `ports/js/src/index.ts` 44; `ports/js/src/sigstore.ts` and `ports/js/src/verifier.ts`, the Sigstore and verifier shims | `ports/rust/src/sigstore.rs` 221 and `ports/rust/src/verifier.rs` 193, the Sigstore and verifier shims; `ports/rust/src/stage.rs` 82, the stage runner the C ABI shares | `identity/Identity.kt` 14: the public token type, package-bound; `Sigstore.kt` 143 and `Verifier.kt` 137, the Sigstore and verifier shims | `Sigstore.swift` 48 and `Verifier.swift` 50, the shims over the generated public types |
+| other | `ports/go/sigstore/sigstore.go` and `ports/go/verifier/verifier.go`, the Sigstore and verifier shims | `ports/python/src/ehbp/sigstore.py` and `ports/python/src/ehbp/verifier.py`, the Sigstore and verifier shims | `ports/js/src/index.ts` 44; `ports/js/src/sigstore.ts` and `ports/js/src/verifier.ts`, the Sigstore and verifier shims | `ports/rust/src/sigstore.rs` and `ports/rust/src/verifier.rs`, the Sigstore and verifier shims | `identity/Identity.kt` 14: the public token type, package-bound; `Sigstore.kt` and `Verifier.kt`, the Sigstore and verifier shims | `Sigstore.swift` and `Verifier.swift`, the shims over the generated public outcome types |
 
 What legitimately differs per language, and where it is:
 
@@ -513,7 +513,7 @@ push and pull request. No secrets, no publishing. Every port job needs
 
 | Job | Runs on | Does | Artifact |
 | --- | --- | --- | --- |
-| `verify` | ubuntu, six jobs | dotnet 8 + dafny 4.11.0: `dafny verify --cores 4 --verification-time-limit 120` per group (`shared/kit/*.dfy`; `ehbp/*.dfy`; `sigstore/*.dfy`; `verifier/core.dfy`; `verifier/rules.dfy`; `verifier/tests.dfy verifier/fixtures.dfy`), then `dafny test --no-verify` of the group's test file; six hours each at most | – |
+| `verify` | ubuntu, six jobs | dotnet 8 + dafny 4.11.0: `dafny verify --cores 4 --verification-time-limit 120` per group (`shared/kit/*.dfy`; `ehbp/*.dfy`; `sigstore/*.dfy`; `verifier/core.dfy`; `verifier/rules.dfy`; `verifier/tests.dfy`; `shared/native.dfy`), then `dafny test --no-verify` of the group's test file; six hours each at most | – |
 | `generate` | ubuntu | `build/generate.sh --no-verify`, `build/generate-events.sh --no-verify`, `conformance/tools/gen.py --check` | `generated` |
 | `go` | ubuntu | `go build ./...`, `go vet`, `go test -race ./...`, harness `--adapter go` | `go-module` |
 | `js` | ubuntu | `npm ci`, `npm test`, `npm run build:browser`, harness `--adapter js --adapter js-chromium` | `js-package` |

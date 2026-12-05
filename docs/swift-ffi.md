@@ -11,12 +11,12 @@ generated types and coders (`ffi` region), the hand-written `CoreState` whose
 `run` is the core's `Run` over the three trait objects, the generated `Core`
 enum of op wrappers (`core` region) and the hand-written `CoreHelpers` the
 conformance adapter and the tests reach through `EHBPClient.core` (ports.md
-section 3). The three trait objects are one C callback (below), so Swift
-writes no loop and no dispatch: `Run` calls back for every trait method.
-The Sigstore and verifier cores cross the same way: their input and output
-datatypes are generated Swift types (public, the shims' surface), their
-`Verify` methods are `ehbp_method` over a second callback that is the
-cores' `Crypto` trait (`cryptoCallback` in `Native/Crypto.swift`), and
+section 3). The native object and the Http and Session objects are one C
+callback with one tag table (below), so Swift writes no loop and no
+dispatch: `Run` calls back for every trait method. The Sigstore and verifier
+cores cross the same way: their JSON entry points and the stage runner are
+`ehbp_method` over the same callback with a nil context, their outcome
+datatypes are generated Swift types (public, the shims' surface), and
 `Sigstore.swift` and `Verifier.swift` are the entry points.
 
 ## Functions
@@ -30,11 +30,10 @@ cores' `Crypto` trait (`cryptoCallback` in `Native/Crypto.swift`), and
 | `int32_t ehbp_self_check(callback, ctx, out, out_len)` | `SelfCheck` over the `Crypto` behind `callback` (`ctx` may be NULL: no other method is called): the encoded `seq<string>` of failed checks, empty on pass. |
 | `int32_t ehbp_call(op, in, len, out, out_len)` | One pure core function by op number (`OPS` in `conformance/tools/gen/ffi.py`), encoded arguments in, encoded result out. |
 | `void ehbp_free_buf(buf, len)` | Releases a buffer the core handed out. |
-| `int32_t ehbp_method(op, in, len, callback, ctx, out, out_len)` | One trait-taking method of the Sigstore or verifier core by op number (`METHODS` in `gen/ffi.py`: 0 `Sigstore.Verify(bundle, root, policy, artifact)`, 1 `Verifier.Verify(document, nonce, trust, policy, now)`) over the `Crypto` behind `callback` (the second tag table below; `ctx` may be NULL): the arguments encoded in order, the encoded `Result<Verified, SigFault>` or `Result<Outcome, VerFault>` out. |
+| `int32_t ehbp_method(op, in, len, callback, ctx, out, out_len)` | One trait-taking method of the Sigstore or verifier core by op number (`METHODS` in `gen/ffi.py`: 0 `Sigstore.VerifyJson(bundle, root, policyJson, artifact)`, 1 `Verifier.VerifyJson(document, nonce, trustJson, policyJson, now)`, 2 `Verifier.RunStage(stage, document, nonce, trustJson, policyJson, now)`) over the native object behind `callback` (tags 14 to 20 of the table below; `ctx` may be NULL): the arguments encoded in order (the JSON objects of [surface.md](surface.md) section 3 as bytes), the encoded `Result<Verified, SigFault>`, `Result<Outcome, VerFault>` or `Result<string, VerFault>` out. |
 | `int32_t ehbp_sigstore_load_root(in, len, callback, ctx, root, out, out_len)` | `Sigstore.LoadRoot` over the trusted root bytes: `*root` is the opaque `EhbpRoot` and `out` the byte `0`, or `*root` is NULL and `out` is `1` then the encoded `SigFault`. |
 | `void ehbp_sigstore_root_free(root)` | Releases a root. |
-| `int32_t ehbp_sigstore_verify_with_root(root, in, len, callback, ctx, out, out_len)` | `Sigstore.VerifyWithRoot`: `in` is bytes bundle, `Policy`, `ArtifactInput`; `out` as op 0 of `ehbp_method`. |
-| `int32_t ehbp_verifier_stage(in, len, callback, ctx, out, out_len)` | One conformance stage over the verifier core (`RunStage` of `verifier/fixtures.dfy`, replayed by `ports/rust/src/stage.rs`, which the crate includes): `in` is string stage, bytes document, `Option<bytes>` nonce, string repo, bool project, `seq<string>` registryIds, `Trust`, int now; `out` the encoded `Result<string, VerFault>`, the facts as `name=value;...`. |
+| `int32_t ehbp_sigstore_verify_with_root(root, in, len, callback, ctx, out, out_len)` | `Sigstore.VerifyJsonWithRoot`: `in` is bytes bundle, bytes policyJson, `ArtifactInput`; `out` as op 0 of `ehbp_method`. |
 
 Status: `0` ok, `1` malformed input, `2` unknown op, `-1` the core panicked
 or the callback failed (never unwound into the caller). Every buffer written
@@ -54,10 +53,11 @@ Sigstore and verifier entry points run their core call on a thread with an
 ### The callback (`ehbp_run`)
 
 `int32_t callback(void *ctx, uint8_t method, const uint8_t *in, size_t len, uint8_t **out, size_t *out_len)`,
-`EhbpCallback` in `ehbp.h`. `Bridge` in `lib.rs` implements the three Dafny
-traits over it: every method encodes its arguments in trait declaration order
-with the coders below, calls back, and decodes the result; `ctx` is the Swift
-`Http` of the exchange. The result is written to `out` malloc'd by the
+`EhbpCallback` in `ehbp.h`. `Bridge` in `lib.rs` implements the Native,
+Http and Session traits over it: every method encodes its arguments in
+trait declaration order with the coders below, calls back, and decodes the
+result; `ctx` is the Swift `Http` of the exchange, or NULL from the Sigstore
+and verifier entry points, whose methods (tags 14 to 20) carry no state. The result is written to `out` malloc'd by the
 callback and released by Rust with `free`; a method without a result returns
 an empty buffer. A status other than `0` fails the run (`-1`); a result the
 Rust reader cannot decode is a codec bug and fails it the same way. The Swift
@@ -79,27 +79,19 @@ side is `callback` in `Native/Http.swift`, a `switch` over `Method`, the same ta
 | 11 | `BeginSession` | – | uint64 generation |
 | 12 | `PublishToken` | uint64 generation, bytes exportedSecret, bytes requestEnc | – |
 | 13 | `ClearToken` | uint64 generation | – |
+| 14 | `Sha256` | bytes | bytes |
+| 15 | `Sha384` | bytes | bytes |
+| 16 | `VerifyEcdsa` | bytes spki, bytes digest, bytes sig | bool |
+| 17 | `VerifyEd25519` | bytes spki, bytes msg, bytes sig | bool |
+| 18 | `VerifyEcdsaSha256` | bytes spki, bytes msg, bytes sig | bool |
+| 19 | `VerifyEcdsaSha384` | bytes spki, bytes msg, bytes sig | bool |
+| 20 | `VerifyRsaPssSha384` | bytes spki, bytes msg, bytes sig | bool |
 
-The tags are the traits' methods in declaration order (`ehbp/events.dfy`,
-`Crypto`, `Http`, `Session`); the table is kept by hand on both sides.
-
-### The crypto callback (`ehbp_method`, `ehbp_sigstore_*`, `ehbp_verifier_stage`)
-
-The same `EhbpCallback` shape serves the Sigstore and verifier cores' one
-trait (`sigstore/core.dfy` `Crypto`, extended by `verifier/core.dfy`), in its
-own tag space; `ctx` is unused (NULL: the primitives carry no state). The
-Swift side is `cryptoCallback` in `Native/Crypto.swift`, a `switch` over
-`CryptoMethod`.
-
-| Tag | Method | Arguments | Result |
-| --- | --- | --- | --- |
-| 0 | `Sha256` | bytes | bytes |
-| 1 | `Sha384` | bytes | bytes |
-| 2 | `VerifyEcdsa` | bytes spki, bytes digest, bytes sig | bool |
-| 3 | `VerifyEd25519` | bytes spki, bytes msg, bytes sig | bool |
-| 4 | `VerifyEcdsaSha256` | bytes spki, bytes msg, bytes sig | bool |
-| 5 | `VerifyEcdsaSha384` | bytes spki, bytes msg, bytes sig | bool |
-| 6 | `VerifyRsaPssSha384` | bytes spki, bytes msg, bytes sig | bool |
+The tags are the traits' methods in declaration order: EHBP's `Crypto`,
+`Http` and `Session` (`ehbp/events.dfy`), then the rest of the `Native`
+trait (`shared/native.dfy`: Sigstore's methods, then the verifier's). This
+one table is kept by hand on both sides (`Method` in `Native/Http.swift`,
+`Bridge` in `lib.rs`).
 
 ## Encoding
 
@@ -162,8 +154,8 @@ function, its module, its argument types and its result type; the Rust `call`
 table is rendered from it (arguments decoded in order, the result encoded).
 The Swift `Core` wrappers in `Core.swift` are rendered by `gen.py core`
 (one per op of `OPS`, and one per method of `METHODS` over `ehbp_method` and
-`cryptoCallback`: `Core.sigstoreVerify`, `Core.verifierVerify`) over the
-generated coders.
+`callback`: `Core.sigstoreVerifyJson`, `Core.verifierVerifyJson`,
+`Core.verifierRunStage`) over the generated coders.
 
 The generated Rust test round-trips every constructor of every type the ABI
 crosses (its sample list is rendered from the same parse, so a new constructor

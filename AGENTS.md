@@ -13,6 +13,7 @@ Read [`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md) first. It is the reading order
 | `sigstore/` | the Sigstore specification and its verified core |
 | `verifier/` | the attestation verification specification; its core comes later |
 | `build/` | the scripts that translate the cores and patch the runtimes |
+| `shared/native.dfy` | the one trait every port implements (docs/surface.md section 3) |
 | `ports/<lang>/` | one port per language: go, python, js, rust, kotlin, swift |
 | `ports/<lang>/generated/` | the Dafny output, gitignored; CI generates it |
 | `conformance/` | the adapters, the harness, the fixtures (`vectors/`), the generators and the gate (`tools/`) |
@@ -35,8 +36,8 @@ Spellings live in `conformance/tools/gen/profiles/<lang>.py`, templates in `conf
 Keep every one green after a change. CI runs them (`.github/workflows/ci.yml`).
 
 ```
-dafny verify --verification-time-limit 120 shared/kit/*.dfy ehbp/*.dfy sigstore/*.dfy
-dafny test ehbp/tests.dfy && dafny test shared/kit/tests.dfy && dafny test sigstore/tests.dfy
+dafny verify --verification-time-limit 120 shared/kit/*.dfy ehbp/*.dfy sigstore/*.dfy verifier/*.dfy shared/native.dfy
+dafny test ehbp/tests.dfy && dafny test shared/kit/tests.dfy && dafny test sigstore/tests.dfy && dafny test verifier/tests.dfy
 ./build/generate.sh --no-verify && ./build/generate-events.sh --no-verify
 python3 conformance/tools/check.py              # layout, bindings, budgets, actions, operations, api, generated, docs, rules, dead
 python3 conformance/tools/fixture_check.py      # the fixture program on two backends against the committed vectors

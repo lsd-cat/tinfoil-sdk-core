@@ -29,9 +29,10 @@ Start with [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). The same material is a si
 Everything a port writes by hand sits in `ports/<lang>/native/` plus one shim
 per core. The native files bind the three things a core cannot do itself:
 crypto, HTTP and the session store; the HTTP object also makes the one call
-into `Run`, the core's own loop. The core decides; the residue performs calls. Each crypto file
-carries a table of its methods and the core that uses them
-([docs/ports.md](docs/ports.md) section 1). The entry points of the three
+into `Run`, the core's own loop. The core decides; the residue performs calls. The crypto file
+is one object of the `Native` trait (`shared/native.dfy`) handed to every
+core, and the Sigstore and verifier shims hand the cores JSON: the calling
+conventions are [docs/surface.md](docs/surface.md) section 3. The entry points of the three
 cores, spelled per language, are one table in [docs/surface.md](docs/surface.md)
 section 4. [docs/benchmarks.md](docs/benchmarks.md) measures each port against
 the hand-written SDK it replaces; CI refreshes the port numbers on every run.
@@ -72,7 +73,7 @@ core (Swift links the Rust bundle).
 ## Verify
 
 ```sh
-dafny verify --verification-time-limit 120 shared/kit/*.dfy ehbp/*.dfy sigstore/*.dfy verifier/*.dfy
+dafny verify --verification-time-limit 120 shared/kit/*.dfy ehbp/*.dfy sigstore/*.dfy verifier/*.dfy shared/native.dfy
 python3 conformance/tools/check.py
 ```
 

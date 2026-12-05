@@ -246,9 +246,10 @@ cases of tinfoil-conformance and the 78 synthetic config-profile cases of
 `conformance/schema/verifier-fixture.schema.json`; `conformance/tools/verifier_run.py`
 runs them through the Dafny core translated to Python. Under the harness each
 case is one `verifier_stage` operation: the stage, the exact document, the
-nonce, the pin and its kind, the registry ids, the clock (`NEEDS_CLOCK_NOW`
-when the case pins none) and the trust anchors inlined (each AMD chain as
-one PEM, ASK then ARK; the Tinfoil key sets as base64 SPKI DER).
+nonce, the clock (`NEEDS_CLOCK_NOW` when the case pins none), the trust
+anchors inlined (`trust`, `verifier/SPEC.md` 3.9.2) and the policy of 3.9.1
+(the pin under its kind, the registry ids); every adapter hands the two
+objects to the core's `RunStage` as JSON.
 The expectation is the pinned code and nested Sigstore cause, else the layer
 of the tinfoil code, and on acceptance the pinned facts, which the adapter
 reports as the UTF-8 hex of `verifierStage`'s `name=value;...` text.
