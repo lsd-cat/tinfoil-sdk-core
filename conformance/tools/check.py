@@ -226,7 +226,7 @@ def generated() -> bool:
     return ok
 
 
-DOCS = ["WALKTHROUGH.md", "core.md", "ports.md", "surface.md", "generated.md", "swift-ffi.md", "conformance.md", "errors.md", "sigstore.md", "verifier.md", "benchmarks.md"]
+DOCS = ["WALKTHROUGH.md", "core.md", "ports.md", "surface.md", "generated.md", "swift-ffi.md", "conformance.md", "errors.md", "sigstore.md", "verifier.md", "benchmarks.md", "constructs.md"]
 BASES = ["", "conformance/tools", "conformance", "docs", "build", "shared", "ehbp", "sigstore", "verifier", "ports"]
 EXT = re.compile(r"\.(dfy|py|go|rs|swift|kt|ts|j2|sh|yml|md|json|js|mjs|h|toml)$")
 SKIP = {"ports/swift/EHBPCore.xcframework", "ports/js/dist", "conformance/.venv/bin/python", "application/problem+json"}
@@ -373,8 +373,46 @@ def bench() -> bool:
     return ok
 
 
+# The hot-path style of docs/constructs.md, as a gauge: what the compiled declarations of the kit and the cores
+# still do per step. Warnings only; counts per file.
+HOT = {"concat in a loop (`+ [`)": r"\+ \[", "slice in a loop (`[i..`)": r"\[[^\]\[]*\.\.[^\]]*\]"}
+
+
+def hot_spots(text: str) -> dict[str, int]:
+    """The style warnings of one compiled declaration's text; the ghost lines (invariants, asserts) do not count."""
+    out: dict[str, int] = {}
+    text = "\n".join(l for l in text.split("\n") if not l.lstrip().startswith(("invariant", "assert", "ghost", "decreases", "calc", "modifies")))
+    for m in re.finditer(r"\bwhile\b", text):
+        body = text[text.index("{", m.end()):]  # the loop body, to its closing brace
+        depth, end = 0, 0
+        for end, ch in enumerate(body):
+            depth += (ch == "{") - (ch == "}")
+            if depth == 0:
+                break
+        for name, pattern in HOT.items():
+            out[name] = out.get(name, 0) + len(re.findall(pattern, body[:end]))
+    if "by method" in text:
+        body = text[text.index("by method"):]
+        out["seq comprehension in a by-method body"] = out.get("seq comprehension in a by-method body", 0) + body.count("seq(|")
+        unbounded = set(re.findall(r"(\w+): (?:nat|int)\b", body))
+        out["int or nat loop index in a by-method body"] = out.get("int or nat loop index in a by-method body", 0) + sum(1 for i in re.findall(r"while (\w+)", body) if i in unbounded)
+    return {k: v for k, v in out.items() if v}
+
+
+def constructs() -> bool:
+    from gen import prune
+    for rel in prune.OURS:
+        counts: dict[str, int] = {}
+        for d in prune.parse(ROOT / rel, rel, {}):
+            if d.compiled and d.kind in ("function", "predicate", "method"):
+                for k, v in hot_spots(d.text).items():
+                    counts[k] = counts.get(k, 0) + v
+        report("constructs", rel, [], "warning: " + ", ".join(f"{v} {k}" for k, v in sorted(counts.items())) + "; " if counts else "")
+    return True
+
+
 CHECKS = {"layout": layout, "bindings": bindings, "budgets": budgets, "actions": actions, "operations": operations,
-          "api": api, "generated": generated, "docs": docs, "rules": rules, "dead": dead, "bench": bench}
+          "api": api, "generated": generated, "docs": docs, "rules": rules, "dead": dead, "bench": bench, "constructs": constructs}
 
 
 def main(argv: list[str]) -> int:
