@@ -72,6 +72,8 @@ module Kit.Jcs {
       var x := a[k];
       ghost var sorted := a[..k];
       var j := k;
+      assert sorted[..k] == sorted && a[k + 1..k + 1] == [];
+      assert a[k + 1..] == a[k..][1..] && ms[k + 1..] == ms[k..][1..];
       while j > 0 && Less(x.0, a[j - 1].0)
         invariant 0 <= j <= k && a[..j] == sorted[..j] && a[k + 1..] == ms[k + 1..]
         invariant Insert(x, sorted) == Insert(x, a[..j]) + a[j + 1..k + 1]
@@ -125,7 +127,7 @@ module Kit.Jcs {
   }
 
   /** Concat distributes over a split of its input. */
-  lemma ConcatSplit(x: seq<string>, k: nat)
+  lemma {:isolate_assertions} ConcatSplit(x: seq<string>, k: nat)
     requires k <= |x|
     ensures Concat(x) == Concat(x[..k]) + Concat(x[k..])
     decreases |x|

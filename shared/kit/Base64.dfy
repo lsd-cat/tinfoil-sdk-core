@@ -189,15 +189,18 @@ module Kit.Base64 {
     {
       var w, x, y, z := Val(s[i]), Val(s[i + 1]), Val(s[i + 2]), Val(s[i + 3]);
       if w == 64 || x == 64 || y == 64 || z == 64 {
-        assert exists k :: i as nat <= k < i as nat + 4 && !IsBase64Char(s[k]);
-        assert !IsBody(s) && !IsBody(s[..n - 4]);
+        ghost var k: nat := if w == 64 then i as nat else if x == 64 then i as nat + 1 else if y == 64 then i as nat + 2 else i as nat + 3;
+        assert !IsBase64Char(s[k]) && k < n - 4;
+        NotBody(s, n, k);
+        NotBody(s, n - 4, k);
+        assert s[..n] == s;
         return None;
       }
-      ghost var t := s[i .. i + 4];
-      DecodeBodyAppend(s[..i], t);
-      assert s[..i] + t == s[..i + 4];
+      DecodeBodyStep(s, i as nat, s[i], s[i + 1], s[i + 2], s[i + 3]);
+      ghost var block := DecodeBlock([s[i], s[i + 1], s[i + 2], s[i + 3]]);
+      assert block == [w * 4 + x / 16, x % 16 * 16 + y / 4, y % 4 * 64 + z];
       out[j], out[j + 1], out[j + 2] := w * 4 + x / 16, x % 16 * 16 + y / 4, y % 4 * 64 + z;
-      assert out[..j + 3] == out[..j] + DecodeBlock(t);
+      assert out[..j + 3] == out[..j] + [out[j], out[j + 1], out[j + 2]] == out[..j] + block;
       i, j := i + 4, j + 3;
     }
     ghost var last := s[i..];
@@ -273,6 +276,26 @@ module Kit.Base64 {
       assert (x + y)[3..] == x[3..] + y;
       EncodeBodyAppend(x[3..], y);
     }
+  }
+
+  /** Proof helper for DecodeStrict: a character outside the alphabet at k rules out a body of any length past k. */
+  lemma NotBody(s: string, n: nat, k: nat)
+    requires k < n <= |s| && !IsBase64Char(s[k])
+    ensures !IsBody(s[..n])
+  {
+    assert s[..n][k] == s[k];
+  }
+
+  /** Proof helper for DecodeStrict: four more digits extend the body by one block. */
+  lemma DecodeBodyStep(s: string, i: nat, a: char, b: char, c: char, d: char)
+    requires i + 4 <= |s| && IsBody(s[..i]) && s[i] == a && s[i + 1] == b && s[i + 2] == c && s[i + 3] == d
+    requires IsBase64Char(a) && IsBase64Char(b) && IsBase64Char(c) && IsBase64Char(d)
+    ensures IsBody(s[..i + 4]) && DecodeBody(s[..i + 4]) == DecodeBody(s[..i]) + DecodeBlock([a, b, c, d])
+  {
+    var t := [a, b, c, d];
+    DecodeBodyAppend(s[..i], t);
+    assert s[..i] + t == s[..i + 4];
+    assert t[..4] == t && t[4..] == [];
   }
 
   /** DecodeBody distributes over concatenation at a block boundary. */

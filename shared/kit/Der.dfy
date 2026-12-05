@@ -364,7 +364,7 @@ module Kit.Der {
 
   /** The decimal text of n; compiled as two loops, one counting the digits and one writing them into an array
       from the right, proved equal to the recursive form (2^32 digits or more take it). */
-  function NatString(n: nat): string
+  function {:isolate_assertions} NatString(n: nat): string
     decreases n
   {
     (if n >= 10 then NatString(n / 10) else "") + [('0' as int + n % 10) as char]
