@@ -178,7 +178,8 @@ Apple target rustup has installed (macOS always; arm64 and x86_64 are lipo'd
 when both are present; iOS device and simulator slices only if their targets
 are installed; it never installs one), assembles the xcframework by hand (no
 Xcode needed: an `Info.plist` and one `libehbp_ffi.a` plus `Headers/ehbp.h`
-and a module map per slice) and writes it to `ports/swift/EHBPCore.xcframework`,
+and a module map per slice; `strip -S -x` on each slice drops the debug info and
+local symbols, the app's link strips the rest) and writes it to `ports/swift/EHBPCore.xcframework`,
 which `ports/swift/.gitignore` keeps out of the tree. `Package.swift` declares it as the
 `EHBPCore` binary target the `EHBP` target depends on, by local path; the
 conformance harness runs the script before building the Swift adapter.

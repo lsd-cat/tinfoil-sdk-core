@@ -33,6 +33,8 @@ slice() {
   name="$platform-$(echo $archs | tr ' ' '_')${variant:+-$variant}"
   dir="$OUT/$name"; mkdir -p "$dir/Headers"
   lipo -create $libs -output "$dir/libehbp_ffi.a"
+  # Debug info and local symbols are dead weight in a static library the app links; the app strips its own binary.
+  strip -S -x "$dir/libehbp_ffi.a"
   cp "$CRATE/include/ehbp.h" "$dir/Headers/"
   printf 'module EHBPCore {\n    header "ehbp.h"\n    export *\n}\n' > "$dir/Headers/module.modulemap"
   archlist=""; for a in $archs; do archlist="$archlist<string>$a</string>"; done
