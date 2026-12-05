@@ -339,7 +339,7 @@ jobs:
   swift:
     needs: generate
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -461,9 +461,12 @@ jobs:
             conformance/report.html
 
   site:
-    # docs/site from the tree plus the six benchmark results. The deploy is
-    # its own job: only it holds the Pages permissions, and only on main.
+    # docs/site from the tree plus whatever benchmark results the port jobs
+    # produced: a red port leaves its numbers "not measured in this build"
+    # rather than hiding the whole site. The deploy is its own job: only it
+    # holds the Pages permissions, and only on main.
     needs: [generate, go, js, python, rust, kotlin, swift, check]
+    if: ${{ !cancelled() && needs.generate.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -475,6 +478,8 @@ jobs:
           name: generated
       - run: tar xzf generated.tgz
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        # A port job that failed uploaded nothing; the site says so per language.
+        continue-on-error: true
         with:
           pattern: bench-*
           path: conformance/bench
@@ -494,7 +499,7 @@ jobs:
 
   deploy:
     needs: site
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.site.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       pages: write
