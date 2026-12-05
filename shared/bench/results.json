@@ -1,0 +1,912 @@
+{
+ "go": {
+  "stock": {
+   "seqRead": {
+    "ns": 5.266,
+    "n": 1000000,
+    "reps": 8,
+    "checksum": 78999025
+   },
+   "arrayRead": {
+    "ns": 1.847,
+    "n": 1000000,
+    "reps": 5000,
+    "checksum": 78999025
+   },
+   "seqToArrayRoundTrip": {
+    "ns": 22.759,
+    "n": 1000000,
+    "reps": 9,
+    "checksum": 1000061
+   },
+   "stringCompare": {
+    "ns": 146.478,
+    "n": 1000000,
+    "reps": 15,
+    "checksum": 100000
+   },
+   "stringMember": {
+    "ns": 2241.436,
+    "n": 1000000,
+    "reps": 2,
+    "checksum": 100000
+   },
+   "bytesCompare": {
+    "ns": 187.77,
+    "n": 1000000,
+    "reps": 8,
+    "checksum": 100000
+   },
+   "concatPerStep": {
+    "ns": 310.017,
+    "n": 1000000,
+    "reps": 2,
+    "checksum": 1000061
+   },
+   "arrayBuild": {
+    "ns": 12.668,
+    "n": 1000000,
+    "reps": 51,
+    "checksum": 1000015
+   },
+   "sliceLoop": {
+    "ns": 50.803,
+    "n": 1000000,
+    "reps": 11,
+    "checksum": 78998865
+   },
+   "comprehension": {
+    "ns": 40.867,
+    "n": 1000000,
+    "reps": 15,
+    "checksum": 1000061
+   },
+   "uintLoop": {
+    "ns": 0.648,
+    "n": 1000000,
+    "reps": 121,
+    "checksum": 2999997
+   },
+   "intLoop": {
+    "ns": 132.028,
+    "n": 1000000,
+    "reps": 5,
+    "checksum": 2999997
+   },
+   "recursion": {
+    "ns": 185.308,
+    "n": 1000000,
+    "reps": 26,
+    "checksum": 789125
+   },
+   "loop": {
+    "ns": 4.197,
+    "n": 1000000,
+    "reps": 162,
+    "checksum": 789125
+   },
+   "optionPerStep": {
+    "ns": 6.609,
+    "n": 1000000,
+    "reps": 5000,
+    "checksum": 39915282
+   },
+   "datatypeMatch": {
+    "ns": 9.816,
+    "n": 1000000,
+    "reps": 459,
+    "checksum": 78999025
+   },
+   "utf8Decode": {
+    "ns": 50.521,
+    "n": 1000000,
+    "reps": 11,
+    "checksum": 1000000
+   },
+   "base64Decode": {
+    "ns": 15.78,
+    "n": 1000000,
+    "reps": 13,
+    "checksum": 750000
+   }
+  },
+  "patched": {
+   "seqRead": {
+    "ns": 4.063,
+    "n": 1000000,
+    "reps": 5000,
+    "checksum": 78999025
+   },
+   "arrayRead": {
+    "ns": 2.024,
+    "n": 1000000,
+    "reps": 112,
+    "checksum": 78999025
+   },
+   "seqToArrayRoundTrip": {
+    "ns": 16.536,
+    "n": 1000000,
+    "reps": 5000,
+    "checksum": 1000061
+   },
+   "stringCompare": {
+    "ns": 179.447,
+    "n": 1000000,
+    "reps": 16,
+    "checksum": 100000
+   },
+   "stringMember": {
+    "ns": 2301.785,
+    "n": 1000000,
+    "reps": 3,
+    "checksum": 100000
+   },
+   "bytesCompare": {
+    "ns": 176.828,
+    "n": 1000000,
+    "reps": 28,
+    "checksum": 100000
+   },
+   "concatPerStep": {
+    "ns": 349.402,
+    "n": 1000000,
+    "reps": 2,
+    "checksum": 1000061
+   },
+   "arrayBuild": {
+    "ns": 9.955,
+    "n": 1000000,
+    "reps": 25,
+    "checksum": 1000015
+   },
+   "sliceLoop": {
+    "ns": 46.206,
+    "n": 1000000,
+    "reps": 24,
+    "checksum": 78998865
+   },
+   "comprehension": {
+    "ns": 45.132,
+    "n": 1000000,
+    "reps": 10,
+    "checksum": 1000061
+   },
+   "uintLoop": {
+    "ns": 0.688,
+    "n": 1000000,
+    "reps": 5000,
+    "checksum": 2999997
+   },
+   "intLoop": {
+    "ns": 140.842,
+    "n": 1000000,
+    "reps": 4,
+    "checksum": 2999997
+   },
+   "recursion": {
+    "ns": 131.635,
+    "n": 1000000,
+    "reps": 29,
+    "checksum": 789125
+   },
+   "loop": {
+    "ns": 4.262,
+    "n": 1000000,
+    "reps": 5000,
+    "checksum": 789125
+   },
+   "optionPerStep": {
+    "ns": 6.771,
+    "n": 1000000,
+    "reps": 35,
+    "checksum": 39915282
+   },
+   "datatypeMatch": {
+    "ns": 9.663,
+    "n": 1000000,
+    "reps": 55,
+    "checksum": 78999025
+   },
+   "utf8Decode": {
+    "ns": 49.005,
+    "n": 1000000,
+    "reps": 13,
+    "checksum": 1000000
+   },
+   "base64Decode": {
+    "ns": 12.92,
+    "n": 1000000,
+    "reps": 5000,
+    "checksum": 750000
+   }
+  }
+ },
+ "js": {
+  "stock": {
+   "seqRead": {
+    "ns": 122.266,
+    "n": 100000,
+    "reps": 23,
+    "checksum": 7898950,
+    "note": "RangeError: Maximum call stack size exceeded at n=1,000,000"
+   },
+   "arrayRead": {
+    "ns": 111.768,
+    "n": 100000,
+    "reps": 28,
+    "checksum": 7898950,
+    "note": "RangeError: Maximum call stack size exceeded at n=1,000,000"
+   },
+   "seqToArrayRoundTrip": {
+    "ns": 51.103,
+    "n": 100000,
+    "reps": 1174,
+    "checksum": 100091,
+    "note": "RangeError: Maximum call stack size exceeded at n=1,000,000"
+   },
+   "stringCompare": {
+    "ns": 647.726,
+    "n": 100000,
+    "reps": 7,
+    "checksum": 100000,
+    "note": "RangeError: Maximum call stack size exceeded at n=1,000,000"
+   },
+   "stringMember": {
+    "ns": 5924.999,
+    "n": 100000,
+    "reps": 1,
+    "checksum": 100000,
+    "note": "RangeError: Maximum call stack size exceeded at n=1,000,000"
+   },
+   "bytesCompare": {
+    "ns": 272.492,
+    "n": 100000,
+    "reps": 15,
+    "checksum": 100000,
+    "note": "RangeError: Maximum call stack size exceeded at n=1,000,000"
+   },
+   "concatPerStep": {
+    "ns": 276581.03,
+    "n": 10000,
+    "reps": 1,
+    "checksum": 10056,
+    "note": "RangeError: Maximum call stack size exceeded at n=1,000,000"
+   },
+   "arrayBuild": {
+    "ns": 54.264,
+    "n": 100000,
+    "reps": 42,
+    "checksum": 100101,
+    "note": "RangeError: Maximum call stack size exceeded at n=1,000,000"
+   },
+   "sliceLoop": {
+    "ns": 956.666,
+    "n": 100000,
+    "reps": 6,
+    "checksum": 7898760,
+    "note": "RangeError: Maximum call stack size exceeded at n=1,000,000"
+   },
+   "comprehension": {
+    "ns": 238.86,
+    "n": 100000,
+    "reps": 15,
+    "checksum": 100091,
+    "note": "RangeError: Maximum call stack size exceeded at n=1,000,000"
+   },
+   "uintLoop": {
+    "ns": 2.453,
+    "n": 100000,
+    "reps": 46,
+    "checksum": 299995,
+    "note": "RangeError: Maximum call stack size exceeded at n=1,000,000"
+   },
+   "intLoop": {
+    "ns": 1414.916,
+    "n": 100000,
+    "reps": 4,
+    "checksum": 299995,
+    "note": "RangeError: Maximum call stack size exceeded at n=1,000,000"
+   },
+   "recursion": {
+    "ns": 433.097,
+    "n": 100000,
+    "reps": 111,
+    "checksum": 789125,
+    "note": "RangeError: Maximum call stack size exceeded at n=1,000,000"
+   },
+   "loop": {
+    "ns": 114.836,
+    "n": 100000,
+    "reps": 92,
+    "checksum": 789125,
+    "note": "RangeError: Maximum call stack size exceeded at n=1,000,000"
+   },
+   "optionPerStep": {
+    "ns": 67.458,
+    "n": 100000,
+    "reps": 33,
+    "checksum": 3991014,
+    "note": "RangeError: Maximum call stack size exceeded at n=1,000,000"
+   },
+   "datatypeMatch": {
+    "ns": 113.914,
+    "n": 100000,
+    "reps": 55,
+    "checksum": 7898950,
+    "note": "RangeError: Maximum call stack size exceeded at n=1,000,000"
+   },
+   "utf8Decode": {
+    "ns": 193.308,
+    "n": 100000,
+    "reps": 22,
+    "checksum": 100000,
+    "note": "RangeError: Maximum call stack size exceeded at n=1,000,000"
+   },
+   "base64Decode": {
+    "ns": 40.891,
+    "n": 100000,
+    "reps": 57,
+    "checksum": 75000,
+    "note": "RangeError: Maximum call stack size exceeded at n=1,000,000"
+   }
+  },
+  "patched": {
+   "seqRead": {
+    "ns": 5.971,
+    "n": 1000000,
+    "reps": 34,
+    "checksum": 78999025
+   },
+   "arrayRead": {
+    "ns": 7.296,
+    "n": 1000000,
+    "reps": 45,
+    "checksum": 78999025
+   },
+   "seqToArrayRoundTrip": {
+    "ns": 64.631,
+    "n": 1000000,
+    "reps": 11,
+    "checksum": 1000061
+   },
+   "stringCompare": {
+    "ns": 388.255,
+    "n": 1000000,
+    "reps": 12,
+    "checksum": 100000
+   },
+   "stringMember": {
+    "ns": 6147.81,
+    "n": 1000000,
+    "reps": 1,
+    "checksum": 100000
+   },
+   "bytesCompare": {
+    "ns": 192.562,
+    "n": 1000000,
+    "reps": 17,
+    "checksum": 100000
+   },
+   "concatPerStep": {
+    "ns": 222615.818,
+    "n": 100000,
+    "reps": 1,
+    "checksum": 100091,
+    "note": "timeout 120s at n=1,000,000"
+   },
+   "arrayBuild": {
+    "ns": 69.276,
+    "n": 1000000,
+    "reps": 8,
+    "checksum": 1000015
+   },
+   "sliceLoop": {
+    "ns": 81.361,
+    "n": 1000000,
+    "reps": 4,
+    "checksum": 78998865
+   },
+   "comprehension": {
+    "ns": 98.209,
+    "n": 1000000,
+    "reps": 6,
+    "checksum": 1000061
+   },
+   "uintLoop": {
+    "ns": 1.738,
+    "n": 1000000,
+    "reps": 108,
+    "checksum": 2999997
+   },
+   "intLoop": {
+    "ns": 29.787,
+    "n": 1000000,
+    "reps": 19,
+    "checksum": 2999997
+   },
+   "recursion": {
+    "ns": 97.378,
+    "n": 1000000,
+    "reps": 41,
+    "checksum": 789125
+   },
+   "loop": {
+    "ns": 14.445,
+    "n": 1000000,
+    "reps": 176,
+    "checksum": 789125
+   },
+   "optionPerStep": {
+    "ns": 8.311,
+    "n": 1000000,
+    "reps": 25,
+    "checksum": 39915282
+   },
+   "datatypeMatch": {
+    "ns": 19.835,
+    "n": 1000000,
+    "reps": 114,
+    "checksum": 78999025
+   },
+   "utf8Decode": {
+    "ns": 143.883,
+    "n": 1000000,
+    "reps": 4,
+    "checksum": 1000000
+   },
+   "base64Decode": {
+    "ns": 55.891,
+    "n": 1000000,
+    "reps": 6,
+    "checksum": 750000
+   }
+  }
+ },
+ "py": {
+  "stock": {
+   "seqRead": {
+    "ns": 146.157,
+    "n": 1000000,
+    "reps": 6,
+    "checksum": 78999025
+   },
+   "arrayRead": {
+    "ns": 152.442,
+    "n": 1000000,
+    "reps": 4,
+    "checksum": 78999025
+   },
+   "seqToArrayRoundTrip": {
+    "ns": 358.494,
+    "n": 1000000,
+    "reps": 2,
+    "checksum": 1000061
+   },
+   "stringCompare": {
+    "ns": 551.851,
+    "n": 1000000,
+    "reps": 18,
+    "checksum": 100000
+   },
+   "stringMember": {
+    "ns": 13880.307,
+    "n": 1000000,
+    "reps": 1,
+    "checksum": 100000
+   },
+   "bytesCompare": {
+    "ns": 237.026,
+    "n": 1000000,
+    "reps": 13,
+    "checksum": 100000
+   },
+   "concatPerStep": {
+    "ns": 1599.844,
+    "n": 1000000,
+    "reps": 1,
+    "checksum": 1000061
+   },
+   "arrayBuild": {
+    "ns": 226.849,
+    "n": 1000000,
+    "reps": 2,
+    "checksum": 1000015
+   },
+   "sliceLoop": {
+    "ns": 1206.563,
+    "n": 1000000,
+    "reps": 1,
+    "checksum": 78998865
+   },
+   "comprehension": {
+    "ns": 136.209,
+    "n": 1000000,
+    "reps": 4,
+    "checksum": 1000061
+   },
+   "uintLoop": {
+    "ns": 75.442,
+    "n": 1000000,
+    "reps": 7,
+    "checksum": 2999997
+   },
+   "intLoop": {
+    "ns": 78.107,
+    "n": 1000000,
+    "reps": 7,
+    "checksum": 2999997
+   },
+   "recursion": {
+    "ns": 4935.197,
+    "n": 1000000,
+    "reps": 4,
+    "checksum": 789125
+   },
+   "loop": {
+    "ns": 197.443,
+    "n": 1000000,
+    "reps": 25,
+    "checksum": 789125
+   },
+   "optionPerStep": {
+    "ns": 1574.415,
+    "n": 1000000,
+    "reps": 1,
+    "checksum": 39915282
+   },
+   "datatypeMatch": {
+    "ns": 2024.451,
+    "n": 1000000,
+    "reps": 1,
+    "checksum": 78999025
+   },
+   "utf8Decode": {
+    "ns": 972.326,
+    "n": 1000000,
+    "reps": 1,
+    "checksum": 1000000
+   },
+   "base64Decode": {
+    "ns": 513.548,
+    "n": 1000000,
+    "reps": 1,
+    "checksum": 750000
+   }
+  },
+  "patched": {
+   "seqRead": {
+    "ns": 172.323,
+    "n": 1000000,
+    "reps": 4,
+    "checksum": 78999025
+   },
+   "arrayRead": {
+    "ns": 148.31,
+    "n": 1000000,
+    "reps": 4,
+    "checksum": 78999025
+   },
+   "seqToArrayRoundTrip": {
+    "ns": 382.116,
+    "n": 1000000,
+    "reps": 2,
+    "checksum": 1000061
+   },
+   "stringCompare": {
+    "ns": 574.867,
+    "n": 1000000,
+    "reps": 9,
+    "checksum": 100000
+   },
+   "stringMember": {
+    "ns": 14994.996,
+    "n": 1000000,
+    "reps": 1,
+    "checksum": 100000
+   },
+   "bytesCompare": {
+    "ns": 240.968,
+    "n": 1000000,
+    "reps": 29,
+    "checksum": 100000
+   },
+   "concatPerStep": {
+    "ns": 1774.077,
+    "n": 1000000,
+    "reps": 1,
+    "checksum": 1000061
+   },
+   "arrayBuild": {
+    "ns": 215.921,
+    "n": 1000000,
+    "reps": 3,
+    "checksum": 1000015
+   },
+   "sliceLoop": {
+    "ns": 788.958,
+    "n": 1000000,
+    "reps": 1,
+    "checksum": 78998865
+   },
+   "comprehension": {
+    "ns": 169.307,
+    "n": 1000000,
+    "reps": 4,
+    "checksum": 1000061
+   },
+   "uintLoop": {
+    "ns": 76.07,
+    "n": 1000000,
+    "reps": 7,
+    "checksum": 2999997
+   },
+   "intLoop": {
+    "ns": 82.233,
+    "n": 1000000,
+    "reps": 5,
+    "checksum": 2999997
+   },
+   "recursion": {
+    "ns": 7230.772,
+    "n": 1000000,
+    "reps": 3,
+    "checksum": 789125
+   },
+   "loop": {
+    "ns": 245.14,
+    "n": 1000000,
+    "reps": 10,
+    "checksum": 789125
+   },
+   "optionPerStep": {
+    "ns": 1602.242,
+    "n": 1000000,
+    "reps": 1,
+    "checksum": 39915282
+   },
+   "datatypeMatch": {
+    "ns": 2039.957,
+    "n": 1000000,
+    "reps": 1,
+    "checksum": 78999025
+   },
+   "utf8Decode": {
+    "ns": 1026.735,
+    "n": 1000000,
+    "reps": 1,
+    "checksum": 1000000
+   },
+   "base64Decode": {
+    "ns": 499.4,
+    "n": 1000000,
+    "reps": 1,
+    "checksum": 750000
+   }
+  }
+ },
+ "rs": {
+  "stock": {
+   "seqRead": {
+    "ns": 10.311,
+    "n": 1000000,
+    "reps": 50,
+    "checksum": 78999025
+   },
+   "arrayRead": {
+    "ns": 0.128,
+    "n": 1000000,
+    "reps": 330,
+    "checksum": 78999025
+   },
+   "seqToArrayRoundTrip": {
+    "ns": 22.946,
+    "n": 1000000,
+    "reps": 17,
+    "checksum": 1000061
+   },
+   "stringCompare": {
+    "ns": 211.329,
+    "n": 1000000,
+    "reps": 26,
+    "checksum": 100000
+   },
+   "stringMember": {
+    "ns": 807.846,
+    "n": 1000000,
+    "reps": 7,
+    "checksum": 100000
+   },
+   "bytesCompare": {
+    "ns": 211.038,
+    "n": 1000000,
+    "reps": 27,
+    "checksum": 100000
+   },
+   "concatPerStep": {
+    "ns": 193.216,
+    "n": 10000,
+    "reps": 154,
+    "checksum": 10056,
+    "note": "fatal runtime error: stack overflow, aborting at n=1,000,000"
+   },
+   "arrayBuild": {
+    "ns": 3.268,
+    "n": 1000000,
+    "reps": 129,
+    "checksum": 1000015
+   },
+   "sliceLoop": {
+    "ns": 47.063,
+    "n": 1000000,
+    "reps": 12,
+    "checksum": 78998865
+   },
+   "comprehension": {
+    "ns": 30.741,
+    "n": 1000000,
+    "reps": 16,
+    "checksum": 1000061
+   },
+   "uintLoop": {
+    "ns": 0.238,
+    "n": 1000000,
+    "reps": 68,
+    "checksum": 2999997
+   },
+   "intLoop": {
+    "ns": 71.846,
+    "n": 1000000,
+    "reps": 8,
+    "checksum": 2999997
+   },
+   "recursion": {
+    "ns": 78.515,
+    "n": 1000000,
+    "reps": 474,
+    "checksum": 789125
+   },
+   "loop": {
+    "ns": 10.774,
+    "n": 1000000,
+    "reps": 5000,
+    "checksum": 789125
+   },
+   "optionPerStep": {
+    "ns": 26.126,
+    "n": 1000000,
+    "reps": 15,
+    "checksum": 39915282
+   },
+   "datatypeMatch": {
+    "ns": 32.99,
+    "n": 1000000,
+    "reps": 15,
+    "checksum": 78999025
+   },
+   "utf8Decode": {
+    "ns": 55.158,
+    "n": 1000000,
+    "reps": 10,
+    "checksum": 1000000
+   },
+   "base64Decode": {
+    "ns": 102.716,
+    "n": 1000000,
+    "reps": 5,
+    "checksum": 750000
+   }
+  }
+ },
+ "java": {
+  "stock": {
+   "seqRead": {
+    "ns": 0.705,
+    "n": 1000000,
+    "reps": 31,
+    "checksum": 78999025
+   },
+   "arrayRead": {
+    "ns": 0.241,
+    "n": 1000000,
+    "reps": 5000,
+    "checksum": 78999025
+   },
+   "seqToArrayRoundTrip": {
+    "ns": 1.491,
+    "n": 1000000,
+    "reps": 28,
+    "checksum": 1000061
+   },
+   "stringCompare": {
+    "ns": 8.878,
+    "n": 1000000,
+    "reps": 54,
+    "checksum": 100000
+   },
+   "stringMember": {
+    "ns": 243.425,
+    "n": 1000000,
+    "reps": 10,
+    "checksum": 100000
+   },
+   "bytesCompare": {
+    "ns": 3.823,
+    "n": 1000000,
+    "reps": 109,
+    "checksum": 100000
+   },
+   "concatPerStep": {
+    "ns": 131.354,
+    "n": 1000000,
+    "reps": 4,
+    "checksum": 1000061
+   },
+   "arrayBuild": {
+    "ns": 3.221,
+    "n": 1000000,
+    "reps": 21,
+    "checksum": 1000015
+   },
+   "sliceLoop": {
+    "ns": 11.829,
+    "n": 1000000,
+    "reps": 17,
+    "checksum": 78998865
+   },
+   "comprehension": {
+    "ns": 6.954,
+    "n": 1000000,
+    "reps": 17,
+    "checksum": 1000061
+   },
+   "uintLoop": {
+    "ns": 1.267,
+    "n": 1000000,
+    "reps": 5000,
+    "checksum": 2999997
+   },
+   "intLoop": {
+    "ns": 48.357,
+    "n": 1000000,
+    "reps": 8,
+    "checksum": 2999997
+   },
+   "recursion": {
+    "ns": 75.746,
+    "n": 1000000,
+    "reps": 43,
+    "checksum": 789125
+   },
+   "loop": {
+    "ns": 0.381,
+    "n": 1000000,
+    "reps": 5000,
+    "checksum": 789125
+   },
+   "optionPerStep": {
+    "ns": 0.787,
+    "n": 1000000,
+    "reps": 37,
+    "checksum": 39915282
+   },
+   "datatypeMatch": {
+    "ns": 7.776,
+    "n": 1000000,
+    "reps": 8,
+    "checksum": 78999025
+   },
+   "utf8Decode": {
+    "ns": 5.976,
+    "n": 1000000,
+    "reps": 5000,
+    "checksum": 1000000
+   },
+   "base64Decode": {
+    "ns": 11.388,
+    "n": 1000000,
+    "reps": 9,
+    "checksum": 750000
+   }
+  }
+ }
+}

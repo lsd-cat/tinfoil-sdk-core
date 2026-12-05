@@ -410,6 +410,8 @@ and fails if a Dafny upgrade moves it. In CI a missing anchor fails the
 | byte sequences kept as `bytes` | Python |
 | byte sequences unboxed | Go |
 
+[constructs.md](constructs.md) measures what each construct costs per backend, stock and patched, and the style rules for hot paths that follow.
+
 Everything else that is generated (`errors`, `protocol`, the `core` and
 `ffi` regions) is rendered by `conformance/tools/gen.py` from the Dafny
 declarations ([generated.md](generated.md) section 1). Those rendered files

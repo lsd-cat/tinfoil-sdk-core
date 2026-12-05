@@ -119,6 +119,8 @@ It rewrites one verbatim anchor per patch. It fails when an anchor is in neither
 | `ports/python/generated/_dafny/__init__.py` | a `seq<uint8>` built from `bytes` stays `bytes` |
 | `ports/go/generated/dafny/dafny.go` and `ports/go/generated/dafny/dafnyFromDafny.go` | a `[]byte`-backed `GoByteArray` |
 
+What each patch buys, construct by construct, is measured in [constructs.md](constructs.md) (`shared/bench/constructs.dfy`, timed by `conformance/tools/bench_constructs.py`).
+
 The SDKs import the bundles as-is. How each port finds its bundle:
 
 | Port | Bundle | How it is wired |
