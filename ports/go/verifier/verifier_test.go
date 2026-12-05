@@ -19,14 +19,6 @@ import (
 
 var vectors = filepath.Join("..", "..", "..", "conformance", "vectors", "verifier")
 
-type anchorRef struct {
-	Ref            string `json:"ref"`
-	TrustedRootB64 string `json:"trusted_root_json"`
-	AskPem         string `json:"ask_pem"`
-	ArkPem         string `json:"ark_pem"`
-	RootPem        string `json:"root_pem"`
-}
-
 type fixture struct {
 	ID     string `json:"id"`
 	Inputs struct {
@@ -34,11 +26,7 @@ type fixture struct {
 		NonceHex     string `json:"nonce_hex"`
 		Repo         string `json:"repo"`
 		Now          int64  `json:"verification_time_unix"`
-		Trust        struct {
-			Sigstore *anchorRef  `json:"sigstore"`
-			Amd      []anchorRef `json:"amd"`
-			Intel    *anchorRef  `json:"intel"`
-		} `json:"trust"`
+		Trust        map[string]json.RawMessage `json:"trust"`
 	} `json:"inputs"`
 	Expect struct {
 		Outputs struct {
@@ -51,23 +39,23 @@ type fixture struct {
 	} `json:"expect"`
 }
 
-func anchor(tb testing.TB, a anchorRef) anchorRef {
-	if a.Ref == "" {
-		return a
+// anchor is an anchor of the fixture inlined: a {"ref"} names a file under trust/.
+func anchor(tb testing.TB, raw json.RawMessage) json.RawMessage {
+	var ref struct {
+		Ref string `json:"ref"`
 	}
-	raw, err := os.ReadFile(filepath.Join(vectors, "trust", a.Ref+".json"))
+	if json.Unmarshal(raw, &ref) != nil || ref.Ref == "" {
+		return raw
+	}
+	out, err := os.ReadFile(filepath.Join(vectors, "trust", ref.Ref+".json"))
 	if err != nil {
-		tb.Fatal(err)
-	}
-	var out anchorRef
-	if err := json.Unmarshal(raw, &out); err != nil {
 		tb.Fatal(err)
 	}
 	return out
 }
 
-// inputs is the fixture's inputs as the shim takes them (the AMD chain as one PEM: ASK then ARK, as verifier_run.py).
-func inputs(tb testing.TB, id string) (fixture, []byte, []byte, Trust, Policy, int64) {
+// inputs is the fixture's inputs as the shim takes them: the trust anchors inlined (SPEC 3.9.2), the pin as the policy.
+func inputs(tb testing.TB, id string) (fixture, []byte, []byte, []byte, []byte, int64) {
 	tb.Helper()
 	raw, err := os.ReadFile(filepath.Join(vectors, "golden.json"))
 	if err != nil {
@@ -82,33 +70,27 @@ func inputs(tb testing.TB, id string) (fixture, []byte, []byte, Trust, Policy, i
 			continue
 		}
 		in := f.Inputs
-		var t Trust
-		if in.Trust.Sigstore != nil {
-			t.SigstoreRoot, _ = base64.StdEncoding.DecodeString(anchor(tb, *in.Trust.Sigstore).TrustedRootB64)
+		trust := map[string]json.RawMessage{}
+		for k, v := range in.Trust {
+			var many []json.RawMessage
+			if json.Unmarshal(v, &many) == nil {
+				for i := range many {
+					many[i] = anchor(tb, many[i])
+				}
+				v, _ = json.Marshal(many)
+			} else {
+				v = anchor(tb, v)
+			}
+			trust[k] = v
 		}
-		for _, a := range in.Trust.Amd {
-			a = anchor(tb, a)
-			t.AmdChains = append(t.AmdChains, []byte(trimPem(a.AskPem)+"\n"+trimPem(a.ArkPem)+"\n"))
-		}
-		if in.Trust.Intel != nil {
-			t.IntelRootPem = []byte(anchor(tb, *in.Trust.Intel).RootPem)
-		}
+		t, _ := json.Marshal(trust)
+		policy, _ := json.Marshal(map[string]string{"repo": in.Repo})
 		document, _ := base64.StdEncoding.DecodeString(in.DocumentJSON)
 		nonce, _ := hex.DecodeString(in.NonceHex)
-		return f, document, nonce, t, Policy{Pin: Pin{Repo: in.Repo}}, in.Now
+		return f, document, nonce, t, policy, in.Now
 	}
 	tb.Fatalf("no fixture %s", id)
-	return fixture{}, nil, nil, Trust{}, Policy{}, 0
-}
-
-func trimPem(s string) string {
-	for len(s) > 0 && (s[0] == '\n' || s[0] == ' ') {
-		s = s[1:]
-	}
-	for len(s) > 0 && (s[len(s)-1] == '\n' || s[len(s)-1] == ' ') {
-		s = s[:len(s)-1]
-	}
-	return s
+	return fixture{}, nil, nil, nil, nil, 0
 }
 
 func hexes(rs [][]byte) []string {
@@ -150,6 +132,10 @@ func TestVerifyAttestationRejectsWithTheSpecCode(t *testing.T) {
 	_, err := VerifyAttestation(document, nonce, trust, policy, now)
 	var e *Error
 	if !errors.As(err, &e) || e.Code != "POLICY_NOT_ENDORSED" || err.Error()[:len("POLICY_NOT_ENDORSED: ")] != "POLICY_NOT_ENDORSED: " {
+		t.Fatalf("err %v", err)
+	}
+	// A misspelt trust member is refused by name (SPEC 3.9.2).
+	if _, err := VerifyAttestation(document, nonce, []byte(`{"amd_chains":[]}`), policy, now); err == nil || err.Error() != "INVALID_INPUT: trust: unknown member amd_chains" {
 		t.Fatalf("err %v", err)
 	}
 }

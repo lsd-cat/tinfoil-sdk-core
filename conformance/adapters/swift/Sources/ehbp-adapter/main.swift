@@ -25,35 +25,8 @@ nonisolated(unsafe) var res: [String: Any] = [
 func hexToData(_ s: Any?) -> Data { Data(hexString: (s as? String) ?? "") ?? Data() }
 func b64(_ s: Any?) -> Data { Data(base64Encoded: (s as? String) ?? "") ?? Data() }
 
-/// The fixture policy (sigstore/SPEC.md 3.5 in the fixture shape) as the library's typed policy.
-func sigstorePolicy(_ p: [String: Any]) -> SigstorePolicy {
-    let kind: SigstorePolicyKind
-    if let id = p["identity"] as? [String: Any] {
-        let sanType: SigstoreSanType = switch id["san_type"] as? String { case "URI": .uri; case "EMAIL": .email; default: .otherName }
-        let exts = ((id["extensions"] as? [[String: Any]]) ?? []).map { (($0["oid"] as? String) ?? "", ($0["value"] as? String) ?? "") }
-        kind = .certIdentity(id: SigstoreIdentity(san: (id["san"] as? String).map { .exact(value: $0) } ?? .pat(pattern: (id["san_pattern"] as? String) ?? ""),
-                                                  sanType: sanType, issuer: (id["issuer"] as? String) ?? "", extensions: exts))
-    } else {
-        kind = .keySet(keys: ((p["keys"] as? [[String: Any]]) ?? []).map { k in
-            let hint = k["hint"] as? String
-            let window = (k["valid_for"] as? [String: Any]).map { w in
-                SigstoreWindow(start: instant(w["start"]), end: (w["end"] as? String).map { instant($0) }) }
-            if let der = k["certificate_der_hex"] as? String { return .pinnedCert(der: hexToData(der), hint: hint, validFor: window) }
-            return .trustedKey(spki: hexToData(k["spki_hex"]), keyDetails: (k["algorithm"] as? String) ?? "", hint: hint, validFor: window)
-        })
-    }
-    let selector: SigstoreSelector = switch p["subject_selector"] as? String { case nil, "any": .any; case "first": .first; case let n?: .named(name: n) }
-    return SigstorePolicy(kind: kind, tlogThreshold: (p["tlog_threshold"] as? NSNumber)?.int64Value ?? 1, sctThreshold: (p["sct_threshold"] as? NSNumber)?.int64Value ?? 1,
-                          selector: selector, requireObserverTime: (p["require_observer_time"] as? Bool) ?? true,
-                          now: (p["now"] as? NSNumber).map { SigstoreInstant(sec: $0.int64Value, nanos: 0) })
-}
-
-/// An RFC 3339 timestamp of a fixture as the core's Instant (the typed policy carries instants; a bad one is an adapter failure).
-func instant(_ s: Any?) -> SigstoreInstant {
-    let f = ISO8601DateFormatter()
-    guard let s = s as? String, let d = f.date(from: s) else { fatalError("fixture: not an RFC 3339 timestamp: \(String(describing: s))") }
-    return SigstoreInstant(sec: Int64(d.timeIntervalSince1970), nanos: 0)
-}
+/// A JSON input of a fixture (the policy, the trust) as the bytes the shims take.
+func jsonData(_ v: Any?) -> Data { (try? JSONSerialization.data(withJSONObject: v ?? [:])) ?? Data() }
 func setBody(_ d: Data) { res["body_hex"] = d.hexString }
 
 func run() async throws {
@@ -96,18 +69,11 @@ func run() async throws {
     case "sigstore_verify":
         // The sigstore family (conformance/schema/sigstore-fixture.schema.json; the harness inlines the root).
         let artifact = ins["artifact_hex"] != nil ? SigstoreArtifactInput(data: hexToData(ins["artifact_hex"]), digest: nil) : SigstoreArtifactInput(data: nil, digest: hexToData(ins["digest_hex"]))
-        _ = try verifyBundle(b64(ins["bundle_json"]), trustedRoot: b64(ins["trusted_root_json"]), policy: sigstorePolicy(ins["policy"] as? [String: Any] ?? [:]), artifact: artifact)
+        _ = try verifyBundle(b64(ins["bundle_json"]), trustedRoot: b64(ins["trusted_root_json"]), policy: jsonData(ins["policy"]), artifact: artifact)
     case "verifier_stage":
-        // The verifier family (conformance/schema/verifier-fixture.schema.json; the harness inlines the anchors): the facts as UTF-8 hex.
-        let keys = ins["tinfoil_keys"] as? [String: [String]]
-        let b64s = { (k: String) in (keys?[k] ?? []).map { Data(base64Encoded: $0) ?? Data() } }
-        let chains = ((ins["amd_chain_pems"] as? [String]) ?? []).map { Data($0.utf8) }
-        let intel = Data(((ins["intel_root_pem"] as? String) ?? "").utf8)
-        let trust = keys == nil ? VerifierTrust(sigstoreRoot: b64(ins["sigstore_root_json"]), amdChains: chains, intelRootPem: intel)
-            : VerifierTrust(sigstoreRoot: b64(ins["sigstore_root_json"]), amdChains: chains, intelRootPem: intel, configKeys: b64s("config_keys"), freshnessKeys: b64s("freshness_keys"), registryRoots: b64s("registry_roots"))
+        // The verifier family (conformance/schema/verifier-fixture.schema.json; the harness inlines the anchors and shapes the policy): the facts as UTF-8 hex.
         let nonce = (ins["nonce_hex"] as? String).flatMap { $0.isEmpty ? nil : hexToData($0) }
-        let facts = try verifierStage((ins["stage"] as? String) ?? "", document: b64(ins["document_json"]), nonce: nonce, repo: (ins["repo"] as? String) ?? "",
-                                      project: (ins["pin_kind"] as? String) == "project", registryIds: (ins["registry_ids"] as? [String]) ?? [], trust: trust,
+        let facts = try verifierStage((ins["stage"] as? String) ?? "", document: b64(ins["document_json"]), nonce: nonce, trust: jsonData(ins["trust"]), policy: jsonData(ins["policy"]),
                                       now: (ins["verification_time_unix"] as? NSNumber)?.int64Value ?? 0)
         setBody(Data(facts.utf8))
     default:

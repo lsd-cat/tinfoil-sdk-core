@@ -1,9 +1,9 @@
 // verifier: the Tinfoil attestation verifier (verifier/SPEC.md) through the
-// Dafny core behind the C ABI (docs/verifier.md, docs/swift-ffi.md). The
-// generated types of Core.swift are the surface: VerifierTrust (section 4),
-// VerifierPolicy over VerifierPin (3.6), VerifierOutcome (5.8). Every decision
-// about the document, the quote and the policy is the core's; this file is the
-// entry points and the error.
+// Dafny core behind the C ABI (docs/verifier.md, docs/swift-ffi.md): the
+// trust material and the policy as JSON (SPEC 3.9) to the core's VerifyJson,
+// the generated VerifierOutcome (5.8) back. Every decision about the
+// document, the quote and the policy is the core's; this file is the entry
+// points and the error.
 
 import EHBPCore
 import Foundation
@@ -22,29 +22,14 @@ func error(_ f: VerifierVerFault) -> Error {
     return VerifierError(code: Core.verifierCodeString(f.code), detail: (cause.map { "\($0): " } ?? "") + f.message, cause: cause)
 }
 
-public extension VerifierTrust {
-    /// The trust material with the Tinfoil key sets of 3.6.6 at their default, the signing key of 4.4.1.
-    init(sigstoreRoot: Data, amdChains: [Data], intelRootPem: Data) {
-        let keys = Core.verifierDefaultKeys()
-        self.init(sigstoreRoot: sigstoreRoot, amdChains: amdChains, intelRootPem: intelRootPem, configKeys: keys, freshnessKeys: keys, registryRoots: keys)
-    }
-}
-
 /// Verifies a Tinfoil v3 attestation document (exact JSON bytes) fetched under the caller's 32-byte `nonce`,
-/// against `trust` and `policy`, at `now` seconds since the epoch (SPEC 3.7). Throws VerifierError.
-public func verifyAttestation(_ document: Data, nonce: Data, trust: VerifierTrust, policy: VerifierPolicy, now: Int64) throws -> VerifierOutcome {
-    try Core.verifierVerify(document, nonce, trust, policy, now)
+/// against `trust` and `policy` (the JSON objects of SPEC 3.9), at `now` seconds since the epoch (SPEC 3.7). Throws VerifierError.
+public func verifyAttestation(_ document: Data, nonce: Data, trust: Data, policy: Data, now: Int64) throws -> VerifierOutcome {
+    try Core.verifierVerifyJson(document, nonce, trust, policy, now)
 }
 
-/// One tinfoil-conformance stage over the core, as RunStage of verifier/fixtures.dfy: the verified facts as
-/// `name=value;...` (registers comma-separated, an unfixed one empty), or a VerifierError whose message is the
-/// outcome text. For the harness.
-public func verifierStage(_ stage: String, document: Data, nonce: Data?, repo: String, project: Bool = false, registryIds: [String] = [],
-                          trust: VerifierTrust, now: Int64) throws -> String {
-    var w = Writer(); w.str(stage); w.bytes(document); w.optionBytes(nonce); w.str(repo); w.bool(project)
-    w.len(registryIds.count); for id in registryIds { w.str(id) }
-    w.verifierTrust(trust); w.int(now)
-    var r = Reader(w.data.withUnsafeBytes { bytes in Core.buffer { ehbp_verifier_stage(bytes.baseAddress, bytes.count, cryptoCallback, nil, $0, $1) } })
-    defer { precondition(r.atEnd, "core: trailing bytes") }
-    return try r.resultStringVerifierVerFault()
+/// One tinfoil-conformance stage over the core (its RunStage): the verified facts as `name=value;...`, or a
+/// VerifierError. For the harness.
+public func verifierStage(_ stage: String, document: Data, nonce: Data?, trust: Data, policy: Data, now: Int64) throws -> String {
+    try Core.verifierRunStage(stage, document, nonce, trust, policy, now)
 }

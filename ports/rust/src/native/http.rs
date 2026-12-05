@@ -22,7 +22,7 @@ use tokio::{
     task::AbortHandle,
 };
 
-use super::{crypto::Crypto, session::Session};
+use super::{crypto::Native as NativeCrypto, session::Session};
 use crate::{
     core::{bytes, seq, string},
     error::error,
@@ -101,7 +101,7 @@ impl Http {
                 let (h, s) = (UpcastObject::<dyn ev::Http>::upcast(x.as_ref()), UpcastObject::<dyn ev::Session>::upcast(x.as_ref()));
                 let x = x.as_ref();
                 let state = x.state.lock().unwrap().clone();
-                let (next, outcome) = ev::_default::Run(&Crypto::object(), &h, &s, &state, &Arc::new(e));
+                let (next, outcome) = ev::_default::Run(&NativeCrypto::ehbp(), &h, &s, &state, &Arc::new(e));
                 *x.state.lock().unwrap() = next;
                 let wrappers::Option::Some { value: a } = outcome.as_ref() else { return Ok(Outcome::None) };
                 Ok(match a.as_ref() {

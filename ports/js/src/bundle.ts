@@ -209,18 +209,6 @@ export interface Sigstore_San { dtor_sanType: Sigstore_SanType; dtor_value: Str 
 export interface Sigstore_SanCtors { create_San(sanType: Sigstore_SanType, value: Str): Sigstore_San }
 export interface Sigstore_ArtifactInput { dtor_data: Option<Bytes>; dtor_digest: Option<Bytes> }
 export interface Sigstore_ArtifactInputCtors { create_ArtifactInput(data: Option<Bytes>, digest: Option<Bytes>): Sigstore_ArtifactInput }
-export interface Sigstore_SanSpec { is_Exact: boolean; is_Pat: boolean; dtor_value: Str; dtor_pattern: Str }
-export interface Sigstore_SanSpecCtors { create_Exact(value: Str): Sigstore_SanSpec; create_Pat(pattern: Str): Sigstore_SanSpec }
-export interface Sigstore_Identity { dtor_san: Sigstore_SanSpec; dtor_sanType: Sigstore_SanType; dtor_issuer: Str; dtor_extensions: Seq<[Str, Str]> }
-export interface Sigstore_IdentityCtors { create_Identity(san: Sigstore_SanSpec, sanType: Sigstore_SanType, issuer: Str, extensions: Seq<[Str, Str]>): Sigstore_Identity }
-export interface Sigstore_TrustedKey { is_TrustedKey: boolean; is_PinnedCert: boolean; dtor_spki: Bytes; dtor_keyDetails: Str; dtor_hint: Option<Str>; dtor_validFor: Option<Sigstore_Window>; dtor_der: Bytes }
-export interface Sigstore_TrustedKeyCtors { create_TrustedKey(spki: Bytes, keyDetails: Str, hint: Option<Str>, validFor: Option<Sigstore_Window>): Sigstore_TrustedKey; create_PinnedCert(der: Bytes, hint: Option<Str>, validFor: Option<Sigstore_Window>): Sigstore_TrustedKey }
-export interface Sigstore_PolicyKind { is_CertIdentity: boolean; is_KeySet: boolean; dtor_id: Sigstore_Identity; dtor_keys: Seq<Sigstore_TrustedKey> }
-export interface Sigstore_PolicyKindCtors { create_CertIdentity(id: Sigstore_Identity): Sigstore_PolicyKind; create_KeySet(keys: Seq<Sigstore_TrustedKey>): Sigstore_PolicyKind }
-export interface Sigstore_Selector { is_Any: boolean; is_First: boolean; is_Named: boolean; dtor_name: Str }
-export interface Sigstore_SelectorCtors { create_Any(): Sigstore_Selector; create_First(): Sigstore_Selector; create_Named(name: Str): Sigstore_Selector }
-export interface Sigstore_Policy { dtor_kind: Sigstore_PolicyKind; dtor_tlogThreshold: BigNumber; dtor_sctThreshold: BigNumber; dtor_selector: Sigstore_Selector; dtor_requireObserverTime: boolean; dtor_now: Option<Sigstore_Instant> }
-export interface Sigstore_PolicyCtors { create_Policy(kind: Sigstore_PolicyKind, tlogThreshold: BigNumber, sctThreshold: BigNumber, selector: Sigstore_Selector, requireObserverTime: boolean, now: Option<Sigstore_Instant>): Sigstore_Policy }
 export interface Sigstore_LogInstance { dtor_host: Str; dtor_keyDetails: Str; dtor_spki: Option<Sigstore_Spki>; dtor_logId: Bytes; dtor_window: Sigstore_Window; dtor_ckid: Option<Bytes>; dtor_operator: Option<Str> }
 export interface Sigstore_LogInstanceCtors { create_LogInstance(host: Str, keyDetails: Str, spki: Option<Sigstore_Spki>, logId: Bytes, window: Sigstore_Window, ckid: Option<Bytes>, operator: Option<Str>): Sigstore_LogInstance }
 export interface Sigstore_Authority { dtor_chain: Seq<Sigstore_Cert>; dtor_window: Sigstore_Window; dtor_operator: Option<Str>; dtor_supported: boolean }
@@ -233,13 +221,14 @@ export interface Sigstore_Verified { dtor_signer: Sigstore_SignerOut; dtor_obser
 export interface Sigstore_VerifiedCtors { create_Verified(signer: Sigstore_SignerOut, observerTimes: Seq<Sigstore_Instant>, logs: BigNumber, ctlogs: BigNumber, statement: Option<Bytes>): Sigstore_Verified }
 export interface SigstoreModule {
   __default: {
-    Verify(c: unknown, bundle: Bytes, root: Bytes, policy: Sigstore_Policy, artifact: Sigstore_ArtifactInput): Promise<Result<Sigstore_Verified, Sigstore_SigFault>>;
+    VerifyJson(c: unknown, bundle: Bytes, root: Bytes, policyJson: Bytes, artifact: Sigstore_ArtifactInput): Promise<Result<Sigstore_Verified, Sigstore_SigFault>>;
     LoadRoot(c: unknown, raw: Bytes): Promise<Sigstore_Chk<Sigstore_Root>>;
-    VerifyWithRoot(c: unknown, bundle: Bytes, rt: Sigstore_Root, policy: Sigstore_Policy, artifact: Sigstore_ArtifactInput): Promise<Sigstore_Chk<Sigstore_Verified>>;
+    VerifyJsonWithRoot(c: unknown, bundle: Bytes, rt: Sigstore_Root, policyJson: Bytes, artifact: Sigstore_ArtifactInput): Promise<Result<Sigstore_Verified, Sigstore_SigFault>>;
+    VerifiedJson(v: Sigstore_Verified): Str;
+    FaultString(f: Sigstore_SigFault): Str;
     CodeString(c: Sigstore_SigCode): Str;
     Codes: Seq<Sigstore_SigCode>;
     ParseSpki(der: Bytes): Sigstore_Chk<Sigstore_Spki>;
-    ParseTimestamp(s: Str): Option<Sigstore_Instant>;
   };
   SigCode: Sigstore_SigCodeCtors;
   SigFault: Sigstore_SigFaultCtors;
@@ -254,12 +243,6 @@ export interface SigstoreModule {
   SanType: Sigstore_SanTypeCtors;
   San: Sigstore_SanCtors;
   ArtifactInput: Sigstore_ArtifactInputCtors;
-  SanSpec: Sigstore_SanSpecCtors;
-  Identity: Sigstore_IdentityCtors;
-  TrustedKey: Sigstore_TrustedKeyCtors;
-  PolicyKind: Sigstore_PolicyKindCtors;
-  Selector: Sigstore_SelectorCtors;
-  Policy: Sigstore_PolicyCtors;
   LogInstance: Sigstore_LogInstanceCtors;
   Authority: Sigstore_AuthorityCtors;
   Root: Sigstore_RootCtors;
@@ -271,138 +254,29 @@ export interface Verifier_VerCode { is_EnvelopeInvalid: boolean; is_EnvelopeUnsu
 export interface Verifier_VerCodeCtors { create_EnvelopeInvalid(): Verifier_VerCode; create_EnvelopeUnsupportedFormat(): Verifier_VerCode; create_EnvelopeNonceMismatch(): Verifier_VerCode; create_EnvelopeHashMismatch(): Verifier_VerCode; create_EnvelopeReportDataMismatch(): Verifier_VerCode; create_EnvelopeKeyMissing(): Verifier_VerCode; create_EnvelopeKeyInvalid(): Verifier_VerCode; create_CollateralInvalid(): Verifier_VerCode; create_CollateralConflict(): Verifier_VerCode; create_ProvenanceCollateralMissing(): Verifier_VerCode; create_ProvenancePinMismatch(): Verifier_VerCode; create_ProvenanceBundle(): Verifier_VerCode; create_ProvenanceIdentity(): Verifier_VerCode; create_ProvenanceSubject(): Verifier_VerCode; create_ProvenanceStatement(): Verifier_VerCode; create_PolicyArtifactInvalid(): Verifier_VerCode; create_ProvenanceArtifactMismatch(): Verifier_VerCode; create_ProvenanceApproval(): Verifier_VerCode; create_ProvenanceTimestamp(): Verifier_VerCode; create_ProvenanceRegistryCertificate(): Verifier_VerCode; create_FreshnessMissing(): Verifier_VerCode; create_FreshnessFuture(): Verifier_VerCode; create_FreshnessStale(): Verifier_VerCode; create_QuoteCollateralMissing(): Verifier_VerCode; create_QuoteInvalid(): Verifier_VerCode; create_QuoteUnsupported(): Verifier_VerCode; create_QuoteCollateralInvalid(): Verifier_VerCode; create_QuoteChainInvalid(): Verifier_VerCode; create_QuoteCollateralExpired(): Verifier_VerCode; create_QuoteRevoked(): Verifier_VerCode; create_QuoteSignatureInvalid(): Verifier_VerCode; create_QuoteIdentityInvalid(): Verifier_VerCode; create_QuoteTcbStatus(): Verifier_VerCode; create_PolicyNotEndorsed(): Verifier_VerCode; create_PolicyPlatformMismatch(): Verifier_VerCode; create_PolicyUnresolved(): Verifier_VerCode; create_PolicyPinConflict(): Verifier_VerCode; create_PolicyReportDataMismatch(): Verifier_VerCode; create_PolicyMeasurementMismatch(): Verifier_VerCode; create_PolicyFieldMismatch(): Verifier_VerCode; create_PolicyFloor(): Verifier_VerCode; create_PolicySigner(): Verifier_VerCode; create_InvalidInput(): Verifier_VerCode; create_Internal(): Verifier_VerCode }
 export interface Verifier_VerFault { dtor_code: Verifier_VerCode; dtor_message: Str; dtor_cause: Option<Sigstore_SigCode> }
 export interface Verifier_VerFaultCtors { create_VerFault(code: Verifier_VerCode, message: Str, cause: Option<Sigstore_SigCode>): Verifier_VerFault }
-export interface Verifier_Chk<T> { is_Ok: boolean; is_Err: boolean; dtor_value: T; dtor_fault: Verifier_VerFault }
-export interface Verifier_ChkCtors { create_Ok<T>(value: T): Verifier_Chk<T>; create_Err<T>(fault: Verifier_VerFault): Verifier_Chk<T> }
-export interface Verifier_Pin { dtor_repo: Str; dtor_tag: Option<Str>; dtor_digest: Option<Bytes>; dtor_project: boolean }
-export interface Verifier_PinCtors { create_Pin(repo: Str, tag: Option<Str>, digest: Option<Bytes>, project: boolean): Verifier_Pin }
-export interface Verifier_Policy { dtor_pin: Verifier_Pin; dtor_maxAge: BigNumber; dtor_pinnedLaunch: Option<Bytes>; dtor_registryIds: Seq<Str> }
-export interface Verifier_PolicyCtors { create_Policy(pin: Verifier_Pin, maxAge: BigNumber, pinnedLaunch: Option<Bytes>, registryIds: Seq<Str>): Verifier_Policy }
-export interface Verifier_Trust { dtor_sigstoreRoot: Bytes; dtor_amdChains: Seq<Bytes>; dtor_intelRootPem: Bytes; dtor_configKeys: Seq<Bytes>; dtor_freshnessKeys: Seq<Bytes>; dtor_registryRoots: Seq<Bytes> }
-export interface Verifier_TrustCtors { create_Trust(sigstoreRoot: Bytes, amdChains: Seq<Bytes>, intelRootPem: Bytes, configKeys: Seq<Bytes>, freshnessKeys: Seq<Bytes>, registryRoots: Seq<Bytes>): Verifier_Trust }
 export interface Verifier_Item { dtor_id: Str; dtor_format: Str; dtor_data: Str }
 export interface Verifier_ItemCtors { create_Item(id: Str, format: Str, data: Str): Verifier_Item }
-export interface Verifier_Entry { dtor_id: Str; dtor_role: Str; dtor_format: Str; dtor_subjects: Seq<Str>; dtor_data: Seq<[Str, unknown]> }
-export interface Verifier_EntryCtors { create_Entry(id: Str, role: Str, format: Str, subjects: Seq<Str>, data: Seq<[Str, unknown]>): Verifier_Entry }
-export interface Verifier_Doc { dtor_nonceHex: Str; dtor_reportDataHex: Str; dtor_cpuFormat: Str; dtor_quote: Bytes; dtor_cmHash: Bytes; dtor_deHash: Bytes; dtor_cmBytes: Bytes; dtor_deBytes: Bytes; dtor_items: Seq<Verifier_Item>; dtor_config: boolean; dtor_entries: Seq<Verifier_Entry> }
-export interface Verifier_DocCtors { create_Doc(nonceHex: Str, reportDataHex: Str, cpuFormat: Str, quote: Bytes, cmHash: Bytes, deHash: Bytes, cmBytes: Bytes, deBytes: Bytes, items: Seq<Verifier_Item>, config: boolean, entries: Seq<Verifier_Entry>): Verifier_Doc }
-export interface Verifier_Env { dtor_doc: Verifier_Doc; dtor_cmHash: Bytes; dtor_deHash: Bytes; dtor_reportData: Option<Bytes> }
-export interface Verifier_EnvCtors { create_Env(doc: Verifier_Doc, cmHash: Bytes, deHash: Bytes, reportData: Option<Bytes>): Verifier_Env }
 export interface Verifier_Artifact { dtor_repo: Str; dtor_tag: Str; dtor_commit: Str; dtor_subjectName: Str; dtor_digest: Bytes }
 export interface Verifier_ArtifactCtors { create_Artifact(repo: Str, tag: Str, commit: Str, subjectName: Str, digest: Bytes): Verifier_Artifact }
-export interface Verifier_Shape { dtor_cpus: BigNumber; dtor_memoryMb: BigNumber; dtor_gpus: BigNumber; dtor_disks: BigNumber }
-export interface Verifier_ShapeCtors { create_Shape(cpus: BigNumber, memoryMb: BigNumber, gpus: BigNumber, disks: BigNumber): Verifier_Shape }
-export interface Verifier_CodeValues { dtor_launch: Bytes; dtor_rtmr1: Bytes; dtor_rtmr2: Bytes; dtor_shape: Verifier_Shape }
-export interface Verifier_CodeValuesCtors { create_CodeValues(launch: Bytes, rtmr1: Bytes, rtmr2: Bytes, shape: Verifier_Shape): Verifier_CodeValues }
-export interface Verifier_CodeOut { dtor_artifact: Verifier_Artifact; dtor_values: Verifier_CodeValues }
-export interface Verifier_CodeOutCtors { create_CodeOut(artifact: Verifier_Artifact, values: Verifier_CodeValues): Verifier_CodeOut }
-export interface Verifier_MShape { dtor_cpus: BigNumber; dtor_memoryMb: BigNumber; dtor_disks: BigNumber; dtor_gpus: Option<BigNumber> }
-export interface Verifier_MShapeCtors { create_MShape(cpus: BigNumber, memoryMb: BigNumber, disks: BigNumber, gpus: Option<BigNumber>): Verifier_MShape }
-export interface Verifier_Measurement { dtor_mrtd: Bytes; dtor_rtmr0: Bytes; dtor_shape: Verifier_MShape }
-export interface Verifier_MeasurementCtors { create_Measurement(mrtd: Bytes, rtmr0: Bytes, shape: Verifier_MShape): Verifier_Measurement }
-export interface Verifier_TcbSpec { dtor_fmc: Option<BigNumber>; dtor_bl: BigNumber; dtor_tee: BigNumber; dtor_snp: BigNumber; dtor_ucode: BigNumber }
-export interface Verifier_TcbSpecCtors { create_TcbSpec(fmc: Option<BigNumber>, bl: BigNumber, tee: BigNumber, snp: BigNumber, ucode: BigNumber): Verifier_TcbSpec }
-export interface Verifier_GuestPolicy { dtor_debug: boolean; dtor_smt: boolean; dtor_migrateMa: boolean; dtor_singleSocket: boolean; dtor_cxlAllowed: boolean; dtor_memAes256Xts: boolean; dtor_raplDis: boolean; dtor_ciphertextHidingDram: boolean; dtor_pageSwapDisable: boolean }
-export interface Verifier_GuestPolicyCtors { create_GuestPolicy(debug: boolean, smt: boolean, migrateMa: boolean, singleSocket: boolean, cxlAllowed: boolean, memAes256Xts: boolean, raplDis: boolean, ciphertextHidingDram: boolean, pageSwapDisable: boolean): Verifier_GuestPolicy }
-export interface Verifier_PlatformInfo { dtor_smtEnabled: boolean; dtor_tsmeEnabled: boolean; dtor_eccEnabled: boolean; dtor_raplDisabled: boolean; dtor_ciphertextHidingDram: boolean; dtor_aliasCheckComplete: boolean; dtor_iommuWriteSafe: boolean; dtor_tioEnabled: boolean }
-export interface Verifier_PlatformInfoCtors { create_PlatformInfo(smtEnabled: boolean, tsmeEnabled: boolean, eccEnabled: boolean, raplDisabled: boolean, ciphertextHidingDram: boolean, aliasCheckComplete: boolean, iommuWriteSafe: boolean, tioEnabled: boolean): Verifier_PlatformInfo }
-export interface Verifier_SevPolicy { dtor_minBuild: BigNumber; dtor_minApi: BigNumber; dtor_minAbi: BigNumber; dtor_minGuestSvn: BigNumber; dtor_minTcb: Verifier_TcbSpec; dtor_minLaunchTcb: Verifier_TcbSpec; dtor_guestPolicy: Verifier_GuestPolicy; dtor_platformInfo: Verifier_PlatformInfo; dtor_permitProvisional: boolean; dtor_vmpl: BigNumber; dtor_hostData: Bytes; dtor_imageId: Bytes; dtor_familyId: Bytes; dtor_minLaunchMit: BigNumber; dtor_minCurrentMit: BigNumber }
-export interface Verifier_SevPolicyCtors { create_SevPolicy(minBuild: BigNumber, minApi: BigNumber, minAbi: BigNumber, minGuestSvn: BigNumber, minTcb: Verifier_TcbSpec, minLaunchTcb: Verifier_TcbSpec, guestPolicy: Verifier_GuestPolicy, platformInfo: Verifier_PlatformInfo, permitProvisional: boolean, vmpl: BigNumber, hostData: Bytes, imageId: Bytes, familyId: Bytes, minLaunchMit: BigNumber, minCurrentMit: BigNumber): Verifier_SevPolicy }
-export interface Verifier_TdxPolicy { dtor_qeVendorId: Bytes; dtor_minTeeTcbSvn: Bytes; dtor_mrSeam: Bytes; dtor_tdAttributes: Bytes; dtor_xfam: Bytes; dtor_minTcbEval: BigNumber; dtor_platformMeasurements: Seq<Str> }
-export interface Verifier_TdxPolicyCtors { create_TdxPolicy(qeVendorId: Bytes, minTeeTcbSvn: Bytes, mrSeam: Bytes, tdAttributes: Bytes, xfam: Bytes, minTcbEval: BigNumber, platformMeasurements: Seq<Str>): Verifier_TdxPolicy }
-export interface Verifier_PolicyBlock { is_SevBlock: boolean; is_TdxBlock: boolean; dtor_sev: Verifier_SevPolicy; dtor_tdx: Verifier_TdxPolicy }
-export interface Verifier_PolicyBlockCtors { create_SevBlock(sev: Verifier_SevPolicy): Verifier_PolicyBlock; create_TdxBlock(tdx: Verifier_TdxPolicy): Verifier_PolicyBlock }
-export interface Verifier_Endorsements { dtor_measurements: Seq<[Str, Verifier_Measurement]>; dtor_machines: Seq<[Str, Str]>; dtor_policies: Seq<[Str, Verifier_PolicyBlock]> }
-export interface Verifier_EndorsementsCtors { create_Endorsements(measurements: Seq<[Str, Verifier_Measurement]>, machines: Seq<[Str, Str]>, policies: Seq<[Str, Verifier_PolicyBlock]>): Verifier_Endorsements }
-export interface Verifier_PlatformOut { dtor_artifact: Verifier_Artifact; dtor_endorsements: Verifier_Endorsements }
-export interface Verifier_PlatformOutCtors { create_PlatformOut(artifact: Verifier_Artifact, endorsements: Verifier_Endorsements): Verifier_PlatformOut }
-export interface Verifier_Prov { is_Release: boolean; is_ConfigProv: boolean; dtor_code: Verifier_CodeOut; dtor_platform: Verifier_PlatformOut; dtor_witnessed: Seq<BigNumber>; dtor_config: Verifier_ConfigOut; dtor_runtime: Verifier_RuntimeOut; dtor_containers: Seq<Bytes> }
-export interface Verifier_ProvCtors { create_Release(code: Verifier_CodeOut, platform: Verifier_PlatformOut, witnessed: Seq<BigNumber>): Verifier_Prov; create_ConfigProv(config: Verifier_ConfigOut, runtime: Verifier_RuntimeOut, containers: Seq<Bytes>, platform: Verifier_PlatformOut, witnessed: Seq<BigNumber>): Verifier_Prov }
-export interface Verifier_Product { is_Genoa: boolean; is_Turin: boolean }
-export interface Verifier_ProductCtors { create_Genoa(): Verifier_Product; create_Turin(): Verifier_Product }
-export interface Verifier_Tcb { dtor_fmc: BigNumber; dtor_bl: BigNumber; dtor_tee: BigNumber; dtor_snp: BigNumber; dtor_spl4: BigNumber; dtor_spl5: BigNumber; dtor_spl6: BigNumber; dtor_spl7: BigNumber; dtor_ucode: BigNumber }
-export interface Verifier_TcbCtors { create_Tcb(fmc: BigNumber, bl: BigNumber, tee: BigNumber, snp: BigNumber, spl4: BigNumber, spl5: BigNumber, spl6: BigNumber, spl7: BigNumber, ucode: BigNumber): Verifier_Tcb }
-export interface Verifier_Report { dtor_version: BigNumber; dtor_guestSvn: BigNumber; dtor_policy: BigNumber; dtor_familyId: Bytes; dtor_imageId: Bytes; dtor_vmpl: BigNumber; dtor_sigAlgo: BigNumber; dtor_currentTcb: BigNumber; dtor_platformInfo: BigNumber; dtor_signerInfo: BigNumber; dtor_reportData: Bytes; dtor_measurement: Bytes; dtor_hostData: Bytes; dtor_idKeyDigest: Bytes; dtor_authorKeyDigest: Bytes; dtor_reportedTcb: BigNumber; dtor_famId: BigNumber; dtor_modId: BigNumber; dtor_step: BigNumber; dtor_chipId: Bytes; dtor_committedTcb: BigNumber; dtor_currentBuild: BigNumber; dtor_currentMinor: BigNumber; dtor_currentMajor: BigNumber; dtor_committedBuild: BigNumber; dtor_committedMinor: BigNumber; dtor_committedMajor: BigNumber; dtor_launchTcb: BigNumber; dtor_launchMit: BigNumber; dtor_currentMit: BigNumber; dtor_r: BigNumber; dtor_s: BigNumber }
-export interface Verifier_ReportCtors { create_Report(version: BigNumber, guestSvn: BigNumber, policy: BigNumber, familyId: Bytes, imageId: Bytes, vmpl: BigNumber, sigAlgo: BigNumber, currentTcb: BigNumber, platformInfo: BigNumber, signerInfo: BigNumber, reportData: Bytes, measurement: Bytes, hostData: Bytes, idKeyDigest: Bytes, authorKeyDigest: Bytes, reportedTcb: BigNumber, famId: BigNumber, modId: BigNumber, step: BigNumber, chipId: Bytes, committedTcb: BigNumber, currentBuild: BigNumber, currentMinor: BigNumber, currentMajor: BigNumber, committedBuild: BigNumber, committedMinor: BigNumber, committedMajor: BigNumber, launchTcb: BigNumber, launchMit: BigNumber, currentMit: BigNumber, r: BigNumber, s: BigNumber): Verifier_Report }
-export interface Verifier_Tcbs { dtor_reported: Verifier_Tcb; dtor_current: Verifier_Tcb; dtor_committed: Verifier_Tcb; dtor_launch: Verifier_Tcb }
-export interface Verifier_TcbsCtors { create_Tcbs(reported: Verifier_Tcb, current: Verifier_Tcb, committed: Verifier_Tcb, launch: Verifier_Tcb): Verifier_Tcbs }
-export interface Verifier_Quote { dtor_report: Verifier_Report; dtor_product: Verifier_Product; dtor_tcbs: Verifier_Tcbs; dtor_vcekTcb: Verifier_Tcb; dtor_hwid: Bytes; dtor_deadline: BigNumber }
-export interface Verifier_QuoteCtors { create_Quote(report: Verifier_Report, product: Verifier_Product, tcbs: Verifier_Tcbs, vcekTcb: Verifier_Tcb, hwid: Bytes, deadline: BigNumber): Verifier_Quote }
-export interface Verifier_TdBody { dtor_teeTcbSvn: Bytes; dtor_mrSeam: Bytes; dtor_mrSignerSeam: Bytes; dtor_seamAttributes: Bytes; dtor_tdAttributes: Bytes; dtor_xfam: Bytes; dtor_mrTd: Bytes; dtor_mrConfigId: Bytes; dtor_mrOwner: Bytes; dtor_mrOwnerConfig: Bytes; dtor_rtmrs: Seq<Bytes>; dtor_reportData: Bytes }
-export interface Verifier_TdBodyCtors { create_TdBody(teeTcbSvn: Bytes, mrSeam: Bytes, mrSignerSeam: Bytes, seamAttributes: Bytes, tdAttributes: Bytes, xfam: Bytes, mrTd: Bytes, mrConfigId: Bytes, mrOwner: Bytes, mrOwnerConfig: Bytes, rtmrs: Seq<Bytes>, reportData: Bytes): Verifier_TdBody }
-export interface Verifier_QeReport { dtor_cpuSvn: Bytes; dtor_miscSelect: Bytes; dtor_attributes: Bytes; dtor_mrEnclave: Bytes; dtor_mrSigner: Bytes; dtor_isvProdId: BigNumber; dtor_isvSvn: BigNumber; dtor_reportData: Bytes }
-export interface Verifier_QeReportCtors { create_QeReport(cpuSvn: Bytes, miscSelect: Bytes, attributes: Bytes, mrEnclave: Bytes, mrSigner: Bytes, isvProdId: BigNumber, isvSvn: BigNumber, reportData: Bytes): Verifier_QeReport }
-export interface Verifier_TdxQuote { dtor_qeVendorId: Bytes; dtor_body: Verifier_TdBody; dtor_signature: Bytes; dtor_attestationKey: Bytes; dtor_qeReportBytes: Bytes; dtor_qeReport: Verifier_QeReport; dtor_qeReportSignature: Bytes; dtor_qeAuthData: Bytes; dtor_pckChain: Bytes }
-export interface Verifier_TdxQuoteCtors { create_TdxQuote(qeVendorId: Bytes, body: Verifier_TdBody, signature: Bytes, attestationKey: Bytes, qeReportBytes: Bytes, qeReport: Verifier_QeReport, qeReportSignature: Bytes, qeAuthData: Bytes, pckChain: Bytes): Verifier_TdxQuote }
-export interface Verifier_TdxAuth { dtor_quote: Verifier_TdxQuote; dtor_identity: Str; dtor_evalNumber: BigNumber; dtor_deadline: BigNumber }
-export interface Verifier_TdxAuthCtors { create_TdxAuth(quote: Verifier_TdxQuote, identity: Str, evalNumber: BigNumber, deadline: BigNumber): Verifier_TdxAuth }
-export interface Verifier_RuntimeRef { dtor_repo: Str; dtor_tag: Str; dtor_digest: Bytes }
-export interface Verifier_RuntimeRefCtors { create_RuntimeRef(repo: Str, tag: Str, digest: Bytes): Verifier_RuntimeRef }
-export interface Verifier_RuntimeOut { dtor_artifact: Verifier_Artifact; dtor_launch: Bytes; dtor_tdx: Seq<Bytes> }
-export interface Verifier_RuntimeOutCtors { create_RuntimeOut(artifact: Verifier_Artifact, launch: Bytes, tdx: Seq<Bytes>): Verifier_RuntimeOut }
 export interface Verifier_ConfigId { dtor_name: Str; dtor_digest: Bytes; dtor_endorsementRef: Str; dtor_signingKeyHint: Str; dtor_registryId: Str; dtor_approvalTime: BigNumber }
 export interface Verifier_ConfigIdCtors { create_ConfigId(name: Str, digest: Bytes, endorsementRef: Str, signingKeyHint: Str, registryId: Str, approvalTime: BigNumber): Verifier_ConfigId }
-export interface Verifier_ConfigOut { dtor_id: Verifier_ConfigId; dtor_config: Option<Bytes>; dtor_runtime: Verifier_RuntimeRef }
-export interface Verifier_ConfigOutCtors { create_ConfigOut(id: Verifier_ConfigId, config: Option<Bytes>, runtime: Verifier_RuntimeRef): Verifier_ConfigOut }
 export interface Verifier_Outcome { dtor_platform: Str; dtor_enclaveMeasurement: Seq<Bytes>; dtor_expectedMeasurement: Seq<Bytes>; dtor_codeMeasurement: Seq<Bytes>; dtor_items: Seq<Verifier_Item>; dtor_tlsKey: Bytes; dtor_hpkeKey: Bytes; dtor_expiry: BigNumber; dtor_now: BigNumber; dtor_code: Verifier_Artifact; dtor_config: Option<Verifier_ConfigId>; dtor_containers: Seq<Bytes> }
 export interface Verifier_OutcomeCtors { create_Outcome(platform: Str, enclaveMeasurement: Seq<Bytes>, expectedMeasurement: Seq<Bytes>, codeMeasurement: Seq<Bytes>, items: Seq<Verifier_Item>, tlsKey: Bytes, hpkeKey: Bytes, expiry: BigNumber, now: BigNumber, code: Verifier_Artifact, config: Option<Verifier_ConfigId>, containers: Seq<Bytes>): Verifier_Outcome }
 export interface VerifierModule {
   __default: {
-    Verify(c: unknown, document: Bytes, nonce: Bytes, trust: Verifier_Trust, policy: Verifier_Policy, now: BigNumber): Promise<Result<Verifier_Outcome, Verifier_VerFault>>;
-    CheckEnvelope(c: unknown, raw: Bytes, nonce: Option<Bytes>): Promise<Verifier_Chk<Verifier_Env>>;
-    AuthenticateCode(c: unknown, doc: Verifier_Doc, pin: Verifier_Pin, root: Bytes): Promise<Verifier_Chk<Verifier_CodeOut>>;
-    AuthenticatePlatform(c: unknown, doc: Verifier_Doc, root: Bytes): Promise<Verifier_Chk<Verifier_PlatformOut>>;
-    AuthenticateProvenance(c: unknown, doc: Verifier_Doc, policy: Verifier_Policy, trust: Verifier_Trust, now: BigNumber): Promise<Verifier_Chk<Verifier_Prov>>;
-    AuthenticateSev(c: unknown, doc: Verifier_Doc, trust: Verifier_Trust, now: BigNumber): Promise<Verifier_Chk<Verifier_Quote>>;
-    AuthenticateTdx(c: unknown, doc: Verifier_Doc, trust: Verifier_Trust, now: BigNumber): Promise<Verifier_Chk<Verifier_TdxAuth>>;
+    VerifyJson(c: unknown, document: Bytes, nonce: Bytes, trustJson: Bytes, policyJson: Bytes, now: BigNumber): Promise<Result<Verifier_Outcome, Verifier_VerFault>>;
+    RunStage(c: unknown, stage: Str, document: Bytes, nonce: Option<Bytes>, trustJson: Bytes, policyJson: Bytes, now: BigNumber): Promise<Result<Str, Verifier_VerFault>>;
+    OutcomeJson(o: Verifier_Outcome): Str;
     CodeString(c: Verifier_VerCode): Str;
     Codes: Seq<Verifier_VerCode>;
     Layer(c: Verifier_VerCode): Str;
     FaultString(f: Verifier_VerFault): Str;
-    ParsePin(s: Str): Verifier_Chk<Verifier_Pin>;
-    ParsePinOf(s: Str, project: boolean): Verifier_Chk<Verifier_Pin>;
-    Registers(q: Verifier_TdxQuote): Seq<Bytes>;
-    SevFormat: Str;
-    TdxFormat: Str;
-    DefaultKeys: Seq<Bytes>;
   };
   VerCode: Verifier_VerCodeCtors;
   VerFault: Verifier_VerFaultCtors;
-  Chk: Verifier_ChkCtors;
-  Pin: Verifier_PinCtors;
-  Policy: Verifier_PolicyCtors;
-  Trust: Verifier_TrustCtors;
   Item: Verifier_ItemCtors;
-  Entry: Verifier_EntryCtors;
-  Doc: Verifier_DocCtors;
-  Env: Verifier_EnvCtors;
   Artifact: Verifier_ArtifactCtors;
-  Shape: Verifier_ShapeCtors;
-  CodeValues: Verifier_CodeValuesCtors;
-  CodeOut: Verifier_CodeOutCtors;
-  MShape: Verifier_MShapeCtors;
-  Measurement: Verifier_MeasurementCtors;
-  TcbSpec: Verifier_TcbSpecCtors;
-  GuestPolicy: Verifier_GuestPolicyCtors;
-  PlatformInfo: Verifier_PlatformInfoCtors;
-  SevPolicy: Verifier_SevPolicyCtors;
-  TdxPolicy: Verifier_TdxPolicyCtors;
-  PolicyBlock: Verifier_PolicyBlockCtors;
-  Endorsements: Verifier_EndorsementsCtors;
-  PlatformOut: Verifier_PlatformOutCtors;
-  Prov: Verifier_ProvCtors;
-  Product: Verifier_ProductCtors;
-  Tcb: Verifier_TcbCtors;
-  Report: Verifier_ReportCtors;
-  Tcbs: Verifier_TcbsCtors;
-  Quote: Verifier_QuoteCtors;
-  TdBody: Verifier_TdBodyCtors;
-  QeReport: Verifier_QeReportCtors;
-  TdxQuote: Verifier_TdxQuoteCtors;
-  TdxAuth: Verifier_TdxAuthCtors;
-  RuntimeRef: Verifier_RuntimeRefCtors;
-  RuntimeOut: Verifier_RuntimeOutCtors;
   ConfigId: Verifier_ConfigIdCtors;
-  ConfigOut: Verifier_ConfigOutCtors;
   Outcome: Verifier_OutcomeCtors;
 }
 /** The bundle's modules, as build/generate-events.sh exports them. */
@@ -433,3 +307,5 @@ const Big = (core.NonceLength as BigNumber).constructor as new (v: number | stri
 export const EMPTY: Uint8Array = new Uint8Array(0);
 export const int = (n: number | bigint): BigNumber => new Big(n.toString());
 export const num = (n: BigNumber): number => n.toNumber();
+/** A JSON input (surface.md section 3) as the core's bytes: an object serialized, bytes as they are. */
+export const jsonBytes = (v: object | Uint8Array): Bytes => new _dafny.Bytes(v instanceof Uint8Array ? v : new TextEncoder().encode(JSON.stringify(v)));

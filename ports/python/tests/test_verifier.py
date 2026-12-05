@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from ehbp import VerifierError, VerifierPin, VerifierPolicy, VerifierTrust, verify_attestation
+from ehbp import VerifierError, verify_attestation
 from ehbp.native.crypto import verify_rsa_pss_sha384
 
 VECTORS = Path(__file__).resolve().parents[3] / "conformance/vectors/verifier"
@@ -21,15 +21,10 @@ def anchor(a: dict) -> dict:
 
 
 def inputs(fixture_id: str):
-    """The fixture's inputs as the shim takes them (the AMD chain as one PEM: ASK then ARK, as verifier_run.py)."""
+    """The fixture's inputs as the shim takes them: the trust anchors inlined (SPEC 3.9.2), the pin as the policy."""
     i = FIXTURES[fixture_id]["inputs"]
-    t = i["trust"]
-    trust = VerifierTrust(
-        base64.b64decode(anchor(t["sigstore"])["trusted_root_json"]) if "sigstore" in t else b"",
-        [(anchor(a)["ask_pem"].strip() + "\n" + anchor(a)["ark_pem"].strip() + "\n").encode() for a in t.get("amd", [])],
-        anchor(t["intel"])["root_pem"].encode() if "intel" in t else b"",
-    )
-    return base64.b64decode(i["document_json"]), bytes.fromhex(i["nonce_hex"]), trust, VerifierPolicy(VerifierPin(i["repo"])), i["verification_time_unix"]
+    trust = {k: [anchor(a) for a in v] if isinstance(v, list) else anchor(v) for k, v in i["trust"].items()}
+    return base64.b64decode(i["document_json"]), bytes.fromhex(i["nonce_hex"]), trust, {"repo": i["repo"]}, i["verification_time_unix"]
 
 
 def test_verify_attestation_accepts_the_golden_document_with_its_pinned_facts():
@@ -48,6 +43,8 @@ def test_verify_attestation_rejects_with_the_spec_code():
     with pytest.raises(VerifierError) as err:
         verify_attestation(*inputs("i5-not-endorsed"))
     assert err.value.code == "POLICY_NOT_ENDORSED" and str(err.value).startswith("POLICY_NOT_ENDORSED: ")
+    with pytest.raises(VerifierError, match="^INVALID_INPUT: trust: unknown member amd_chains$"):  # a misspelt member is refused by name (SPEC 3.9.2)
+        verify_attestation(b"", bytes(32), {"amd_chains": []}, {"repo": "o/n"}, 0)
 
 
 def test_rsassa_pss_sha384_salt_48_over_the_message():

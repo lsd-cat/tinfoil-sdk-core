@@ -1,6 +1,6 @@
 """crypto: the native primitives of the Python glue (docs/ports.md section 1),
-bytes in and bytes out, and the trait objects over them: Crypto for EHBP,
-SigstoreCrypto and VerifierCrypto for the two verifier cores.
+bytes in and bytes out, and ``Native``, the one class of the Native trait
+(shared/native.dfy) whose instance is handed to every core.
 
 | method               | used by  | library                                            |
 | x25519               | EHBP     | cryptography X25519                                |
@@ -29,8 +29,8 @@ from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from .._gen import EHBPEvents as ev
-from .._gen import Sigstore, Verifier, _dafny
+from .._gen import Native as gen
+from .._gen import _dafny
 
 # crypto: one native call each, bytes in, bytes out. A failure is an empty
 # result (or ok False for aead_open), which the core rejects by length.
@@ -73,26 +73,6 @@ def random_bytes(length: int) -> bytes:
         return os.urandom(length)
     except Exception:  # noqa: BLE001 - a failure is an empty result
         return b""
-
-
-class Crypto(ev.Crypto):
-    """The core's Crypto: each method converts at the runtime boundary and calls one binding."""
-
-    def X25519(self, scalar: _dafny.Seq, point: _dafny.Seq) -> _dafny.Seq:
-        return _dafny.Seq(x25519(bytes(scalar), bytes(point)))
-
-    def HmacSha256(self, key: _dafny.Seq, data: _dafny.Seq) -> _dafny.Seq:
-        return _dafny.Seq(hmac_sha256(bytes(key), bytes(data)))
-
-    def AeadSeal(self, key: _dafny.Seq, nonce: _dafny.Seq, plaintext: _dafny.Seq) -> _dafny.Seq:
-        return _dafny.Seq(aead_seal(bytes(key), bytes(nonce), bytes(plaintext)))
-
-    def AeadOpen(self, key: _dafny.Seq, nonce: _dafny.Seq, ciphertext: _dafny.Seq) -> tuple[bool, _dafny.Seq]:
-        ok, plaintext = aead_open(bytes(key), bytes(nonce), bytes(ciphertext))
-        return ok, _dafny.Seq(plaintext)
-
-    def RandomBytes(self, length: int) -> _dafny.Seq:
-        return _dafny.Seq(random_bytes(length))
 
 
 # Sigstore (sigstore/core.dfy, trait Crypto): the key is SPKI DER, parsed by
@@ -155,8 +135,25 @@ def verify_rsa_pss_sha384(spki: bytes, msg: bytes, sig: bytes) -> bool:
         return False
 
 
-class SigstoreCrypto(Sigstore.Crypto):
-    """The Sigstore core's Crypto: one conversion and one binding call per method."""
+class Native(gen.Native):
+    """The Native trait (shared/native.dfy): each method converts at the runtime boundary and calls one binding."""
+
+
+    def X25519(self, scalar: _dafny.Seq, point: _dafny.Seq) -> _dafny.Seq:
+        return _dafny.Seq(x25519(bytes(scalar), bytes(point)))
+
+    def HmacSha256(self, key: _dafny.Seq, data: _dafny.Seq) -> _dafny.Seq:
+        return _dafny.Seq(hmac_sha256(bytes(key), bytes(data)))
+
+    def AeadSeal(self, key: _dafny.Seq, nonce: _dafny.Seq, plaintext: _dafny.Seq) -> _dafny.Seq:
+        return _dafny.Seq(aead_seal(bytes(key), bytes(nonce), bytes(plaintext)))
+
+    def AeadOpen(self, key: _dafny.Seq, nonce: _dafny.Seq, ciphertext: _dafny.Seq) -> tuple[bool, _dafny.Seq]:
+        ok, plaintext = aead_open(bytes(key), bytes(nonce), bytes(ciphertext))
+        return ok, _dafny.Seq(plaintext)
+
+    def RandomBytes(self, length: int) -> _dafny.Seq:
+        return _dafny.Seq(random_bytes(length))
 
     def Sha256(self, b: _dafny.Seq) -> _dafny.Seq:
         return _dafny.Seq(sha256(bytes(b)))
@@ -176,9 +173,8 @@ class SigstoreCrypto(Sigstore.Crypto):
     def VerifyEd25519(self, spki: _dafny.Seq, msg: _dafny.Seq, sig: _dafny.Seq) -> bool:
         return verify_ed25519(bytes(spki), bytes(msg), bytes(sig))
 
-
-class VerifierCrypto(SigstoreCrypto, Verifier.Crypto):
-    """The verifier core's Crypto: the Sigstore one plus RSASSA-PSS."""
-
     def VerifyRsaPssSha384(self, spki: _dafny.Seq, msg: _dafny.Seq, sig: _dafny.Seq) -> bool:
         return verify_rsa_pss_sha384(bytes(spki), bytes(msg), bytes(sig))
+
+
+NATIVE = Native()  # stateless: one for every core

@@ -17,13 +17,12 @@ func json(_ path: String) -> Any { try! JSONSerialization.jsonObject(with: Data(
 func anchor(_ a: [String: Any]) -> [String: Any] { (a["ref"] as? String).map { json("trust/\($0).json") as! [String: Any] } ?? a }
 let fx = (json("golden.json") as! [[String: Any]]).first { $0["id"] as? String == "golden-happy" }!
 let ins = fx["inputs"] as! [String: Any]
-let trustIn = ins["trust"] as! [String: Any]
-let amd = (trustIn["amd"] as! [[String: Any]]).map(anchor).map { Data("\(($0["ask_pem"] as! String).trimmingCharacters(in: .whitespacesAndNewlines))\n\(($0["ark_pem"] as! String).trimmingCharacters(in: .whitespacesAndNewlines))\n".utf8) }
-let intel = (trustIn["intel"] as? [String: Any]).map { Data((anchor($0)["root_pem"] as! String).utf8) } ?? Data()
-let trust = VerifierTrust(sigstoreRoot: Data(base64Encoded: anchor(trustIn["sigstore"] as! [String: Any])["trusted_root_json"] as! String)!, amdChains: amd, intelRootPem: intel)
+// The trust anchors inlined (verifier/SPEC.md 3.9.2), the pin as the policy, both as JSON.
+let trustIn = (ins["trust"] as! [String: Any]).mapValues { (v) -> Any in (v as? [[String: Any]]).map { $0.map(anchor) } ?? anchor(v as! [String: Any]) }
+let trust = try! JSONSerialization.data(withJSONObject: trustIn)
 let document = Data(base64Encoded: ins["document_json"] as! String)!
 let nonce = Data(hexString: ins["nonce_hex"] as! String)!
-let policy = VerifierPolicy(pin: VerifierPin(repo: ins["repo"] as! String, tag: nil, digest: nil, project: false), maxAge: 0, pinnedLaunch: nil, registryIds: [])
+let policy = try! JSONSerialization.data(withJSONObject: ["repo": ins["repo"] as! String])
 let now = (ins["verification_time_unix"] as! NSNumber).int64Value
 
 func exchange(_ client: EHBPClient) async throws {

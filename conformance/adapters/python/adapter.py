@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 
 from ehbp import (
-    Client, Discover, SigstoreArtifact, SigstoreError, TinfoilKeys, VerifierError, VerifierTrust, code_of, core,
+    Client, Discover, SigstoreArtifact, SigstoreError, VerifierError, code_of, core,
     discover, self_check, verifier_stage, verify_bundle,
 )
 from ehbp.errors import InvalidInputError
@@ -93,15 +93,12 @@ def run(fx: dict, res: dict) -> None:
         # The sigstore family (conformance/schema/sigstore-fixture.schema.json; the harness inlines the root).
         ins = fx["inputs"]
         artifact = SigstoreArtifact(data=hex_in(fx, "artifact_hex")) if ins.get("artifact_hex") is not None else SigstoreArtifact(digest=hex_in(fx, "digest_hex"))
-        verify_bundle(b64_in(fx, "bundle_json"), b64_in(fx, "trusted_root_json"), ins["policy"], artifact, ins["policy"].get("now"))
+        verify_bundle(b64_in(fx, "bundle_json"), b64_in(fx, "trusted_root_json"), ins["policy"], artifact)
     elif op == "verifier_stage":
-        # The verifier family (conformance/schema/verifier-fixture.schema.json; the harness inlines the anchors): the facts as UTF-8 hex.
+        # The verifier family (conformance/schema/verifier-fixture.schema.json; the harness inlines the anchors and shapes the policy): the facts as UTF-8 hex.
         ins = fx["inputs"]
-        keys = ins.get("tinfoil_keys")
-        trust = VerifierTrust(b64_in(fx, "sigstore_root_json"), [c.encode() for c in ins["amd_chain_pems"]], str_in(fx, "intel_root_pem").encode(),
-                              keys and TinfoilKeys(*([base64.b64decode(k) for k in keys[n]] for n in ("config_keys", "freshness_keys", "registry_roots"))))
-        facts = verifier_stage(str_in(fx, "stage"), b64_in(fx, "document_json"), hex_in(fx, "nonce_hex") if ins["nonce_hex"] else None, str_in(fx, "repo"), trust,
-                               int_in(fx, "verification_time_unix"), project=ins["pin_kind"] == "project", registry_ids=ins["registry_ids"])
+        facts = verifier_stage(str_in(fx, "stage"), b64_in(fx, "document_json"), hex_in(fx, "nonce_hex") if ins["nonce_hex"] else None, ins["trust"], ins["policy"],
+                               int_in(fx, "verification_time_unix"))
         res["body_hex"] = facts.encode().hex()
     else:
         raise InvalidInputError(f"unknown operation {op}")

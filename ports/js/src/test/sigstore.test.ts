@@ -14,7 +14,7 @@ const fixtures: any[] = JSON.parse(readFileSync(VECTORS + 'synthetic.json', 'utf
 const run = (id: string) => {
   const { inputs } = fixtures.find((f) => f.id === id);
   const root = readFileSync(VECTORS + `roots/${inputs.trusted_root_ref}.json`);
-  return verifyBundle(Buffer.from(inputs.bundle_json, 'base64'), new Uint8Array(root), inputs.policy, { digest: unhex(inputs.digest_hex) }, inputs.policy.now);
+  return verifyBundle(Buffer.from(inputs.bundle_json, 'base64'), new Uint8Array(root), inputs.policy, { digest: unhex(inputs.digest_hex) });
 };
 
 it('verifyBundle accepts the pinned-certificate fixture', async () => {
@@ -27,7 +27,7 @@ it('verifyBundle accepts the pinned-certificate fixture', async () => {
 it('a loaded trusted root verifies like its bytes and a bad one fails on load', async () => {
   const { inputs } = fixtures.find((f) => f.id === 'synthetic-pinned-certificate-accepts');
   const root = await loadTrustedRoot(new Uint8Array(readFileSync(VECTORS + `roots/${inputs.trusted_root_ref}.json`)));
-  const v = await verifyBundle(Buffer.from(inputs.bundle_json, 'base64'), root, inputs.policy, { digest: unhex(inputs.digest_hex) }, inputs.policy.now);
+  const v = await verifyBundle(Buffer.from(inputs.bundle_json, 'base64'), root, inputs.policy, { digest: unhex(inputs.digest_hex) });
   assert.deepStrictEqual(v, await run('synthetic-pinned-certificate-accepts'));
   await assert.rejects(loadTrustedRoot(new TextEncoder().encode('{}')), (e: unknown) => e instanceof SigstoreError && e.code === 'INVALID_TRUSTED_ROOT');
 });
@@ -36,7 +36,7 @@ it('a 200 KB bundle passes through the core (no array spread in the runtime)', a
   const { inputs } = fixtures.find((f) => f.id === 'synthetic-pinned-certificate-accepts');
   const bundle = { ...JSON.parse(Buffer.from(inputs.bundle_json, 'base64').toString()), pad: 'a'.repeat(200_000) };
   const root = readFileSync(VECTORS + `roots/${inputs.trusted_root_ref}.json`);
-  const v = await verifyBundle(new TextEncoder().encode(JSON.stringify(bundle)), new Uint8Array(root), inputs.policy, { digest: unhex(inputs.digest_hex) }, inputs.policy.now);
+  const v = await verifyBundle(new TextEncoder().encode(JSON.stringify(bundle)), new Uint8Array(root), inputs.policy, { digest: unhex(inputs.digest_hex) });
   assert.deepStrictEqual(v, await run('synthetic-pinned-certificate-accepts'));
 });
 

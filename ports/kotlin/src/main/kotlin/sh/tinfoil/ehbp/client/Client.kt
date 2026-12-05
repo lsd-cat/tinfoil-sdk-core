@@ -30,7 +30,7 @@ import sh.tinfoil.ehbp.protocol.codeOf
 import sh.tinfoil.ehbp.protocol.unwrap
 import sh.tinfoil.ehbp.bytes
 import sh.tinfoil.ehbp.native.BodyReader
-import sh.tinfoil.ehbp.native.Crypto
+import sh.tinfoil.ehbp.native.Native
 import sh.tinfoil.ehbp.native.Http
 import sh.tinfoil.ehbp.native.Session
 import sh.tinfoil.ehbp.native.headerPairs
@@ -107,10 +107,10 @@ private fun discover(origin: Origin, httpClient: OkHttpClient): ByteArray {
     return bytes(x.feed(Event.create_DiscoverStart())!!.dtor_publicKey())
 }
 
-// selfCheck: the core's primitive vectors through this port's Crypto.
+// selfCheck: the core's primitive vectors through this port's native object.
 
 /** selfCheck runs the core's primitive vectors through this language's bindings; empty means pass. */
-fun selfCheck(): List<String> = EHBPEvents.__default.SelfCheck(Crypto).map { it.verbatimString() }
+fun selfCheck(): List<String> = EHBPEvents.__default.SelfCheck(Native).map { it.verbatimString() }
 
 // No HTTP cache either: ciphertext and recovery-bound responses are never written to disk or replayed.
 private fun OkHttpClient.singleTransaction() = newBuilder().followRedirects(false).followSslRedirects(false).cache(null).build()

@@ -26,7 +26,7 @@ for path in sorted(vectors.glob("*.json")):
         times = []
         for _ in range(rounds):
             t0 = time.perf_counter()
-            verify_with_root(bundle, root, i["policy"], artifact, i["policy"].get("now"))
+            verify_with_root(bundle, root, i["policy"], artifact)
             times.append((time.perf_counter() - t0) * 1000)
         per[fx["id"]] = round(sorted(times)[rounds // 2], 2)
 print(json.dumps({"rounds": rounds, "handle": True, "per_fixture": per}))

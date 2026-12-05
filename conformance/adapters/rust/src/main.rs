@@ -11,8 +11,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use tinfoil_ehbp::{
     core::{derive_response_keys, marshal_config, nonce_for, parse_config, parse_token, SessionRecoveryToken},
-    verifier_stage, verify_bundle, Body, Client, Code, Error, KeySource, SigstoreArtifact, SigstoreError, SigstoreIdentity, SigstoreKey, SigstorePolicy,
-    SigstorePolicyKind, SigstoreSan, SigstoreSanType, SigstoreSelector, SigstoreWindow, TinfoilKeys, VerifierError, VerifierTrust,
+    verifier_stage, verify_bundle, Body, Client, Code, Error, KeySource, SigstoreArtifact, SigstoreError, VerifierError,
 };
 
 const HEADER_SUBSET: [&str; 4] = ["ehbp-response-nonce", "content-length", "transfer-encoding", "content-type"];
@@ -150,48 +149,18 @@ async fn run(fx: &Value, out: &mut Out) -> Result<(), Failure> {
             // The sigstore family (conformance/schema/sigstore-fixture.schema.json; the harness inlines the root).
             let ins = &fx["inputs"];
             let artifact = match ins["artifact_hex"].as_str() { Some(_) => SigstoreArtifact::Data(hex_in(fx, "artifact_hex")?), None => SigstoreArtifact::Digest(hex_in(fx, "digest_hex")?) };
-            verify_bundle(&b64_in(fx, "bundle_json"), &b64_in(fx, "trusted_root_json"), &sigstore_policy(&ins["policy"]), &artifact, ins["policy"]["now"].as_i64())?;
+            verify_bundle(&b64_in(fx, "bundle_json"), &b64_in(fx, "trusted_root_json"), ins["policy"].to_string().as_bytes(), &artifact)?;
         }
         "verifier_stage" => {
-            // The verifier family (conformance/schema/verifier-fixture.schema.json; the harness inlines the anchors): the facts as UTF-8 hex.
+            // The verifier family (conformance/schema/verifier-fixture.schema.json; the harness inlines the anchors and shapes the policy): the facts as UTF-8 hex.
             let ins = &fx["inputs"];
-            let b64s = |v: &Value| v.as_array().into_iter().flatten().map(|k| base64::engine::general_purpose::STANDARD.decode(k.as_str().unwrap_or("")).unwrap_or_default()).collect();
-            let trust = VerifierTrust {
-                sigstore_root: b64_in(fx, "sigstore_root_json"),
-                amd_chains: ins["amd_chain_pems"].as_array().into_iter().flatten().map(|c| c.as_str().unwrap_or("").as_bytes().to_vec()).collect(),
-                intel_root_pem: str_in(fx, "intel_root_pem").as_bytes().to_vec(),
-                tinfoil_keys: ins.get("tinfoil_keys").map(|k| TinfoilKeys { config_keys: b64s(&k["config_keys"]), freshness_keys: b64s(&k["freshness_keys"]), registry_roots: b64s(&k["registry_roots"]) }),
-            };
             let nonce = if str_in(fx, "nonce_hex").is_empty() { None } else { Some(hex_in(fx, "nonce_hex")?) };
-            let ids: Vec<String> = ins["registry_ids"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
-            let facts = verifier_stage(str_in(fx, "stage"), &b64_in(fx, "document_json"), nonce.as_deref(), str_in(fx, "repo"), &trust, int_in(fx, "verification_time_unix") as i64, ins["pin_kind"] == "project", &ids)?;
+            let facts = verifier_stage(str_in(fx, "stage"), &b64_in(fx, "document_json"), nonce.as_deref(), ins["trust"].to_string().as_bytes(), ins["policy"].to_string().as_bytes(), int_in(fx, "verification_time_unix") as i64)?;
             out.body_hex = Some(hex::encode(facts));
         }
         other => return Err(Error::Coded(Code::InvalidInput, format!("unknown operation {other}")).into()),
     }
     Ok(())
-}
-
-/// The fixture policy (sigstore/SPEC.md 3.5 in the fixture shape) as the library's typed policy.
-fn sigstore_policy(p: &Value) -> SigstorePolicy {
-    let s = |v: &Value| v.as_str().unwrap_or("").to_string();
-    let kind = match p.get("identity").filter(|v| v.is_object()) {
-        Some(id) => SigstorePolicyKind::Identity(SigstoreIdentity {
-            san: id["san"].as_str().map_or_else(|| SigstoreSan::Pattern(s(&id["san_pattern"])), |v| SigstoreSan::Exact(v.into())),
-            san_type: match id["san_type"].as_str() { Some("URI") => SigstoreSanType::Uri, Some("EMAIL") => SigstoreSanType::Email, _ => SigstoreSanType::OtherName },
-            issuer: s(&id["issuer"]),
-            extensions: id["extensions"].as_array().into_iter().flatten().map(|e| (s(&e["oid"]), s(&e["value"]))).collect(),
-        }),
-        None => SigstorePolicyKind::Keys(p["keys"].as_array().into_iter().flatten().map(|k| {
-            let (hint, valid_for) = (k["hint"].as_str().map(String::from), k.get("valid_for").filter(|v| v.is_object()).map(|w| SigstoreWindow { start: s(&w["start"]), end: w["end"].as_str().map(String::from) }));
-            match k["certificate_der_hex"].as_str() {
-                Some(der) => SigstoreKey::Certificate { der: hex::decode(der).unwrap_or_default(), hint, valid_for },
-                None => SigstoreKey::Key { spki: hex::decode(k["spki_hex"].as_str().unwrap_or("")).unwrap_or_default(), algorithm: s(&k["algorithm"]), hint, valid_for },
-            }
-        }).collect()),
-    };
-    let selector = match p["subject_selector"].as_str() { None | Some("any") => SigstoreSelector::Any, Some("first") => SigstoreSelector::First, Some(n) => SigstoreSelector::Named(n.into()) };
-    SigstorePolicy { kind, tlog_threshold: p["tlog_threshold"].as_u64().unwrap_or(1), sct_threshold: p["sct_threshold"].as_u64().unwrap_or(1), selector, require_observer_time: p["require_observer_time"].as_bool().unwrap_or(true) }
 }
 
 /// A client over the oracle, discovering its key through the library.

@@ -4,7 +4,7 @@
 // is the core's. The surface is docs/ports.md section 3 and nothing else.
 import { type Fault, type Origin, type Result, type State, EHBP, EHBPEvents, EMPTY, Event, Option, Seq, Std_Wrappers, Token, _dafny, core, ev, int } from './bundle.js';
 import { Http, decrypted, headerPairs, headerSeq, prefixed } from './native/http.js';
-import { ehbpCrypto } from './native/crypto.js';
+import { native } from './native/crypto.js';
 import { Session } from './native/session.js';
 import { canStreamUpload } from './spool.js';
 import { InvalidInputError, unwrap } from './errors.js';
@@ -163,5 +163,5 @@ export class Transport {
 
 /** The core's self-check through this port's crypto: the failed checks, empty on pass. */
 export async function selfCheck(): Promise<string[]> {
-  return Array.from(await ev.SelfCheck(ehbpCrypto), (s) => s.toVerbatimString(false));
+  return Array.from(await ev.SelfCheck(native), (s) => s.toVerbatimString(false));
 }

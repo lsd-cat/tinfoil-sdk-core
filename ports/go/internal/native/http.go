@@ -62,7 +62,7 @@ func (x *Http) Feed(e ev.Event) (ev.Action, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	var out wrappers.Option
-	x.state, out = ev.Companion_Default___.Run(Crypto{}, x, x.session, x.state, e)
+	x.state, out = ev.Companion_Default___.Run(Native{}, x, x.session, x.state, e)
 	if !x.handed {
 		x.close(requestBody) // the core never asked for it
 	}

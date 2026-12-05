@@ -315,25 +315,21 @@ def load_sigstore(fixture):
 
 
 def load_verifier(fixture):
-    """A verifier fixture in the harness shape, as conformance/tools/verifier_run.py
-    feeds the core: the stage, the exact document, the nonce, the pin, the trust
-    anchors inlined (each AMD chain as one PEM: ASK then ARK) and the clock
-    (NEEDS_CLOCK_NOW when the case pins none). The expectation is the pinned
-    code and cause, else the layer of the tinfoil code; on acceptance the
-    pinned facts, which the adapter reports as the UTF-8 hex of `name=value;...`."""
+    """A verifier fixture in the harness shape, as the core's RunStage takes it:
+    the stage, the exact document, the nonce, the trust anchors inlined
+    (verifier/SPEC.md 3.9.2), the policy of 3.9.1 (the pin by its kind and the
+    registry ids) and the clock (NEEDS_CLOCK_NOW when the case pins none). The
+    expectation is the pinned code and cause, else the layer of the tinfoil
+    code; on acceptance the pinned facts, which the adapter reports as the
+    UTF-8 hex of `name=value;...`."""
     inp = fixture["inputs"]
     anchor = lambda a: json.loads((FIXTURE_DIR / "trust" / f"{a['ref']}.json").read_text()) if "ref" in a else a  # noqa: E731
-    trust = inp["trust"]
-    inputs = {"stage": fixture["operation"], "document_json": inp["document_json"], "nonce_hex": inp["nonce_hex"], "repo": inp["repo"],
-              "pin_kind": inp.get("pin_kind", "repo"), "registry_ids": inp.get("registry_ids", []),
-              "verification_time_unix": inp.get("verification_time_unix", NEEDS_CLOCK_NOW),
-              "amd_chain_pems": [anchor(a)["ask_pem"].strip() + "\n" + anchor(a)["ark_pem"].strip() + "\n" for a in trust.get("amd", [])],
-              "intel_root_pem": anchor(trust["intel"])["root_pem"] if "intel" in trust else "",
-              "sigstore_root_json": anchor(trust["sigstore"])["trusted_root_json"] if "sigstore" in trust else ""}
-    if "tinfoil" in trust:  # the key sets of SPEC 3.6.6 as base64 SPKI DER (the PEM bodies); absent: the signing key of 4.4.1
-        keys = anchor(trust["tinfoil"])
-        pem_der = lambda pem: "".join(l for l in pem.strip().splitlines() if not l.startswith("-----"))  # noqa: E731
-        inputs["tinfoil_keys"] = {k: [pem_der(p) for p in keys[k + "_pem"]] for k in ("config_keys", "freshness_keys", "registry_roots")}
+    policy = {inp.get("pin_kind", "repo"): inp["repo"]}
+    if "registry_ids" in inp:
+        policy["registry_ids"] = inp["registry_ids"]
+    inputs = {"stage": fixture["operation"], "document_json": inp["document_json"], "nonce_hex": inp["nonce_hex"],
+              "trust": {k: [anchor(a) for a in v] if isinstance(v, list) else anchor(v) for k, v in inp["trust"].items()}, "policy": policy,
+              "verification_time_unix": inp.get("verification_time_unix", NEEDS_CLOCK_NOW)}
     exp = fixture["expect"]
     expect = {"outcome": exp["outcome"]}
     if exp["outcome"] == "ok":

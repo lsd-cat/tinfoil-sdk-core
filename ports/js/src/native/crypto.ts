@@ -1,10 +1,9 @@
 // crypto: the native primitives of the JavaScript glue (docs/ports.md
-// section 1), bytes in and bytes out. The three cores call their Crypto
-// traits from methods that build/patch-runtime.py makes asynchronous
-// (asyncify), so the trait methods are WebCrypto; `ehbpCrypto`,
-// `sigstoreCrypto` and `verifierCrypto` are the trait objects handed to the
-// cores. Only the digest form of ECDSA
-// stays synchronous, on noble: WebCrypto hashes the message itself.
+// section 1), bytes in and bytes out, and `native`, the one object of the
+// Native trait (shared/native.dfy) handed to every core. The cores call it
+// from methods that build/patch-runtime.py makes asynchronous (asyncify), so
+// the methods are WebCrypto. Only the digest form of ECDSA stays
+// synchronous, on noble: WebCrypto hashes the message itself.
 //
 // | method             | used by  | library                                          |
 // | x25519             | EHBP     | @noble/curves (sync)                             |
@@ -160,27 +159,18 @@ export async function verifyRsaPssSha384(spkiDer: Uint8Array, msg: Uint8Array, s
   } catch { return false; }
 }
 
-/** The EHBP core's Crypto trait object (PerformCrypto in ehbp/events.dfy): one conversion and one binding call per method. */
-export const ehbpCrypto = {
+/** The Native trait object (shared/native.dfy): one conversion and one binding call per method, handed to every core. */
+export const native = {
   X25519(scalar: Bytes, point: Bytes): Bytes { return new _dafny.Bytes(x25519(scalar.toBytes(), point.toBytes())); },
   async HmacSha256(key: Bytes, data: Bytes): Promise<Bytes> { return new _dafny.Bytes(await hmacSha256(key.toBytes(), data.toBytes())); },
   async AeadSeal(key: Bytes, nonce: Bytes, plaintext: Bytes): Promise<Bytes> { return new _dafny.Bytes(await aeadSeal(key.toBytes(), nonce.toBytes(), plaintext.toBytes())); },
   async AeadOpen(key: Bytes, nonce: Bytes, ciphertext: Bytes): Promise<[boolean, Bytes]> { const [ok, plaintext] = await aeadOpen(key.toBytes(), nonce.toBytes(), ciphertext.toBytes()); return [ok, new _dafny.Bytes(plaintext)]; },
   RandomBytes(length: BigNumber): Bytes { return new _dafny.Bytes(randomBytes(num(length))); },
-};
-
-/** The Sigstore core's Crypto trait object: one conversion and one binding call per method. */
-export const sigstoreCrypto = {
   Sha256: async (b: Bytes): Promise<Bytes> => new _dafny.Bytes(await sha256(b.toBytes())),
   Sha384: async (b: Bytes): Promise<Bytes> => new _dafny.Bytes(await sha384(b.toBytes())),
   VerifyEcdsa: (spki: Bytes, digest: Bytes, sig: Bytes): boolean => verifyEcdsa(spki.toBytes(), digest.toBytes(), sig.toBytes()),
   VerifyEcdsaSha256: (spki: Bytes, msg: Bytes, sig: Bytes): Promise<boolean> => verifyEcdsaSha256(spki.toBytes(), msg.toBytes(), sig.toBytes()),
   VerifyEcdsaSha384: (spki: Bytes, msg: Bytes, sig: Bytes): Promise<boolean> => verifyEcdsaSha384(spki.toBytes(), msg.toBytes(), sig.toBytes()),
   VerifyEd25519: (spki: Bytes, msg: Bytes, sig: Bytes): Promise<boolean> => verifyEd25519(spki.toBytes(), msg.toBytes(), sig.toBytes()),
-};
-
-/** The verifier core's Crypto trait object: the Sigstore one plus RSASSA-PSS. */
-export const verifierCrypto = {
-  ...sigstoreCrypto,
   VerifyRsaPssSha384: (spki: Bytes, msg: Bytes, sig: Bytes): Promise<boolean> => verifyRsaPssSha384(spki.toBytes(), msg.toBytes(), sig.toBytes()),
 };

@@ -1,6 +1,6 @@
 //! crypto: the native primitives of the Rust glue (docs/ports.md section 1),
-//! bytes in and bytes out, and the trait objects over them: `Crypto` for EHBP,
-//! `CoreCrypto` for the Sigstore and verifier cores.
+//! bytes in and bytes out, and `Native`, the one object of the Native trait
+//! (shared/native.dfy) handed to every core.
 //!
 //! | method                | used by  | library                                                                 |
 //! | x25519                | EHBP     | x25519-dalek                                                            |
@@ -23,7 +23,7 @@ use aes_gcm::{
 use dafny_runtime::{DynAny, Object, UpcastObject, UpcastObjectFn};
 use ehbp_core::EHBPEvents as ev;
 use ehbp_core::EHBP::Sequence;
-use ehbp_core::{Sigstore as sigstore, Verifier as verifier};
+use ehbp_core::{Native as native, Sigstore as sigstore, Verifier as verifier};
 use hmac::{Hmac, Mac};
 use p256::{ecdsa::signature::hazmat::PrehashVerifier, pkcs8::DecodePublicKey};
 use rand::{rngs::OsRng, TryRngCore};
@@ -67,31 +67,6 @@ pub(crate) fn random_bytes(length: usize) -> Vec<u8> {
     OsRng.try_fill_bytes(&mut out).ok().map(|()| out).unwrap_or_default()
 }
 
-/// The core's Crypto trait: each method converts at the runtime boundary and
-/// calls one binding. `Crypto::object()` is the handle `PerformCrypto` takes.
-pub(crate) struct Crypto;
-
-#[rustfmt::skip]
-impl Crypto {
-    pub fn object() -> Object<dyn ev::Crypto> { UpcastObject::<dyn ev::Crypto>::upcast(Object::new(Crypto).as_ref()) }
-}
-
-#[rustfmt::skip]
-impl ev::Crypto for Crypto {
-    fn X25519(&self, scalar: &Sequence<u8>, point: &Sequence<u8>) -> Sequence<u8> { seq(&x25519(&bytes(scalar), &bytes(point))) }
-    fn HmacSha256(&self, key: &Sequence<u8>, data: &Sequence<u8>) -> Sequence<u8> { seq(&hmac_sha256(&bytes(key), &bytes(data))) }
-    fn AeadSeal(&self, key: &Sequence<u8>, nonce: &Sequence<u8>, plaintext: &Sequence<u8>) -> Sequence<u8> { seq(&aead_seal(&bytes(key), &bytes(nonce), &bytes(plaintext))) }
-    fn AeadOpen(&self, key: &Sequence<u8>, nonce: &Sequence<u8>, ciphertext: &Sequence<u8>) -> (bool, Sequence<u8>) { let (ok, plaintext) = aead_open(&bytes(key), &bytes(nonce), &bytes(ciphertext)); (ok, seq(&plaintext)) }
-    fn RandomBytes(&self, length: &ehbp_core::EHBP::nat) -> Sequence<u8> { seq(&random_bytes(length.clone().into())) }
-}
-
-impl UpcastObject<DynAny> for Crypto {
-    UpcastObjectFn!(DynAny);
-}
-impl UpcastObject<dyn ev::Crypto> for Crypto {
-    UpcastObjectFn!(dyn ev::Crypto);
-}
-
 // Sigstore (sigstore/core.dfy, trait Crypto): the key is SPKI DER, parsed by
 // the curve crate; any malformation is false. Verifier adds RSASSA-PSS.
 
@@ -128,17 +103,30 @@ pub(crate) fn verify_rsa_pss_sha384(spki: &[u8], msg: &[u8], sig: &[u8]) -> bool
     rsa::RsaPublicKey::from_public_key_der(spki).is_ok_and(|key| key.verify(rsa::pss::Pss::new_with_salt::<Sha384>(48), &sha384(msg), sig).is_ok())
 }
 
-/// The Sigstore and verifier cores' Crypto traits over the bindings above; `CoreCrypto::object()` is the handle the shims pass.
-pub(crate) struct CoreCrypto;
+/// The Native trait (shared/native.dfy): each method converts at the runtime boundary and calls one
+/// binding. One struct; the `object` accessors are its handle as each core's trait object.
+pub(crate) struct Native;
 
 #[rustfmt::skip]
-impl CoreCrypto {
-    pub fn object() -> Object<dyn verifier::Crypto> { UpcastObject::<dyn verifier::Crypto>::upcast(Object::new(CoreCrypto).as_ref()) }
-    pub fn sigstore() -> Object<dyn sigstore::Crypto> { UpcastObject::<dyn sigstore::Crypto>::upcast(Object::new(CoreCrypto).as_ref()) }
+impl Native {
+    pub fn ehbp() -> Object<dyn ev::Crypto> { UpcastObject::<dyn ev::Crypto>::upcast(Object::new(Native).as_ref()) }
+    pub fn sigstore() -> Object<dyn sigstore::Crypto> { UpcastObject::<dyn sigstore::Crypto>::upcast(Object::new(Native).as_ref()) }
+    pub fn verifier() -> Object<dyn verifier::Crypto> { UpcastObject::<dyn verifier::Crypto>::upcast(Object::new(Native).as_ref()) }
+}
+
+impl native::Native for Native {}
+
+#[rustfmt::skip]
+impl ev::Crypto for Native {
+    fn X25519(&self, scalar: &Sequence<u8>, point: &Sequence<u8>) -> Sequence<u8> { seq(&x25519(&bytes(scalar), &bytes(point))) }
+    fn HmacSha256(&self, key: &Sequence<u8>, data: &Sequence<u8>) -> Sequence<u8> { seq(&hmac_sha256(&bytes(key), &bytes(data))) }
+    fn AeadSeal(&self, key: &Sequence<u8>, nonce: &Sequence<u8>, plaintext: &Sequence<u8>) -> Sequence<u8> { seq(&aead_seal(&bytes(key), &bytes(nonce), &bytes(plaintext))) }
+    fn AeadOpen(&self, key: &Sequence<u8>, nonce: &Sequence<u8>, ciphertext: &Sequence<u8>) -> (bool, Sequence<u8>) { let (ok, plaintext) = aead_open(&bytes(key), &bytes(nonce), &bytes(ciphertext)); (ok, seq(&plaintext)) }
+    fn RandomBytes(&self, length: &ehbp_core::EHBP::nat) -> Sequence<u8> { seq(&random_bytes(length.clone().into())) }
 }
 
 #[rustfmt::skip]
-impl sigstore::Crypto for CoreCrypto {
+impl sigstore::Crypto for Native {
     fn Sha256(&self, b: &Sequence<u8>) -> Sequence<u8> { seq(&sha256(&bytes(b))) }
     fn Sha384(&self, b: &Sequence<u8>) -> Sequence<u8> { seq(&sha384(&bytes(b))) }
     fn VerifyEcdsa(&self, spki: &Sequence<u8>, digest: &Sequence<u8>, sig: &Sequence<u8>) -> bool { verify_ecdsa(&bytes(spki), &bytes(digest), &bytes(sig)) }
@@ -148,16 +136,22 @@ impl sigstore::Crypto for CoreCrypto {
 }
 
 #[rustfmt::skip]
-impl verifier::Crypto for CoreCrypto {
+impl verifier::Crypto for Native {
     fn VerifyRsaPssSha384(&self, spki: &Sequence<u8>, msg: &Sequence<u8>, sig: &Sequence<u8>) -> bool { verify_rsa_pss_sha384(&bytes(spki), &bytes(msg), &bytes(sig)) }
 }
 
-impl UpcastObject<DynAny> for CoreCrypto {
+impl UpcastObject<DynAny> for Native {
     UpcastObjectFn!(DynAny);
 }
-impl UpcastObject<dyn sigstore::Crypto> for CoreCrypto {
+impl UpcastObject<dyn ev::Crypto> for Native {
+    UpcastObjectFn!(dyn ev::Crypto);
+}
+impl UpcastObject<dyn sigstore::Crypto> for Native {
     UpcastObjectFn!(dyn sigstore::Crypto);
 }
-impl UpcastObject<dyn verifier::Crypto> for CoreCrypto {
+impl UpcastObject<dyn verifier::Crypto> for Native {
     UpcastObjectFn!(dyn verifier::Crypto);
+}
+impl UpcastObject<dyn native::Native> for Native {
+    UpcastObjectFn!(dyn native::Native);
 }

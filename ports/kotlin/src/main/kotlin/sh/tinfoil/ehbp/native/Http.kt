@@ -80,7 +80,7 @@ internal class Http(
      */
     fun feed(e: Event): Action? {
         val a = synchronized(this) {
-            val r = EHBPEvents.__default.Run(Crypto, this, session, state, e)
+            val r = EHBPEvents.__default.Run(Native, this, session, state, e)
             state = r.dtor__0() as State
             @Suppress("UNCHECKED_CAST")
             (r.dtor__1() as Option<Action>).takeIf { it.is_Some }?.dtor_value()

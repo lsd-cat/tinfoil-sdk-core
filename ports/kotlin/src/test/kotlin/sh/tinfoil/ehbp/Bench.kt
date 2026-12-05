@@ -54,7 +54,7 @@ private fun benchSigstore(rounds: Int) {
             val raw = i["trusted_root_ref"]?.let { vectors.resolve("roots/${it.jsonPrimitive.content}.json").readBytes() } ?: Base64.getDecoder().decode(i["trusted_root_json"]!!.jsonPrimitive.content)
             val root = loadTrustedRoot(raw)
             val bundle = Base64.getDecoder().decode(i["bundle_json"]!!.jsonPrimitive.content)
-            val policy = fixturePolicy(i["policy"]!!.jsonObject)
+            val policy = i["policy"]!!.jsonObject.toString()
             val artifact = SigstoreArtifact(digest = hex(i["digest_hex"]!!.jsonPrimitive.content))
             val times = (1..rounds).map { val t0 = System.nanoTime(); verifyWithRoot(bundle, root, policy, artifact); (System.nanoTime() - t0) / 1e6 }.sorted()
             per += "\"${fx["id"]!!.jsonPrimitive.content}\": ${"%.2f".format(times[rounds / 2])}"

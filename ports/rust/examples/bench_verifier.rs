@@ -7,7 +7,7 @@
 
 use base64::Engine;
 use serde_json::Value;
-use tinfoil_ehbp::{verify_attestation, Body, Client, KeySource, VerifierPin, VerifierPolicy, VerifierTrust};
+use tinfoil_ehbp::{verify_attestation, Body, Client, KeySource};
 
 async fn exchange(client: &Client) {
     let body = vec![b'a'; 1024];
@@ -26,17 +26,14 @@ fn main() {
     let i = &fx["inputs"];
     let t = &i["trust"];
     let b64 = |s: &str| base64::engine::general_purpose::STANDARD.decode(s).unwrap();
-    let trust = VerifierTrust {
-        sigstore_root: b64(anchor(&t["sigstore"])["trusted_root_json"].as_str().unwrap()),
-        amd_chains: t["amd"].as_array().unwrap().iter().map(|a| { let a = anchor(a); format!("{}\n{}\n", a["ask_pem"].as_str().unwrap().trim(), a["ark_pem"].as_str().unwrap().trim()).into_bytes() }).collect(),
-        intel_root_pem: t.get("intel").map(|a| anchor(a)["root_pem"].as_str().unwrap().as_bytes().to_vec()).unwrap_or_default(),
-        tinfoil_keys: None,
-    };
+    // The trust anchors inlined (SPEC 3.9.2), the pin as the policy.
+    let trust: serde_json::Map<String, Value> = t.as_object().unwrap().iter().map(|(k, v)| (k.clone(), match v.as_array() { Some(xs) => Value::Array(xs.iter().map(anchor).collect()), None => anchor(v) })).collect();
+    let trust = Value::Object(trust).to_string();
     let document = b64(i["document_json"].as_str().unwrap());
     let nonce = hex::decode(i["nonce_hex"].as_str().unwrap()).unwrap();
-    let policy = VerifierPolicy::new(VerifierPin::repo(i["repo"].as_str().unwrap()));
+    let policy = serde_json::json!({ "repo": i["repo"] }).to_string();
     let now = i["verification_time_unix"].as_i64().unwrap();
-    let verify = || { verify_attestation(&document, &nonce, &trust, &policy, now).unwrap(); };
+    let verify = || { verify_attestation(&document, &nonce, trust.as_bytes(), policy.as_bytes(), now).unwrap(); };
     let rt = tokio::runtime::Runtime::new().unwrap();
     let base = std::env::var("ORACLE_URL").unwrap_or_default();
     let warm = if mode == "verifier" { None } else { Some(rt.block_on(Client::new(&base, KeySource::Discover, None)).expect("discover")) };

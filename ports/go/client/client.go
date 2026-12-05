@@ -229,7 +229,7 @@ func (t *Transport) SessionRecoveryToken() *SessionRecoveryToken {
 
 // SelfCheck runs the core's primitive vectors through this port's Crypto.
 func SelfCheck() []string {
-	failures := ev.Companion_Default___.SelfCheck(native.Crypto{})
+	failures := ev.Companion_Default___.SelfCheck(native.Native{})
 	var out []string
 	for i := uint32(0); i < failures.Cardinality(); i++ {
 		out = append(out, failures.Select(i).(_dafny.Sequence).VerbatimString(false))

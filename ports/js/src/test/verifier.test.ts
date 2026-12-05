@@ -13,21 +13,11 @@ const VECTORS = '../../conformance/vectors/verifier/'; // npm test runs in ports
 const fixtures: any[] = JSON.parse(readFileSync(VECTORS + 'golden.json', 'utf8'));
 const anchor = (a: any) => ('ref' in a ? JSON.parse(readFileSync(VECTORS + `trust/${a.ref}.json`, 'utf8')) : a);
 const utf8 = (s: string) => new TextEncoder().encode(s);
-/** The fixture's inputs as the shim takes them (the AMD chain as one PEM: ASK then ARK, as verifier_run.py). */
-const inputsOf = (fx: any) => {
-  const { trust, ...inputs } = fx.inputs;
-  return {
-    document: new Uint8Array(Buffer.from(inputs.document_json, 'base64')), nonce: unhex(inputs.nonce_hex), repo: inputs.repo as string, now: inputs.verification_time_unix as number,
-    trust: {
-      sigstoreRoot: new Uint8Array(Buffer.from(trust.sigstore ? anchor(trust.sigstore).trusted_root_json : '', 'base64')),
-      amdChains: (trust.amd ?? []).map((a: any) => utf8(anchor(a).ask_pem.trim() + '\n' + anchor(a).ark_pem.trim() + '\n')),
-      intelRootPem: utf8(trust.intel ? anchor(trust.intel).root_pem : ''),
-    },
-  };
-};
+/** The fixture's inputs as the shim takes them: the trust anchors inlined (SPEC 3.9.2), the pin as the policy. */
 const run = (id: string) => {
-  const { document, nonce, repo, trust, now } = inputsOf(fixtures.find((f) => f.id === id));
-  return verifyAttestation(document, nonce, trust, { pin: { repo } }, now);
+  const { trust, ...inputs } = fixtures.find((f) => f.id === id).inputs;
+  const inlined = Object.fromEntries(Object.entries(trust).map(([k, v]) => [k, Array.isArray(v) ? v.map(anchor) : anchor(v)]));
+  return verifyAttestation(new Uint8Array(Buffer.from(inputs.document_json, 'base64')), unhex(inputs.nonce_hex), inlined, { repo: inputs.repo }, inputs.verification_time_unix);
 };
 
 it('verifyAttestation accepts the golden document with its pinned facts', async () => {
@@ -42,8 +32,9 @@ it('verifyAttestation accepts the golden document with its pinned facts', async 
   assert.ok(v.expiry > 0);
 });
 
-it('verifyAttestation rejects with the spec code', async () => {
+it('verifyAttestation rejects with the spec code, and a misspelt policy member is refused by name', async () => {
   await assert.rejects(run('i5-not-endorsed'), (e: unknown) => e instanceof VerifierError && e.code === 'POLICY_NOT_ENDORSED' && e.message.startsWith('POLICY_NOT_ENDORSED: '));
+  await assert.rejects(verifyAttestation(new Uint8Array(), new Uint8Array(32), {}, { repo: 'o/n', max_agee: 1 } as any, 0), (e: unknown) => e instanceof VerifierError && e.message === 'INVALID_INPUT: policy: unknown member max_agee');
 });
 
 it('RSASSA-PSS SHA-384 salt 48 over the message', async () => {

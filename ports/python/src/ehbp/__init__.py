@@ -36,12 +36,10 @@ from .sigstore import (
     verify_with_root,
 )
 from .verifier import (
-    TinfoilKeys,
     VerifierCode,
     VerifierConfig,
     VerifierError,
     VerifierItem,
-    VerifierPin,
     VerifierPolicy,
     VerifierResult,
     VerifierTrust,
@@ -56,7 +54,7 @@ __all__ = [
     "core", "errors", "protocol", "sigstore", "verifier", "__version__",
     "SigstoreArtifact", "SigstoreError", "SigstoreResult", "SigstoreSigner", "TrustedRoot",
     "load_trusted_root", "verify_bundle", "verify_with_root",
-    "TinfoilKeys", "VerifierCode", "VerifierConfig", "VerifierError", "VerifierItem", "VerifierPin",
+    "VerifierCode", "VerifierConfig", "VerifierError", "VerifierItem",
     "VerifierPolicy", "VerifierResult", "VerifierTrust", "verifier_stage", "verify_attestation",
     "Code", "EHBPError", "code_of",
     "AEADDecryptFailedError", "ChunkTooLargeError", "DuplicateResponseNonceError",

@@ -38,7 +38,7 @@ for (let r = 0; r < rounds; r++) {
   for (const [i, c] of cases.entries()) {
     const t0 = performance.now();
     let outcome = 'ok';
-    try { await verifyBundle(c.bundle, c.root, c.policy, c.artifact, c.policy.now); } catch { outcome = 'error'; }
+    try { await verifyBundle(c.bundle, c.root, c.policy, c.artifact); } catch { outcome = 'error'; }
     times[i].push(performance.now() - t0);
     if (outcome !== c.expect) mismatches++;
   }

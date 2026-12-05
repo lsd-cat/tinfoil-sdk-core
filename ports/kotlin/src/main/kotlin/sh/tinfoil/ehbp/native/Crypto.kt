@@ -1,6 +1,6 @@
 // crypto: the native primitives of the Kotlin glue (docs/ports.md section 1),
-// bytes in and bytes out, and the trait objects over them: Crypto for EHBP,
-// SigstoreCrypto and VerifierCrypto for the two verifier cores.
+// bytes in and bytes out, and `Native`, the one object of the Native trait
+// (shared/native.dfy) handed to every core.
 //
 // | method             | used by  | library                                                                |
 // | x25519             | EHBP     | BouncyCastle X25519 (the JDK's needs Android 33)                       |
@@ -17,6 +17,7 @@
 // | verifyRsaPssSha384 | Verifier | BouncyCastle PSSSigner: SHA-384, MGF1-SHA-384, salt 48, over the message (the JDK's RSASSA-PSS parameters need Android 23) |
 package sh.tinfoil.ehbp.native
 
+import Native.Native as NativeTrait
 import org.bouncycastle.crypto.digests.SHA256Digest
 import org.bouncycastle.crypto.digests.SHA384Digest
 import org.bouncycastle.crypto.engines.RSAEngine
@@ -84,15 +85,6 @@ internal fun randomBytes(length: Int): ByteArray {
     return try { ByteArray(length).also { random.nextBytes(it) } } catch (e: Exception) { null } ?: ByteArray(0)
 }
 
-/** The core's Crypto: each method converts at the runtime boundary and calls one binding. */
-internal object Crypto : EHBPEvents.Crypto {
-    override fun X25519(scalar: Bytes, point: Bytes): Bytes = DafnySequence.fromBytes(x25519(bytes(scalar), bytes(point)))
-    override fun HmacSha256(key: Bytes, data: Bytes): Bytes = DafnySequence.fromBytes(hmacSha256(bytes(key), bytes(data)))
-    override fun AeadSeal(key: Bytes, nonce: Bytes, plaintext: Bytes): Bytes = DafnySequence.fromBytes(aeadSeal(bytes(key), bytes(nonce), bytes(plaintext)))
-    override fun AeadOpen(key: Bytes, nonce: Bytes, ciphertext: Bytes): Tuple2<Boolean, Bytes> = aeadOpen(bytes(key), bytes(nonce), bytes(ciphertext)).let { (ok, plaintext) -> Tuple2.create(ok, DafnySequence.fromBytes(plaintext)) }
-    override fun RandomBytes(length: BigInteger): Bytes = DafnySequence.fromBytes(randomBytes(length.toInt()))
-}
-
 // Sigstore (sigstore/core.dfy, trait Crypto): the key is SPKI DER, parsed by the
 // JDK's KeyFactory or BouncyCastle; any malformation is false.
 
@@ -122,17 +114,18 @@ internal fun verifyRsaPssSha384(spki: ByteArray, msg: ByteArray, sig: ByteArray)
     key != null && PSSSigner(RSAEngine(), SHA384Digest(), 48).run { init(false, key); update(msg, 0, msg.size); verifySignature(sig) }
 } catch (e: Exception) { false }
 
-/** The Sigstore core's Crypto: one conversion and one binding call per method. */
-internal open class SigstoreCrypto : Sigstore.Crypto {
+/** The Native trait (shared/native.dfy): each method converts at the runtime boundary and calls one binding; the one object every core takes. */
+internal object Native : NativeTrait {
+    override fun X25519(scalar: Bytes, point: Bytes): Bytes = DafnySequence.fromBytes(x25519(bytes(scalar), bytes(point)))
+    override fun HmacSha256(key: Bytes, data: Bytes): Bytes = DafnySequence.fromBytes(hmacSha256(bytes(key), bytes(data)))
+    override fun AeadSeal(key: Bytes, nonce: Bytes, plaintext: Bytes): Bytes = DafnySequence.fromBytes(aeadSeal(bytes(key), bytes(nonce), bytes(plaintext)))
+    override fun AeadOpen(key: Bytes, nonce: Bytes, ciphertext: Bytes): Tuple2<Boolean, Bytes> = aeadOpen(bytes(key), bytes(nonce), bytes(ciphertext)).let { (ok, plaintext) -> Tuple2.create(ok, DafnySequence.fromBytes(plaintext)) }
+    override fun RandomBytes(length: BigInteger): Bytes = DafnySequence.fromBytes(randomBytes(length.toInt()))
     override fun Sha256(b: Bytes): Bytes = DafnySequence.fromBytes(sha256(bytes(b)))
     override fun Sha384(b: Bytes): Bytes = DafnySequence.fromBytes(sha384(bytes(b)))
     override fun VerifyEcdsa(spki: Bytes, digest: Bytes, sig: Bytes): Boolean = verifyEcdsa(bytes(spki), bytes(digest), bytes(sig))
     override fun VerifyEcdsaSha256(spki: Bytes, msg: Bytes, sig: Bytes): Boolean = verifyEcdsaSha256(bytes(spki), bytes(msg), bytes(sig))
     override fun VerifyEcdsaSha384(spki: Bytes, msg: Bytes, sig: Bytes): Boolean = verifyEcdsaSha384(bytes(spki), bytes(msg), bytes(sig))
     override fun VerifyEd25519(spki: Bytes, msg: Bytes, sig: Bytes): Boolean = verifyEd25519(bytes(spki), bytes(msg), bytes(sig))
-}
-
-/** The verifier core's Crypto: the Sigstore one plus RSASSA-PSS. */
-internal object VerifierCrypto : SigstoreCrypto(), Verifier.Crypto {
     override fun VerifyRsaPssSha384(spki: Bytes, msg: Bytes, sig: Bytes): Boolean = verifyRsaPssSha384(bytes(spki), bytes(msg), bytes(sig))
 }

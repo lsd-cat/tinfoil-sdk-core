@@ -47,7 +47,7 @@ func TestHpkeVectorWithNativePrimitives(t *testing.T) {
 	start := ev.Companion_Default___.SenderStart(_dafny.SeqOfBytes(pkR), _dafny.SeqOfBytes(info))
 	out := ev.Companion_HpkeOut_.Create_HContinue_((*start.IndexInt(0)).(ev.Hpke), (*start.IndexInt(1)).(ev.Action))
 	for i := 0; i < 64 && out.Is_HContinue(); i++ {
-		e := ev.Companion_Default___.PerformCrypto(native.Crypto{}, out.Dtor_action()).Dtor_e()
+		e := ev.Companion_Default___.PerformCrypto(native.Native{}, out.Dtor_action()).Dtor_e()
 		out = ev.Companion_Default___.HpkeStep(out.Dtor_h(), e)
 	}
 	if !out.Is_HReady() {
@@ -76,8 +76,8 @@ func TestHpkeVectorWithNativePrimitives(t *testing.T) {
 	if hex.EncodeToString(_dafny.ToByteArray(seal.Dtor_nonce())) != "151d9929e2449747889bc923" {
 		t.Errorf("seal nonce = %x", _dafny.ToByteArray(seal.Dtor_nonce()))
 	}
-	sealed := ev.Companion_Default___.PerformCrypto(native.Crypto{}, seal).Dtor_e()
-	opened := ev.Companion_Default___.PerformCrypto(native.Crypto{}, ev.Companion_Default___.OpenAction(ctx, sealed.Dtor_ciphertext())).Dtor_e()
+	sealed := ev.Companion_Default___.PerformCrypto(native.Native{}, seal).Dtor_e()
+	opened := ev.Companion_Default___.PerformCrypto(native.Native{}, ev.Companion_Default___.OpenAction(ctx, sealed.Dtor_ciphertext())).Dtor_e()
 	if !opened.Dtor_ok() || string(_dafny.ToByteArray(opened.Dtor_plaintext())) != "Beauty is truth, truth beauty" {
 		t.Errorf("open failed: %v", opened)
 	}

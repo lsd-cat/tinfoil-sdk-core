@@ -14,16 +14,11 @@ const rounds = Number(arg('--rounds', 5));
 const mode = arg('--mode', 'verifier');
 const dir = join(dirname(fileURLToPath(import.meta.url)), '../../../conformance/vectors/verifier');
 const anchor = (a) => ('ref' in a ? JSON.parse(readFileSync(join(dir, 'trust', `${a.ref}.json`), 'utf8')) : a);
-const utf8 = (s) => new TextEncoder().encode(s);
 const fx = JSON.parse(readFileSync(join(dir, 'golden.json'), 'utf8')).find((f) => f.id === 'golden-happy');
 const { trust, ...ins } = fx.inputs;
-const t = {
-  sigstoreRoot: Buffer.from(anchor(trust.sigstore).trusted_root_json, 'base64'),
-  amdChains: trust.amd.map((a) => utf8(anchor(a).ask_pem.trim() + '\n' + anchor(a).ark_pem.trim() + '\n')),
-  intelRootPem: utf8(trust.intel ? anchor(trust.intel).root_pem : ''),
-};
+const t = Object.fromEntries(Object.entries(trust).map(([k, v]) => [k, Array.isArray(v) ? v.map(anchor) : anchor(v)])); // the anchors inlined (SPEC 3.9.2)
 const document = Buffer.from(ins.document_json, 'base64');
-const verify = () => verifyAttestation(document, Buffer.from(ins.nonce_hex, 'hex'), t, { pin: { repo: ins.repo } }, ins.verification_time_unix);
+const verify = () => verifyAttestation(document, Buffer.from(ins.nonce_hex, 'hex'), t, { repo: ins.repo }, ins.verification_time_unix);
 const base = process.env.ORACLE_URL;
 const body = new Uint8Array(1024).fill(0x61);
 const exchange = async (transport) => {

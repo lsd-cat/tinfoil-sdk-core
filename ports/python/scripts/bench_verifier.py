@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from ehbp import Client, Discover, VerifierPin, VerifierPolicy, VerifierTrust, verify_attestation
+from ehbp import Client, Discover, verify_attestation
 
 arg = lambda name, dflt: sys.argv[sys.argv.index(name) + 1] if name in sys.argv else dflt  # noqa: E731
 rounds, mode = int(arg("--rounds", 5)), arg("--mode", "verifier")
@@ -23,12 +23,9 @@ vectors = Path(__file__).resolve().parents[3] / "conformance/vectors/verifier"
 anchor = lambda a: json.loads((vectors / "trust" / f"{a['ref']}.json").read_text()) if "ref" in a else a  # noqa: E731
 fx = next(f for f in json.loads((vectors / "golden.json").read_text()) if f["id"] == "golden-happy")
 ins = fx["inputs"]
-trust = ins["trust"]
-t = VerifierTrust(base64.b64decode(anchor(trust["sigstore"])["trusted_root_json"]),
-                  [(anchor(a)["ask_pem"].strip() + "\n" + anchor(a)["ark_pem"].strip() + "\n").encode() for a in trust["amd"]],
-                  anchor(trust["intel"])["root_pem"].encode() if "intel" in trust else b"")
+t = {k: [anchor(a) for a in v] if isinstance(v, list) else anchor(v) for k, v in ins["trust"].items()}  # the anchors inlined (SPEC 3.9.2)
 document = base64.b64decode(ins["document_json"])
-verify = lambda: verify_attestation(document, bytes.fromhex(ins["nonce_hex"]), t, VerifierPolicy(VerifierPin(ins["repo"])), ins["verification_time_unix"])  # noqa: E731
+verify = lambda: verify_attestation(document, bytes.fromhex(ins["nonce_hex"]), t, {"repo": ins["repo"]}, ins["verification_time_unix"])  # noqa: E731
 base, body = os.environ.get("ORACLE_URL", ""), b"a" * 1024
 
 

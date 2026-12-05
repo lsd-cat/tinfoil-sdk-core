@@ -1,9 +1,9 @@
-// Package native is the Go native glue of the event-driven core
-// (ehbp/events.dfy): three objects the core's actions drive, Crypto,
-// Http and Session (one Dafny trait each, docs/ports.md section 1). Http
-// holds the exchange and feeds the core's Run (section 2); the conversions
-// are the patched runtime's (build/patch-runtime.py). Nothing here decides anything.
-// SigstoreCrypto and VerifierCrypto are the trait objects of the two verifier cores.
+// Package native is the Go native glue of the cores: Native, the one object
+// of the Native trait (shared/native.dfy) handed to every core, and the Http
+// and Session objects the EHBP core's actions drive (docs/ports.md section
+// 1). Http holds the exchange and feeds the core's Run (section 2); the
+// conversions are the patched runtime's (build/patch-runtime.py). Nothing
+// here decides anything.
 //
 // | method              | used by  | library                                                                 |
 // | X25519              | EHBP     | crypto/ecdh                                                             |
@@ -103,28 +103,6 @@ func RandomBytes(length int) []byte {
 	return orNil(io.ReadAll(io.LimitReader(Rand, int64(length))))
 }
 
-// Crypto is the core's Crypto trait: each method converts at the runtime
-// boundary and calls one binding.
-type Crypto struct{}
-
-func (Crypto) String() string { return "Crypto" }
-func (Crypto) X25519(scalar, point _dafny.Sequence) _dafny.Sequence {
-	return _dafny.SeqOfBytes(X25519(_dafny.ToByteArray(scalar), _dafny.ToByteArray(point)))
-}
-func (Crypto) HmacSha256(key, data _dafny.Sequence) _dafny.Sequence {
-	return _dafny.SeqOfBytes(HmacSha256(_dafny.ToByteArray(key), _dafny.ToByteArray(data)))
-}
-func (Crypto) AeadSeal(key, nonce, plaintext _dafny.Sequence) _dafny.Sequence {
-	return _dafny.SeqOfBytes(AeadSeal(_dafny.ToByteArray(key), _dafny.ToByteArray(nonce), _dafny.ToByteArray(plaintext)))
-}
-func (Crypto) AeadOpen(key, nonce, ciphertext _dafny.Sequence) (bool, _dafny.Sequence) {
-	ok, plaintext := AeadOpen(_dafny.ToByteArray(key), _dafny.ToByteArray(nonce), _dafny.ToByteArray(ciphertext))
-	return ok, _dafny.SeqOfBytes(plaintext)
-}
-func (Crypto) RandomBytes(length _dafny.Int) _dafny.Sequence {
-	return _dafny.SeqOfBytes(RandomBytes(length.Int()))
-}
-
 // Sigstore (sigstore/core.dfy, trait Crypto): the key is SPKI DER, parsed by
 // crypto/x509; any malformation is false.
 
@@ -157,33 +135,45 @@ func VerifyRsaPssSha384(spki, msg, sig []byte) bool {
 	return err == nil && ok && rsa.VerifyPSS(pub, crypto.SHA384, Sha384(msg), sig, &rsa.PSSOptions{SaltLength: 48, Hash: crypto.SHA384}) == nil
 }
 
-// SigstoreCrypto is the Sigstore core's Crypto trait: one conversion and one binding call per method.
-type SigstoreCrypto struct{}
+// Native is the Native trait (shared/native.dfy): each method converts at the
+// runtime boundary and calls one binding; the one object every core takes.
+type Native struct{}
 
-func (SigstoreCrypto) String() string { return "SigstoreCrypto" }
-func (SigstoreCrypto) Sha256(b _dafny.Sequence) _dafny.Sequence {
+func (Native) String() string { return "Native" }
+func (Native) X25519(scalar, point _dafny.Sequence) _dafny.Sequence {
+	return _dafny.SeqOfBytes(X25519(_dafny.ToByteArray(scalar), _dafny.ToByteArray(point)))
+}
+func (Native) HmacSha256(key, data _dafny.Sequence) _dafny.Sequence {
+	return _dafny.SeqOfBytes(HmacSha256(_dafny.ToByteArray(key), _dafny.ToByteArray(data)))
+}
+func (Native) AeadSeal(key, nonce, plaintext _dafny.Sequence) _dafny.Sequence {
+	return _dafny.SeqOfBytes(AeadSeal(_dafny.ToByteArray(key), _dafny.ToByteArray(nonce), _dafny.ToByteArray(plaintext)))
+}
+func (Native) AeadOpen(key, nonce, ciphertext _dafny.Sequence) (bool, _dafny.Sequence) {
+	ok, plaintext := AeadOpen(_dafny.ToByteArray(key), _dafny.ToByteArray(nonce), _dafny.ToByteArray(ciphertext))
+	return ok, _dafny.SeqOfBytes(plaintext)
+}
+func (Native) RandomBytes(length _dafny.Int) _dafny.Sequence {
+	return _dafny.SeqOfBytes(RandomBytes(length.Int()))
+}
+func (Native) Sha256(b _dafny.Sequence) _dafny.Sequence {
 	return _dafny.SeqOfBytes(Sha256(_dafny.ToByteArray(b)))
 }
-func (SigstoreCrypto) Sha384(b _dafny.Sequence) _dafny.Sequence {
+func (Native) Sha384(b _dafny.Sequence) _dafny.Sequence {
 	return _dafny.SeqOfBytes(Sha384(_dafny.ToByteArray(b)))
 }
-func (SigstoreCrypto) VerifyEcdsa(spki, digest, sig _dafny.Sequence) bool {
+func (Native) VerifyEcdsa(spki, digest, sig _dafny.Sequence) bool {
 	return VerifyEcdsa(_dafny.ToByteArray(spki), _dafny.ToByteArray(digest), _dafny.ToByteArray(sig))
 }
-func (SigstoreCrypto) VerifyEcdsaSha256(spki, msg, sig _dafny.Sequence) bool {
+func (Native) VerifyEcdsaSha256(spki, msg, sig _dafny.Sequence) bool {
 	return VerifyEcdsaSha256(_dafny.ToByteArray(spki), _dafny.ToByteArray(msg), _dafny.ToByteArray(sig))
 }
-func (SigstoreCrypto) VerifyEcdsaSha384(spki, msg, sig _dafny.Sequence) bool {
+func (Native) VerifyEcdsaSha384(spki, msg, sig _dafny.Sequence) bool {
 	return VerifyEcdsaSha384(_dafny.ToByteArray(spki), _dafny.ToByteArray(msg), _dafny.ToByteArray(sig))
 }
-func (SigstoreCrypto) VerifyEd25519(spki, msg, sig _dafny.Sequence) bool {
+func (Native) VerifyEd25519(spki, msg, sig _dafny.Sequence) bool {
 	return VerifyEd25519(_dafny.ToByteArray(spki), _dafny.ToByteArray(msg), _dafny.ToByteArray(sig))
 }
-
-// VerifierCrypto is the verifier core's Crypto trait: the Sigstore one plus RSASSA-PSS.
-type VerifierCrypto struct{ SigstoreCrypto }
-
-func (VerifierCrypto) String() string { return "VerifierCrypto" }
-func (VerifierCrypto) VerifyRsaPssSha384(spki, msg, sig _dafny.Sequence) bool {
+func (Native) VerifyRsaPssSha384(spki, msg, sig _dafny.Sequence) bool {
 	return VerifyRsaPssSha384(_dafny.ToByteArray(spki), _dafny.ToByteArray(msg), _dafny.ToByteArray(sig))
 }

@@ -19,7 +19,7 @@ FIXTURES = {f["id"]: f for f in json.loads((VECTORS / "synthetic.json").read_tex
 def inputs(fixture_id: str):
     i = FIXTURES[fixture_id]["inputs"]
     root = (VECTORS / "roots" / f"{i['trusted_root_ref']}.json").read_bytes()
-    return base64.b64decode(i["bundle_json"]), root, i["policy"], SigstoreArtifact(digest=bytes.fromhex(i["digest_hex"])), i["policy"].get("now")
+    return base64.b64decode(i["bundle_json"]), root, i["policy"], SigstoreArtifact(digest=bytes.fromhex(i["digest_hex"]))
 
 
 def test_verify_bundle_accepts_the_pinned_certificate_fixture():
@@ -30,8 +30,8 @@ def test_verify_bundle_accepts_the_pinned_certificate_fixture():
 
 
 def test_a_loaded_root_verifies_like_its_bytes_and_a_bad_one_fails_on_load():
-    bundle, root, policy, artifact, now = inputs("synthetic-pinned-certificate-accepts")
-    assert verify_with_root(bundle, load_trusted_root(root), policy, artifact, now) == verify_bundle(bundle, root, policy, artifact, now)
+    bundle, root, policy, artifact = inputs("synthetic-pinned-certificate-accepts")
+    assert verify_with_root(bundle, load_trusted_root(root), policy, artifact) == verify_bundle(bundle, root, policy, artifact)
     with pytest.raises(SigstoreError) as err:
         load_trusted_root(b"{}")
     assert err.value.code == "INVALID_TRUSTED_ROOT"
@@ -41,6 +41,9 @@ def test_verify_bundle_rejects_with_the_spec_code():
     with pytest.raises(SigstoreError) as err:
         verify_bundle(*inputs("synthetic-pinned-certificate-other-cert-rejects"))
     assert err.value.code == "KEY_NOT_TRUSTED" and str(err.value).startswith("KEY_NOT_TRUSTED: ")
+    bundle, root, policy, artifact = inputs("synthetic-pinned-certificate-accepts")
+    with pytest.raises(SigstoreError, match="^INVALID_POLICY: policy: unknown member sct_treshold$"):  # a misspelt member is refused by name (SPEC 3.8.1)
+        verify_bundle(bundle, root, {**policy, "sct_treshold": 0}, artifact)
 
 
 def test_hashes_match_fips_180_4():

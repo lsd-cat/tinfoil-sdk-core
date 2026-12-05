@@ -789,7 +789,7 @@ class Site:
             body.append(excerpt(rel, 1, len(lines(rel)), LEXER_OF[lang], open_=f == "crypto", title=f"{f}: {rel}"))
         methods = {check.norm(n): i + 1 for i, l in enumerate(lines(check.native_path(lang, "crypto"))) for n in [m.group(1) for m in [re.match(check.PATTERNS[lang], l)] if m and m.group(1)]}
         traits = [d for d in P.decls if d.parent == "Crypto" and d.kind == "method" and page_of(d.module)]
-        body.append("<h2>Crypto, method by method</h2><p>The methods of every core's <code>Crypto</code> trait against what this port's crypto file declares.</p>"
+        body.append("<h2>Crypto, method by method</h2><p>The twelve methods of the one <code>Native</code> object (shared/native.dfy, the three cores' <code>Crypto</code> traits) against what this port's crypto file declares.</p>"
                     + rows([[decl_link(P.by_key[f"{d.module}.Crypto"]), f"`{d.name}`", f'<a href="{GH}/{check.native_path(lang, "crypto")}#L{methods[check.norm(d.name)]}">line {methods[check.norm(d.name)]}</a>' if check.norm(d.name) in methods else '<span class="muted">not present</span>']
                             for d in traits], ["Core trait", "Method", f"In {check.native_path(lang, 'crypto')}"], cell=lambda c: inline(c) if c.startswith("`") else c))
         body.append("<h2>Shims and role files</h2>" + rows([[role, f"[`{rel}`]({GH}/{rel})", str(len(lines(rel)))] for role, rel in check.ROLES[lang].items()], ["Role", "File", "Lines"]))

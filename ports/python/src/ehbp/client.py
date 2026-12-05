@@ -15,7 +15,8 @@ from typing import IO, Optional, Union
 
 import httpx
 
-from .native.http import CRYPTO, Http, decrypted_body, header_pairs, header_seq
+from .native.crypto import NATIVE
+from .native.http import Http, decrypted_body, header_pairs, header_seq
 from .native.session import Session
 from . import core
 from ._gen import EHBP, Std_Wrappers, _dafny
@@ -183,4 +184,4 @@ def discover(server: str, *, http_client: Optional[httpx.Client] = None) -> byte
 
 def self_check() -> list[str]:
     """Runs the core's primitive vectors through this port's Crypto; the failures."""
-    return [f.VerbatimString(False) for f in ev.default__.SelfCheck(CRYPTO).Elements]
+    return [f.VerbatimString(False) for f in ev.default__.SelfCheck(NATIVE).Elements]

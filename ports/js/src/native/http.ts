@@ -3,7 +3,7 @@
 import { type Action, type BigNumber, type BodyEnd, type Bytes, type HeadersSeq, type State, type Str, EMPTY, Event, Seq, Stream, Tuple, _dafny, ev, int } from '../bundle.js';
 import { error } from '../errors.js';
 import { canStreamUpload, collect, spool } from '../spool.js';
-import { ehbpCrypto } from './crypto.js';
+import { native } from './crypto.js';
 import { type Session } from './session.js';
 
 // http: the only block holding native state. One Http per request or
@@ -48,7 +48,7 @@ export class Http {
 
   /** Runs the core's Run on one caller event (Start, DiscoverStart, CallerRead or CallerClose): the terminal action it reached, if any, read through its accessors; a Fail is thrown instead. */
   async feed(e: Event): Promise<Action | undefined> {
-    let [state, outcome] = await ev.Run(ehbpCrypto, this, this.session, this.state, e);
+    let [state, outcome] = await ev.Run(native, this, this.session, this.state, e);
     this.state = state;
     if (!this.handed) this.close(Stream.create_RequestBody()); // the core never asked for it
     if (outcome.is_None) return undefined;

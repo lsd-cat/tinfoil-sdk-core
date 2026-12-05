@@ -140,14 +140,16 @@ final class Http: @unchecked Sendable {
     }
 }
 
-/// The trait methods of ehbp/events.dfy in declaration order: the callback's method tag (docs/swift-ffi.md).
+/// The one tag table of the callback (docs/swift-ffi.md): EHBP's Crypto, Http and Session methods in
+/// declaration order (ehbp/events.dfy), then the Sigstore and verifier methods of the Native trait (shared/native.dfy).
 enum Method: UInt8 {
     case x25519, hmacSha256, aeadSeal, aeadOpen, randomBytes
     case send, readHead, write, read, close, emitPlaintext
     case beginSession, publishToken, clearToken
+    case sha256, sha384, verifyEcdsa, verifyEd25519, verifyEcdsaSha256, verifyEcdsaSha384, verifyRsaPssSha384
 }
 
-/// The one callback of `ehbp_run` and `ehbp_self_check`: decodes the call, performs it on the Http
+/// The one callback of every entry point: decodes the call, performs it on the Http
 /// behind `ctx` (nil for the crypto methods of a self-check), hands the encoded result back malloc'd (Rust frees it).
 let callback: EhbpCallback = { ctx, method, input, len, out, outLen in
     let x = { Unmanaged<Http>.fromOpaque(ctx!).takeUnretainedValue() }
@@ -178,6 +180,14 @@ let callback: EhbpCallback = { ctx, method, input, len, out, outLen in
         w.u64(generation)
     case .publishToken: let generation = r.u64(), exportedSecret = r.bytes(); x().session.publishToken(generation, exportedSecret, r.bytes())
     case .clearToken: x().session.clearToken(r.u64())
+    // The Sigstore and verifier cores' methods: stateless, ctx is nil.
+    case .sha256: w.bytes(sha256(r.bytes()))
+    case .sha384: w.bytes(sha384(r.bytes()))
+    case .verifyEcdsa: let spki = r.bytes(), digest = r.bytes(); w.bool(verifyEcdsa(spki, digest, r.bytes()))
+    case .verifyEd25519: let spki = r.bytes(), msg = r.bytes(); w.bool(verifyEd25519(spki, msg, r.bytes()))
+    case .verifyEcdsaSha256: let spki = r.bytes(), msg = r.bytes(); w.bool(verifyEcdsaSha256(spki, msg, r.bytes()))
+    case .verifyEcdsaSha384: let spki = r.bytes(), msg = r.bytes(); w.bool(verifyEcdsaSha384(spki, msg, r.bytes()))
+    case .verifyRsaPssSha384: let spki = r.bytes(), msg = r.bytes(); w.bool(verifyRsaPssSha384(spki, msg, r.bytes()))
     case nil: return 1
     }
     precondition(r.atEnd, "core: trailing bytes")

@@ -11,7 +11,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
@@ -35,13 +34,7 @@ import okio.source
 import sh.tinfoil.ehbp.Core
 import sh.tinfoil.ehbp.SigstoreArtifact
 import sh.tinfoil.ehbp.SigstoreError
-import sh.tinfoil.ehbp.SigstoreIdentity
-import sh.tinfoil.ehbp.SigstorePolicy
-import sh.tinfoil.ehbp.SigstoreTrustedKey
-import sh.tinfoil.ehbp.SigstoreWindow
-import sh.tinfoil.ehbp.TinfoilKeys
 import sh.tinfoil.ehbp.VerifierError
-import sh.tinfoil.ehbp.VerifierTrust
 import sh.tinfoil.ehbp.verifierStage
 import sh.tinfoil.ehbp.verifyBundle
 import sh.tinfoil.ehbp.client.KeySource
@@ -176,19 +169,13 @@ fun run(fx: JsonObject, r: Result) {
             // The sigstore family (conformance/schema/sigstore-fixture.schema.json; the harness inlines the root).
             val ins = fx["inputs"]!!.jsonObject
             val artifact = if (ins["artifact_hex"] != null) SigstoreArtifact(data = fx.hexIn("artifact_hex")) else SigstoreArtifact(digest = fx.hexIn("digest_hex"))
-            verifyBundle(fx.b64In("bundle_json"), fx.b64In("trusted_root_json"), policy(ins["policy"]!!.jsonObject), artifact)
+            verifyBundle(fx.b64In("bundle_json"), fx.b64In("trusted_root_json"), ins["policy"]!!.jsonObject.toString(), artifact)
         }
         "verifier_stage" -> {
-            // The verifier family (conformance/schema/verifier-fixture.schema.json; the harness inlines the anchors): the facts as UTF-8 hex.
+            // The verifier family (conformance/schema/verifier-fixture.schema.json; the harness inlines the anchors and shapes the policy): the facts as UTF-8 hex.
             val ins = fx["inputs"]!!.jsonObject
-            val b64 = java.util.Base64.getDecoder()
-            val keys = (ins["tinfoil_keys"] as? JsonObject)?.let { k ->
-                fun set(n: String) = k[n]!!.jsonArray.map { b64.decode(it.jsonPrimitive.content) }
-                TinfoilKeys(set("config_keys"), set("freshness_keys"), set("registry_roots"))
-            }
-            val trust = VerifierTrust(fx.b64In("sigstore_root_json"), ins["amd_chain_pems"]!!.jsonArray.map { it.jsonPrimitive.content.toByteArray() }, fx.strIn("intel_root_pem").toByteArray(), keys)
-            val facts = verifierStage(fx.strIn("stage"), fx.b64In("document_json"), fx.hexIn("nonce_hex").takeIf { fx.strIn("nonce_hex") != "" }, fx.strIn("repo"), trust,
-                fx.intIn("verification_time_unix"), ins["pin_kind"]?.jsonPrimitive?.content == "project", ins["registry_ids"]!!.jsonArray.map { it.jsonPrimitive.content })
+            val facts = verifierStage(fx.strIn("stage"), fx.b64In("document_json"), fx.hexIn("nonce_hex").takeIf { fx.strIn("nonce_hex") != "" }, ins["trust"]!!.jsonObject.toString(), ins["policy"]!!.jsonObject.toString(),
+                fx.intIn("verification_time_unix"))
             r.setBody(facts.toByteArray())
         }
         else -> throw IllegalArgumentException("unknown operation \"$op\"")
@@ -392,17 +379,6 @@ fun JsonObject.strIn(key: String): String = (this["inputs"] as? JsonObject)?.str
 fun JsonObject.hexIn(key: String): ByteArray = hex(strIn(key))
 fun JsonObject.b64In(key: String): ByteArray = java.util.Base64.getDecoder().decode(strIn(key))
 
-/** The fixture's policy (the sigstore schema shape) as the library's SigstorePolicy. */
-fun policy(p: JsonObject): SigstorePolicy {
-    fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
-    return SigstorePolicy(
-        tlogThreshold = p["tlog_threshold"]!!.jsonPrimitive.long, sctThreshold = p["sct_threshold"]!!.jsonPrimitive.long,
-        requireObserverTime = p["require_observer_time"]!!.jsonPrimitive.boolean, subjectSelector = p.str("subject_selector")!!,
-        identity = (p["identity"] as? JsonObject)?.let { i -> SigstoreIdentity(i.str("san_type")!!, i.str("issuer")!!, i.str("san"), i.str("san_pattern"), i["extensions"]!!.jsonArray.map { e -> e.jsonObject.str("oid")!! to e.jsonObject.str("value")!! }) },
-        keys = (p["keys"] as? JsonArray)?.map { k -> k.jsonObject.let { SigstoreTrustedKey(it.str("spki_hex"), it.str("algorithm"), it.str("certificate_der_hex"), it.str("hint"), (it["valid_for"] as? JsonObject)?.let { w -> SigstoreWindow(w.str("start")!!, w.str("end")) }) } } ?: emptyList(),
-        now = (p["now"] as? JsonPrimitive)?.long,
-    )
-}
 fun JsonObject.intIn(key: String): Long = (this["inputs"] as? JsonObject)?.get(key)?.jsonPrimitive?.long ?: fatal("fixture: input \"$key\" missing or not a number")
 fun hex(s: String): ByteArray {
     if (s.length % 2 != 0) fatal("bad hex: odd length")

@@ -97,7 +97,7 @@ func (x *Server) run(acts []sv.SAction) {
 	var events []sv.SEvent
 	for {
 		for _, a := range acts {
-			if e := sv.Companion_Default___.SPerform(Crypto{}, x, a); e.Is_Some() {
+			if e := sv.Companion_Default___.SPerform(Native{}, x, a); e.Is_Some() {
 				events = append(events, e.Dtor_value().(sv.SEvent))
 			}
 		}

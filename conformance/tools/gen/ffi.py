@@ -45,17 +45,18 @@ OPS = [
     ("NewSession", "EHBPEvents", [], "SessionStore"),
     ("CodeString", "Sigstore", [("code", "SigstoreSigCode")], "string"),
     ("CodeString", "Verifier", [("code", "VerifierVerCode")], "string"),
-    ("DefaultKeys", "Verifier", [], "seq<bytes>"),
+    ("VerifiedJson", "Sigstore", [("v", "SigstoreVerified")], "string"),
+    ("OutcomeJson", "Verifier", [("o", "VerifierOutcome")], "string"),
 ]
 # The trait-taking methods of the two cores, in op order of ehbp_method: (Dafny method, module, the
 # arguments after the Crypto one, result). The Crypto is the callback (swift-ffi.md).
 METHODS = [
-    ("Verify", "Sigstore", [("bundle", "bytes"), ("root", "bytes"), ("policy", "SigstorePolicy"), ("artifact", "SigstoreArtifactInput")], "Result<SigstoreVerified, SigstoreSigFault>"),
-    ("Verify", "Verifier", [("document", "bytes"), ("nonce", "bytes"), ("trust", "VerifierTrust"), ("policy", "VerifierPolicy"), ("now", "int")], "Result<VerifierOutcome, VerifierVerFault>"),
+    ("VerifyJson", "Sigstore", [("bundle", "bytes"), ("root", "bytes"), ("policyJson", "bytes"), ("artifact", "SigstoreArtifactInput")], "Result<SigstoreVerified, SigstoreSigFault>"),
+    ("VerifyJson", "Verifier", [("document", "bytes"), ("nonce", "bytes"), ("trustJson", "bytes"), ("policyJson", "bytes"), ("now", "int")], "Result<VerifierOutcome, VerifierVerFault>"),
+    ("RunStage", "Verifier", [("stage", "string"), ("document", "bytes"), ("nonce", "Option<bytes>"), ("trustJson", "bytes"), ("policyJson", "bytes"), ("now", "int")], "Result<string, VerifierVerFault>"),
 ]
-# What else crosses: ehbp_state_new's constructor arguments, Run's event and outcome, KeysOf's result,
-# the stage function's outcome (ehbp_verifier_stage).
-ROOTS = ["Origin", "bytes", "Token", "Event", "Option<Action>", "Option<(bytes, bytes)>", "Result<string, VerifierVerFault>"]
+# What else crosses: ehbp_state_new's constructor arguments, Run's event and outcome, KeysOf's result.
+ROOTS = ["Origin", "bytes", "Token", "Event", "Option<Action>", "Option<(bytes, bytes)>"]
 
 PRIMITIVES = {"bool", "int", "nat", "uint64", "string"}
 BYTES = ("seq", "uint8")

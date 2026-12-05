@@ -1,7 +1,9 @@
 package sh.tinfoil.ehbp
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -15,7 +17,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** The golden-happy inputs of conformance/vectors/verifier/golden.json as the shim takes them (the AMD chain as one PEM: ASK then ARK, as verifier_run.py). */
+/** The golden-happy inputs of conformance/vectors/verifier/golden.json as the shim takes them: the trust anchors inlined (SPEC 3.9.2), the pin as the policy. */
 object GoldenFixtures {
     private val vectors = File("../../conformance/vectors/verifier").let { if (it.isDirectory) it else File("ports/kotlin").resolve(it) }
     val fixtures = Json.parseToJsonElement(vectors.resolve("golden.json").readText()).jsonArray.map { it.jsonObject }.associateBy { it["id"]!!.jsonPrimitive.content }
@@ -25,16 +27,11 @@ object GoldenFixtures {
 
     fun inputs(id: String): Inputs {
         val i = fixtures[id]!!["inputs"]!!.jsonObject
-        val t = i["trust"]!!.jsonObject
-        val trust = VerifierTrust(
-            t["sigstore"]?.let { Base64.getDecoder().decode(anchor(it.jsonObject).str("trusted_root_json")) } ?: ByteArray(0),
-            t["amd"]?.jsonArray?.map { anchor(it.jsonObject).let { a -> (a.str("ask_pem").trim() + "\n" + a.str("ark_pem").trim() + "\n").toByteArray() } } ?: emptyList(),
-            t["intel"]?.let { anchor(it.jsonObject).str("root_pem").toByteArray() } ?: ByteArray(0),
-        )
-        return Inputs(Base64.getDecoder().decode(i.str("document_json")), hex(i.str("nonce_hex")), trust, VerifierPolicy(VerifierPin(i.str("repo"))), i["verification_time_unix"]!!.jsonPrimitive.long)
+        val trust = JsonObject(i["trust"]!!.jsonObject.mapValues { (_, v) -> if (v is JsonArray) JsonArray(v.map { anchor(it.jsonObject) }) else anchor(v.jsonObject) })
+        return Inputs(Base64.getDecoder().decode(i.str("document_json")), hex(i.str("nonce_hex")), trust.toString(), JsonObject(mapOf("repo" to JsonPrimitive(i.str("repo")))).toString(), i["verification_time_unix"]!!.jsonPrimitive.long)
     }
 
-    class Inputs(val document: ByteArray, val nonce: ByteArray, val trust: VerifierTrust, val policy: VerifierPolicy, val now: Long) {
+    class Inputs(val document: ByteArray, val nonce: ByteArray, val trust: String, val policy: String, val now: Long) {
         fun verify() = verifyAttestation(document, nonce, trust, policy, now)
     }
 }
@@ -63,6 +60,8 @@ class VerifierTest {
     fun verifyAttestationRejectsWithTheSpecCode() {
         val err = assertFailsWith<VerifierError> { GoldenFixtures.inputs("i5-not-endorsed").verify() }
         assertEquals("POLICY_NOT_ENDORSED", err.code); assertTrue(err.message!!.startsWith("POLICY_NOT_ENDORSED: "))
+        // A misspelt trust member is refused by name (SPEC 3.9.2).
+        assertEquals("INVALID_INPUT: trust: unknown member amd_chains", assertFailsWith<VerifierError> { verifyAttestation(ByteArray(0), ByteArray(32), """{"amd_chains":[]}""", """{"repo":"o/n"}""", 0) }.message)
     }
 
     @Test

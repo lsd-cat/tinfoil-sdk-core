@@ -25,14 +25,14 @@ type fixture struct {
 		TrustedRootRef  string `json:"trusted_root_ref"`
 		TrustedRootJSON string `json:"trusted_root_json"`
 		DigestHex       string `json:"digest_hex"`
-		Policy          Policy `json:"policy"`
+		Policy          json.RawMessage `json:"policy"`
 	} `json:"inputs"`
 	Expect struct {
 		Outcome string `json:"outcome"`
 	} `json:"expect"`
 }
 
-func inputs(t *testing.T, id string) ([]byte, []byte, Policy, Artifact) {
+func inputs(t *testing.T, id string) ([]byte, []byte, []byte, Artifact) {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(vectors, "synthetic.json"))
 	if err != nil {
@@ -55,7 +55,7 @@ func inputs(t *testing.T, id string) ([]byte, []byte, Policy, Artifact) {
 		return bundle, root, f.Inputs.Policy, Artifact{Digest: digest}
 	}
 	t.Fatalf("no fixture %s", id)
-	return nil, nil, Policy{}, Artifact{}
+	return nil, nil, nil, Artifact{}
 }
 
 // BenchmarkAccepting times VerifyWithRoot over every accepting fixture of the family, the root loaded
@@ -135,6 +135,12 @@ func TestVerifyBundleRejectsWithTheSpecCode(t *testing.T) {
 	_, err := VerifyBundle(inputs(t, "synthetic-pinned-certificate-other-cert-rejects"))
 	var e *Error
 	if !errors.As(err, &e) || e.Code != "KEY_NOT_TRUSTED" || err.Error()[:len("KEY_NOT_TRUSTED: ")] != "KEY_NOT_TRUSTED: " {
+		t.Fatalf("err %v", err)
+	}
+	// A misspelt policy member is refused by name (SPEC 3.8.1).
+	bundle, root, _, artifact := inputs(t, "synthetic-pinned-certificate-accepts")
+	_, err = VerifyBundle(bundle, root, []byte(`{"keys":[],"tlog_treshold":1,"sct_threshold":0,"require_observer_time":false,"subject_selector":"any"}`), artifact)
+	if err == nil || err.Error() != "INVALID_POLICY: policy: unknown member tlog_treshold" {
 		t.Fatalf("err %v", err)
 	}
 }

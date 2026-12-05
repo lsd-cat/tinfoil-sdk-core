@@ -21,8 +21,9 @@ import _dafny  # noqa: E402
 import EHBP  # noqa: E402
 import EHBPEvents  # noqa: E402
 import Kit_Hex  # noqa: E402
+import Native  # noqa: E402
 import Sigstore  # noqa: E402
 import Std_Wrappers  # noqa: E402
 import Verifier  # noqa: E402
 
-__all__ = ["EHBP", "EHBPEvents", "Kit_Hex", "Sigstore", "Std_Wrappers", "Verifier", "_dafny"]
+__all__ = ["EHBP", "EHBPEvents", "Kit_Hex", "Native", "Sigstore", "Std_Wrappers", "Verifier", "_dafny"]

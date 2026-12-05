@@ -2,11 +2,10 @@ package sh.tinfoil.ehbp
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
+import kotlinx.serialization.json.JsonPrimitive
 import sh.tinfoil.ehbp.native.sha256
 import sh.tinfoil.ehbp.native.sha384
 import sh.tinfoil.ehbp.native.verifyEcdsa
@@ -35,10 +34,10 @@ class SigstoreTest {
     private fun inputs(id: String): Array<Any> {
         val i = fixtures[id]!!["inputs"]!!.jsonObject
         val root = vectors.resolve("roots/${i["trusted_root_ref"]!!.jsonPrimitive.content}.json").readBytes()
-        return arrayOf(Base64.getDecoder().decode(i["bundle_json"]!!.jsonPrimitive.content), root, fixturePolicy(i["policy"]!!.jsonObject), SigstoreArtifact(digest = hex(i["digest_hex"]!!.jsonPrimitive.content)))
+        return arrayOf(Base64.getDecoder().decode(i["bundle_json"]!!.jsonPrimitive.content), root, i["policy"]!!.jsonObject.toString(), SigstoreArtifact(digest = hex(i["digest_hex"]!!.jsonPrimitive.content)))
     }
 
-    private fun verify(id: String): SigstoreResult = inputs(id).let { (b, r, p, a) -> verifyBundle(b as ByteArray, r as ByteArray, p as SigstorePolicy, a as SigstoreArtifact) }
+    private fun verify(id: String): SigstoreResult = inputs(id).let { (b, r, p, a) -> verifyBundle(b as ByteArray, r as ByteArray, p as String, a as SigstoreArtifact) }
 
     @Test
     fun verifyBundleAcceptsThePinnedCertificateFixture() {
@@ -51,7 +50,7 @@ class SigstoreTest {
     @Test
     fun aLoadedRootVerifiesLikeItsBytesAndABadOneFailsOnLoad() {
         val (b, r, p, a) = inputs("synthetic-pinned-certificate-accepts")
-        val withRoot = verifyWithRoot(b as ByteArray, loadTrustedRoot(r as ByteArray), p as SigstorePolicy, a as SigstoreArtifact)
+        val withRoot = verifyWithRoot(b as ByteArray, loadTrustedRoot(r as ByteArray), p as String, a as SigstoreArtifact)
         val plain = verifyBundle(b, r, p, a)
         assertEquals(plain.signer, withRoot.signer); assertContentEquals(plain.statement, withRoot.statement)
         assertEquals("INVALID_TRUSTED_ROOT", assertFailsWith<SigstoreError> { loadTrustedRoot("{}".toByteArray()) }.code)
@@ -61,6 +60,10 @@ class SigstoreTest {
     fun verifyBundleRejectsWithTheSpecCode() {
         val err = assertFailsWith<SigstoreError> { verify("synthetic-pinned-certificate-other-cert-rejects") }
         assertEquals("KEY_NOT_TRUSTED", err.code); assertTrue(err.message!!.startsWith("KEY_NOT_TRUSTED: "))
+        // A misspelt policy member is refused by name (SPEC 3.8.1).
+        val (b, r, p, a) = inputs("synthetic-pinned-certificate-accepts")
+        val typo = JsonObject(Json.parseToJsonElement(p as String).jsonObject + ("sct_treshold" to JsonPrimitive(0))).toString()
+        assertEquals("INVALID_POLICY: policy: unknown member sct_treshold", assertFailsWith<SigstoreError> { verifyBundle(b as ByteArray, r as ByteArray, typo, a as SigstoreArtifact) }.message)
     }
 
     @Test
@@ -87,16 +90,4 @@ class SigstoreTest {
         assertTrue(verifyEd25519(spki, ByteArray(0), sig))
         assertFalse(verifyEd25519(spki, byteArrayOf(1), sig))
     }
-}
-
-/** The fixture's policy (the schema shape) as the shim's [SigstorePolicy]. */
-internal fun fixturePolicy(p: JsonObject): SigstorePolicy {
-    fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.content
-    return SigstorePolicy(
-        tlogThreshold = p["tlog_threshold"]!!.jsonPrimitive.long, sctThreshold = p["sct_threshold"]!!.jsonPrimitive.long,
-        requireObserverTime = p["require_observer_time"]!!.jsonPrimitive.boolean, subjectSelector = p.str("subject_selector")!!,
-        identity = p["identity"]?.jsonObject?.let { i -> SigstoreIdentity(i.str("san_type")!!, i.str("issuer")!!, i.str("san"), i.str("san_pattern"), i["extensions"]!!.jsonArray.map { e -> e.jsonObject.str("oid")!! to e.jsonObject.str("value")!! }) },
-        keys = p["keys"]?.jsonArray?.map { k -> k.jsonObject.let { SigstoreTrustedKey(it.str("spki_hex"), it.str("algorithm"), it.str("certificate_der_hex"), it.str("hint")) } } ?: emptyList(),
-        now = p["now"]?.jsonPrimitive?.long,
-    )
 }

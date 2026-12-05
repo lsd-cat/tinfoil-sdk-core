@@ -14,10 +14,9 @@ import httpx
 from .. import errors
 from .._gen import EHBPEvents as ev
 from .._gen import _dafny
-from .crypto import Crypto
+from .crypto import NATIVE
 from .session import Session
 
-CRYPTO = Crypto()  # stateless: one for every exchange
 
 # http: the only block holding native state. One Http per request or
 # discovery; the bindings are its methods.
@@ -39,7 +38,7 @@ class Http(ev.Http):
         """Runs the core's Run on one caller event (Start, DiscoverStart,
         CallerRead, CallerClose): the terminal action it reached, if any, read
         through its accessors; a Fail is raised instead."""
-        self.state, outcome = ev.default__.Run(CRYPTO, self, self.session, self.state, e)
+        self.state, outcome = ev.default__.Run(NATIVE, self, self.session, self.state, e)
         if outcome.is_None:
             return None
         a = outcome.value

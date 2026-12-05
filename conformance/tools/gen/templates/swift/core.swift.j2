@@ -8,7 +8,7 @@
 {% endfor %}
 {% for op in methods %}
 
-    /// Over the Sigstore and verifier Crypto trait behind `cryptoCallback` (ehbp_method).
+    /// Over the native object behind `callback` (ehbp_method).
     static func {{ op.name }}({{ op.params }}) throws -> {{ op.ret }} {
         {{ op.setup }}
         var r = method({{ loop.index0 }}, w); defer { precondition(r.atEnd, "core: trailing bytes") }; return {{ op.result }}
