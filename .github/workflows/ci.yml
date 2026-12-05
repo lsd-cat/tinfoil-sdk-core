@@ -33,7 +33,7 @@ jobs:
       fail-fast: false
       matrix:
         group:
-          - { name: kit, files: "shared/kit/*.dfy", tests: "shared/kit/tests.dfy" }
+          - { name: kit, files: "shared/kit/*.dfy shared/bench/constructs.dfy", tests: "shared/kit/tests.dfy" }
           - { name: ehbp, files: "ehbp/*.dfy", tests: "ehbp/tests.dfy" }
           - { name: sigstore, files: "sigstore/*.dfy", tests: "sigstore/tests.dfy" }
           - { name: verifier-core, files: "verifier/core.dfy", tests: "" }
