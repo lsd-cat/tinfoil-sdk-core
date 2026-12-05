@@ -41,3 +41,13 @@ base64 = "0.22"
 serde_json = "1"
 hpke = "0.13"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+
+# Size profile: fat LTO over the generated core and the Dafny runtime shrinks the linked binary
+# by about 40 percent at no verifier speed (docs/benchmarks.md). It applies to the examples and
+# tests here; a binary that depends on this crate sets the same profile in its own manifest
+# (cargo reads only the root's).
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

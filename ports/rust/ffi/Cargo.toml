@@ -7,13 +7,22 @@ description = "C ABI over the verified EHBP event core, for the Swift SDK"
 license = "MIT"
 
 [lib]
-crate-type = ["cdylib", "staticlib", "rlib"]
+# No rlib: with one, the LTO object keeps an 11 MB bitcode section the static library would carry.
+crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
 ehbp-core = { path = "../generated", package = "ehbp-events-core" }
 dafny_runtime = { package = "dafny-runtime", version = "=0.3.1", features = ["sync"] }
 
+# Size profile as ports/rust/Cargo.toml. Cargo cannot strip a static library, so the debug info
+# of the shipped std objects is stripped by build-core.sh and the app's link drops the rest.
+# panic = "unwind" stays: a Rust panic becomes an error at the Swift boundary, never an abort.
 [profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+debug = false
+strip = "debuginfo"
 panic = "unwind"
 
 # Its own workspace: not a member of rust/ or the Dafny bundle.
