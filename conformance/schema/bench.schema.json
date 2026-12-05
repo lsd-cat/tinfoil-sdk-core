@@ -25,13 +25,13 @@
         "required": ["core", "workload", "metric", "value", "unit", "rounds"],
         "additionalProperties": false,
         "properties": {
-          "core": {"enum": ["ehbp", "sigstore", "verifier"]},
-          "workload": {"type": "string", "description": "a fixture id, `accepting bundles`, `echo-64KiB` or `upload-<n>MiB`"},
-          "metric": {"enum": ["median", "mean", "throughput", "peak_rss"]},
+          "core": {"enum": ["artifact", "ehbp", "sigstore", "verifier"]},
+          "workload": {"type": "string", "description": "a fixture id, `accepting bundles`, `echo-64KiB`, `upload-<n>MiB`, `exchange-1KiB`, `full-flow` or `bundle` (the artifact)"},
+          "metric": {"enum": ["median", "mean", "throughput", "peak_rss", "size"]},
           "value": {"type": "number", "minimum": 0},
-          "unit": {"enum": ["ms", "MiB/s", "MiB"]},
+          "unit": {"enum": ["ms", "MiB/s", "MiB", "KiB"]},
           "rounds": {"type": "integer", "minimum": 1},
-          "note": {"type": "string", "description": "how the number differs from the in-process median: `whole process`, `go test -bench`"}
+          "note": {"type": "string", "description": "how the number differs from the in-process median: `whole process`, `go test -bench`; for the artifact, what was measured"}
         }
       }
     }

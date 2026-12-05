@@ -11,6 +11,10 @@ let package = Package(
         .executableTarget(
             name: "ehbp-adapter",
             dependencies: [.product(name: "EHBP", package: "tinfoil-sdk-core")]
+        ),
+        .executableTarget(  // the in-process benchmarks of bench_ports.py --lang swift
+            name: "ehbp-bench",
+            dependencies: [.product(name: "EHBP", package: "tinfoil-sdk-core")]
         )
     ]
 )

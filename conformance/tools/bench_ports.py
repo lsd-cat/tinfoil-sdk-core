@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Runs one port's benchmarks and writes conformance/bench/<lang>.json in the shape of
-conformance/schema/bench.schema.json: the verifier on golden-happy, Sigstore over the accepting
-fixtures with the port's root handle (the median per bundle and the two named bundles) and EHBP
-through bench.py against the oracle (a 64 KiB echo, uploads of 16 and 128 MiB with the adapter's
-peak RSS). The in-process benches are the ports' own: ports/<lang>/scripts, `go test -bench`,
-the Kotlin `bench` task, the Rust examples. Swift has none, so its verifier and Sigstore rows
-time the conformance adapter, one process per call (note `whole process`).
+conformance/schema/bench.schema.json: the artifact size, the verifier on golden-happy, Sigstore
+over the accepting fixtures with the port's root handle (the median per bundle and the two named
+bundles), one EHBP exchange and the full flow (verifier, then key discovery and an exchange) in
+process against the oracle, and EHBP through bench.py against the oracle (a 64 KiB echo, uploads
+of 16 and 128 MiB with the adapter's peak RSS). The in-process benches are the ports' own:
+ports/<lang>/scripts, `go test -bench`, the Kotlin `bench` task, the Rust examples, the Swift
+`ehbp-bench` target of the adapter package. Swift's verifier and Sigstore rows time the
+conformance adapter, one process per call (note `whole process`). The artifact is what the port
+ships, built here: the minified gzipped browser bundle, the wheel, the stripped Go adapter, the
+release rlibs, the jar, the macOS slice of the xcframework.
 
     conformance/.venv/bin/python conformance/tools/bench_ports.py --lang js [--rounds 5] [--out conformance/bench]
 
@@ -15,6 +19,7 @@ build --release, the venv with the ehbp package)."""
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 import platform
@@ -29,9 +34,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "conformance/harness"))
 import run as harness  # noqa: E402  (build_adapters, load_sigstore, load_verifier)
+sys.path.insert(0, str(ROOT / "conformance/tools"))
+import bench  # noqa: E402  (start_oracle)
 
 VENV = ROOT / "conformance/.venv/bin/python"
 NAMED = ["tinfoil-001-happy-path-snp-tdx-multiplatform", "upstream-happy-path-intoto-in-dsse-v3"]
+FLOWS = [("exchange", "exchange-1KiB", 50), ("full", "full-flow", 20)]  # mode, workload, rounds
 GO_BENCH = re.compile(r"^Benchmark\w+(?:/(\S+?))?-\d+\s+\d+\s+(\d+(?:\.\d+)?) ns/op", re.M)
 
 
@@ -123,6 +131,58 @@ def sigstore(lang: str, rounds: int, adapter: list[str] | None) -> list[dict]:
     return [row("sigstore", "accepting bundles", metric, statistics.median(per[i] for i in accepting), "ms", rounds, note)] + [row("sigstore", i, metric, per[i], "ms", rounds, note) for i in NAMED]
 
 
+def flow(lang: str, mode: str, workload: str, rounds: int) -> dict:
+    """One in-process EHBP flow against the oracle (ORACLE_URL is set by main): `exchange`, one encrypted
+    1 KiB echo on a warm client; `full`, the verifier then a new client (discovery) and one exchange."""
+    r = str(rounds)
+    if lang == "js":
+        v = json_line(["node", "ports/js/scripts/bench-verifier.mjs", "--rounds", r, "--mode", mode], ROOT)["median_ms"]
+    elif lang == "python":
+        v = json_line([str(VENV), "ports/python/scripts/bench_verifier.py", "--rounds", r, "--mode", mode], ROOT)["median_ms"]
+    elif lang == "go":
+        return row("ehbp", workload, "mean", go_bench("^BenchmarkExchange$" if mode == "exchange" else "^BenchmarkFullFlow$", "./verifier", rounds)[""], "ms", rounds, "go test -bench")
+    elif lang == "rust":
+        v = json_line(["cargo", "run", "--release", "-q", "--example", "bench_verifier", "--", r, mode], ROOT / "ports/rust")["median_ms"]
+    elif lang == "kotlin":
+        v = json_line(["./gradlew", "-q", "-PnoAndroid", "bench", f"-Prounds={r}", f"-Pbench={mode}"], ROOT / "ports/kotlin")["median_ms"]
+    else:
+        v = json_line([str(ROOT / "conformance/adapters/swift/.build/release/ehbp-bench"), mode, r], ROOT)["median_ms"]
+    return row("ehbp", workload, "median", v, "ms", rounds)
+
+
+def newest(paths: list[Path]) -> Path:
+    return max(paths, key=lambda p: p.stat().st_mtime)
+
+
+def artifact(lang: str) -> dict:
+    """The size of what the port ships, built here (KiB); the note says what was measured."""
+    quiet = dict(capture_output=True, text=True, check=True, env=env())
+    if lang == "js":
+        esbuild = ROOT / "ports/js/node_modules/.bin/esbuild"
+        out = subprocess.run(([str(esbuild)] if esbuild.exists() else ["npx", "esbuild"]) + ["dist/browser.js", "--minify"], cwd=ROOT / "ports/js", **quiet).stdout
+        size, note = len(gzip.compress(out.encode())), "dist/browser.js minified and gzipped"
+    elif lang == "python":
+        try:
+            subprocess.run([str(VENV), "-m", "build", "--wheel", "--outdir", "build/bench", "."], cwd=ROOT / "ports/python", **quiet)
+            size, note = newest(list((ROOT / "ports/python/build/bench").glob("*.whl"))).stat().st_size, "the wheel"
+        except subprocess.CalledProcessError:
+            size, note = sum(p.stat().st_size for p in (ROOT / "ports/python/generated").rglob("*") if p.is_file()), "the generated package on disk (python -m build failed)"
+    elif lang == "go":
+        out = ROOT / "conformance/.bin/go-adapter-stripped"
+        subprocess.run(["go", "build", "-ldflags=-s -w", "-o", str(out), "./internal/conformance/adapter"], cwd=ROOT / "ports/go", **quiet)
+        size, note = out.stat().st_size, "the conformance adapter binary, stripped"
+    elif lang == "rust":
+        subprocess.run(["cargo", "build", "--release"], cwd=ROOT / "ports/rust", **quiet)
+        rel = ROOT / "ports/rust/target/release"
+        size, note = (rel / "libtinfoil_ehbp.rlib").stat().st_size + newest(list(rel.rglob("libehbp_events_core-*.rlib"))).stat().st_size, "the release rlibs of tinfoil-ehbp and the generated crate"  # deps/ or build/<crate>/<hash>/out/, by cargo version
+    elif lang == "kotlin":
+        subprocess.run(["./gradlew", "-q", "-PnoAndroid", "jar"], cwd=ROOT / "ports/kotlin", **quiet)
+        size, note = newest([p for p in (ROOT / "ports/kotlin/build/libs").glob("*.jar") if not p.name.endswith("-sources.jar")]).stat().st_size, "the jar"
+    else:
+        size, note = newest(list((ROOT / "ports/swift/EHBPCore.xcframework").glob("macos-*/libehbp_ffi.a"))).stat().st_size, "the macOS slice of EHBPCore.xcframework"
+    return row("artifact", "bundle", "size", size / 1024, "KiB", 1, note)
+
+
 def ehbp(lang: str, rounds: int) -> list[dict]:
     out = ROOT / "conformance/bench" / f".{lang}-ehbp.json"
     argv = [sys.executable, str(ROOT / "conformance/tools/bench.py"), "--tree", str(ROOT), "--label", lang, "--adapter", lang,
@@ -162,11 +222,15 @@ def main() -> int:
     if not adapter:
         print(f"bench_ports.py: no {args.lang} adapter could be built (see harness/run.py build_adapters)", file=sys.stderr)
         return 1
+    oracle, os.environ["ORACLE_URL"] = bench.start_oracle(ROOT)  # the in-process flows; bench.py starts its own
     try:
-        rows = [verifier(args.lang, args.rounds, adapter)] + sigstore(args.lang, args.rounds, adapter) + ehbp(args.lang, args.rounds)
-    except RuntimeError as e:
-        print(f"bench_ports.py: {e}", file=sys.stderr)
+        rows = [artifact(args.lang), verifier(args.lang, args.rounds, adapter)] + sigstore(args.lang, args.rounds, adapter)
+        rows += [flow(args.lang, mode, workload, n) for mode, workload, n in FLOWS] + ehbp(args.lang, args.rounds)
+    except (RuntimeError, subprocess.CalledProcessError) as e:
+        print(f"bench_ports.py: {e}" + (f"\n{e.stderr[-2000:]}" if getattr(e, "stderr", None) else ""), file=sys.stderr)
         return 1
+    finally:
+        oracle.terminate()
     out = Path(args.out) / f"{args.lang}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(document(args.lang, rows), indent=1) + "\n")
