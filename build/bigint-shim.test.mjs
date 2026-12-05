@@ -40,3 +40,7 @@ for (const bad of [1.5, NaN, Infinity, 'x', undefined, {}]) assert.throws(() => 
 assert.throws(() => new BigNumber(1).dividedBy(2));
 assert.throws(() => BigNumber.config({ MODULO_MODE: 1 }));
 console.log('bigint shim: ok');
+
+// A call without `new`, as bignumber.js allows and the generated `new T[n]` of a bounded-int n makes.
+assert.equal(BigNumber(7).plus(1).toNumber(), 8);
+assert.ok(BigNumber(7) instanceof BigNumber && BigNumber.isBigNumber(BigNumber(7)));

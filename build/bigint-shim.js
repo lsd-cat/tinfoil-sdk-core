@@ -11,15 +11,15 @@ const LIMIT = 2 ** 53;
 const norm = (b) => (-LIMIT < b && b < LIMIT ? Number(b) : b);  // bigint -> number when safe
 const big = (v) => (typeof v === 'number' ? BigInt(v) : v);
 const parse = (x) => {
-  if (x instanceof BigNumber) return x.v;
+  if (x instanceof BigNumberClass) return x.v;
   if (typeof x === 'number' && Number.isSafeInteger(x)) return x;
   if (typeof x === 'bigint') return norm(x);
   if (typeof x === 'string' && x.startsWith('-0x')) return norm(-BigInt(x.slice(1)));  // BigInt() rejects signed hex
   return norm(BigInt(x));  // an integral number, or a decimal / 0x string; anything else throws
 };
 const RAW = Symbol();
-const raw = (v) => new BigNumber(v, RAW);  // v already parsed
-class BigNumber {
+const raw = (v) => new BigNumberClass(v, RAW);  // v already parsed
+class BigNumberClass {
   constructor(v, tag) { this.v = tag === RAW ? v : parse(v); }
   static isBigNumber(x) { return x instanceof BigNumber; }
   static config(c) { if (c.MODULO_MODE !== BigNumber.EUCLID) throw new Error('bigint shim: only EUCLID modulo is implemented'); }
@@ -72,4 +72,9 @@ class BigNumber {
   // seq[i], {length: n} and comparisons take a safe value as a number (no string key); beyond 2^53 a decimal string as before.
   [Symbol.toPrimitive](hint) { return typeof this.v === 'number' ? this.v : hint === 'number' ? Number(this.v) : this.v.toString(); }
 }
+// bignumber.js takes a call without `new`; the generated code makes one for a `new T[n]` whose n is a bounded int, and the runtime's `Default`.
+function BigNumber(v) { return new BigNumberClass(v); }
+BigNumber.prototype = BigNumberClass.prototype;
+BigNumber.isBigNumber = BigNumberClass.isBigNumber;
+BigNumber.config = BigNumberClass.config;
 BigNumber.EUCLID = 9;
