@@ -492,8 +492,8 @@ def fmt_bytes(n: int) -> str:
 HEADLINE = [("verifier", "golden-happy", ("median", "mean")), ("sigstore", "tinfoil-001-happy-path-snp-tdx-multiplatform", ("median", "mean")), ("ehbp", "upload-128MiB", ("throughput",))]
 TIMED = ("median", "mean")
 # The port page's tiles and the home table's columns, in order: label, core, workload, metrics.
-GLANCE = [("Bundle size", "artifact", "bundle", ("size",)), ("Verifier", "verifier", "golden-happy", TIMED), ("Sigstore, tinfoil bundle", "sigstore", "tinfoil-001-happy-path-snp-tdx-multiplatform", TIMED),
-          ("EHBP exchange", "ehbp", "exchange-1KiB", TIMED), ("Full flow", "ehbp", "full-flow", TIMED), ("Upload, 128 MiB", "ehbp", "upload-128MiB", ("throughput",)), ("Peak RSS, 128 MiB upload", "ehbp", "upload-128MiB", ("peak_rss",))]
+GLANCE = [("Bundle size", "artifact", "bundle", ("size",)), ("Verifier", "verifier", "golden-happy", TIMED), ("Sigstore", "sigstore", "tinfoil-001-happy-path-snp-tdx-multiplatform", TIMED),
+          ("EHBP exchange", "ehbp", "exchange-1KiB", TIMED), ("Full flow", "ehbp", "full-flow", TIMED), ("Upload", "ehbp", "upload-128MiB", ("throughput",)), ("Peak RSS", "ehbp", "upload-128MiB", ("peak_rss",))]
 GLANCE_UNITS = ["", "ms", "ms", "ms", "ms", "MiB/s", "MiB"]  # the home table's column units; a size cell carries its own
 UNIT = {"ms": " ms", "MiB/s": " MiB/s", "MiB": " MiB", "KiB": " KiB"}
 UNREFERENCED = ("peak_rss", "size")  # metrics docs/benchmarks.md carries no hand-written row for
@@ -845,7 +845,7 @@ class Site:
         linear axis when every value fits (spread under 20x); else the ratio as the bar, the two numbers as its label."""
         if not any(bench_of(l) for l in check.LANGS):
             return '<h2 id="benchmarks">Benchmarks</h2><p class="muted">Not measured in this build: no <code>conformance/bench/&lt;lang&gt;.json</code> (CI runs <code>bench_ports.py</code> per port and the site job collects the results).</p>'
-        out = [f'<h2 id="benchmarks">Benchmarks</h2><h3>Every language at a glance</h3><p>One row per language: the artifact it ships and the CI results of this build, the hand-written SDK\'s number in parentheses where <a href="{GH}/docs/benchmarks.md">docs/benchmarks.md</a> has one. A shared runner, so read the ratio, not the milliseconds.</p>'
+        out = [f'<h2 id="benchmarks">Benchmarks</h2><h3>Every language at a glance</h3><p>One row per language: the artifact it ships and the CI results of this build, the hand-written SDK\'s number in parentheses where <a href="{GH}/docs/benchmarks.md">docs/benchmarks.md</a> has one. Verifier: golden-happy; Sigstore: the tinfoil-001 bundle; EHBP exchange: one 1 KiB echo on a warm client; full flow: verifier, key discovery and one exchange; upload and peak RSS: 128 MiB. A shared runner, so read the ratio, not the milliseconds.</p>'
                + rows([[f'<a href="port-{l}.html">{l}</a>'] + [self.glance_cell(l, core, workload, metrics) for _, core, workload, metrics in GLANCE] for l in check.LANGS],
                       ["Language"] + [label + (f" ({unit})" if unit else "") for (label, *_), unit in zip(GLANCE, GLANCE_UNITS)], cell=str),
                f'<h3>Per core, against the hand-written SDK</h3><p>The Dafny port of each core against the hand-written SDK it replaces, one workload per core (<a href="{GH}/docs/benchmarks.md">docs/benchmarks.md</a>: what is measured, the reference numbers and their date). The port numbers are the CI results of this build; a shared runner, so the ratio is the figure to read.</p>']

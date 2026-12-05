@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
-TILES = ["Bundle size", "Verifier", "Sigstore, tinfoil bundle", "EHBP exchange", "Full flow", "Upload, 128 MiB", "Peak RSS, 128 MiB upload"]  # build.GLANCE, in order
+TILES = ["Bundle size", "Verifier", "Sigstore", "EHBP exchange", "Full flow", "Upload", "Peak RSS"]  # build.GLANCE, in order
 SPECS = {"ehbp": "ehbp/SPEC.md", "sigstore": "sigstore/SPEC.md", "verifier": "verifier/SPEC.md"}
 LANGS = ("go", "python", "kotlin", "rust", "js", "swift")
 BENCH = {"lang": "js", "commit": "abc1234", "date": "2026-12-04", "runner": {"os": "Linux-6.8", "cpus": 4, "load": 1.5}, "rows": [
