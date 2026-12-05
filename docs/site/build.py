@@ -490,7 +490,13 @@ def fmt_bytes(n: int) -> str:
 # reference table of docs/benchmarks.md; a port with no result says so instead of failing the build.
 
 HEADLINE = [("verifier", "golden-happy", ("median", "mean")), ("sigstore", "tinfoil-001-happy-path-snp-tdx-multiplatform", ("median", "mean")), ("ehbp", "upload-128MiB", ("throughput",))]
-UNIT = {"ms": " ms", "MiB/s": " MiB/s", "MiB": " MiB"}
+TIMED = ("median", "mean")
+# The port page's tiles and the home table's columns, in order: label, core, workload, metrics.
+GLANCE = [("Bundle size", "artifact", "bundle", ("size",)), ("Verifier", "verifier", "golden-happy", TIMED), ("Sigstore, tinfoil bundle", "sigstore", "tinfoil-001-happy-path-snp-tdx-multiplatform", TIMED),
+          ("EHBP exchange", "ehbp", "exchange-1KiB", TIMED), ("Full flow", "ehbp", "full-flow", TIMED), ("Upload, 128 MiB", "ehbp", "upload-128MiB", ("throughput",)), ("Peak RSS, 128 MiB upload", "ehbp", "upload-128MiB", ("peak_rss",))]
+GLANCE_UNITS = ["", "ms", "ms", "ms", "ms", "MiB/s", "MiB"]  # the home table's column units; a size cell carries its own
+UNIT = {"ms": " ms", "MiB/s": " MiB/s", "MiB": " MiB", "KiB": " KiB"}
+UNREFERENCED = ("peak_rss", "size")  # metrics docs/benchmarks.md carries no hand-written row for
 
 
 @functools.cache
@@ -516,6 +522,11 @@ def bench_row(lang: str, core: str, workload: str, metrics: tuple[str, ...]) -> 
 
 def num(v: float) -> str:
     return f"{v:,.0f}" if v >= 100 else f"{v:,.3g}"
+
+
+def value(r: dict) -> str:
+    """A row's value with its unit; KiB sizes past a MiB read in MiB."""
+    return f"{r['value'] / 1024:,.1f} MiB" if r["unit"] == "KiB" and r["value"] >= 1024 else f"{num(r['value'])}{UNIT[r['unit']]}"
 
 
 def ratio(port: dict, ref: tuple[float, str, str] | None) -> float | None:
@@ -770,8 +781,7 @@ class Site:
     def port_page(self, lang: str) -> None:
         ports, gen, surf = read("docs/ports.md"), read("docs/generated.md"), read("docs/surface.md")
         bundle = sum(p.stat().st_size for p in (ROOT / BUNDLE_OF[lang]).rglob("*") if p.is_file())
-        body = ['<div class="stats">' + stat("Hand-written lines", f"{sum(residue(lang)):,}", "native files, shims and role files")
-                + stat("Bundle size", fmt_bytes(bundle) if bundle else "not built", f"{BUNDLE_OF[lang]}" + ("" if bundle else ", absent from this checkout")) + "</div>",
+        body = ['<div class="stats">' + stat("Hand-written lines", f"{sum(residue(lang)):,}", "native files, shims and role files") + self.bundle_tile(lang, bundle) + "</div>",
                 hbars("chart-residue", f"Hand-written lines of the {lang} port by role", [(lang, residue(lang))], ROLE_SERIES, gray="other"),
                 "<h2>Native files</h2>" + rows([[f"`{check.native_path(lang, f)}`", str(len(lines(check.native_path(lang, f))))] for f in check.FILES], ["File", "Lines"])]
         for f in check.FILES:
@@ -793,33 +803,52 @@ class Site:
         body.append(f'<h2>Generated</h2><p>Bundle: <a href="{GH}/{BUNDLE_OF[lang]}">{BUNDLE_OF[lang]}</a>, {bundle:,} bytes' + (" (reached through the C ABI of ports/rust/ffi)" if lang == "swift" else "") + ".</p>" + rows(regions, ["Target", "Output"]))
         self.add(f"port-{lang}", f"Port: {lang}", "".join(body))
 
+    def bundle_tile(self, lang: str, bundle: int) -> str:
+        """The artifact the port ships, measured by bench_ports.py when its result is present; else the generated bundle on disk."""
+        if r := bench_row(lang, "artifact", "bundle", ("size",)):
+            return stat("Bundle size", value(r), r.get("note", "bench_ports.py"))
+        return stat("Bundle size", fmt_bytes(bundle) if bundle else "not built", f"{BUNDLE_OF[lang]}" + ("" if bundle else ", absent from this checkout"))
+
     def benchmarks(self, lang: str) -> str:
-        """Stat tiles for the three headline numbers, then every row of the port's result beside the hand-written reference and the ratio."""
+        """A tile per GLANCE entry, the bundle first, then every row of the port's result beside the hand-written reference and the ratio."""
         b = bench_of(lang)
         if not b:
             return f'<h2 id="benchmarks">Benchmarks</h2><p class="muted">Not measured in this build: <code>conformance/bench/{lang}.json</code> is absent. CI writes it with <code>conformance/tools/bench_ports.py --lang {lang}</code>; the reference numbers are in <a href="{GH}/docs/benchmarks.md">docs/benchmarks.md</a>.</p>'
         tiles = ""
-        for core, workload, metrics in HEADLINE:
+        for label, core, workload, metrics in GLANCE:
             if r := bench_row(lang, core, workload, metrics):
-                tiles += stat(f"{core}: {workload}", f"{num(r['value'])}{UNIT[r['unit']]}", r["metric"] + (", " + r["note"] if r.get("note") else "") + f", {r['rounds']} round" + ("s" if r["rounds"] != 1 else ""))
+                tiles += stat(label, value(r), (r["note"] if r["core"] == "artifact" else f"{core}: {workload}, {r['metric']}" + (", " + r["note"] if r.get("note") else "") + f", {r['rounds']} round" + ("s" if r["rounds"] != 1 else "")))
         table_ = []
         for r in b["rows"]:
-            ref = reference().get((lang, r["core"], r["workload"])) if r["metric"] != "peak_rss" else None
+            ref = reference().get((lang, r["core"], r["workload"])) if r["metric"] not in UNREFERENCED else None
             q = ratio(r, ref)
-            table_.append([r["core"], f"`{r['workload']}`", r["metric"] + (f" ({r['note']})" if r.get("note") else ""), f"{num(r['value'])}{UNIT[r['unit']]}",
-                           f"{num(ref[0])}{UNIT[ref[1]]} ({ref[2]})" if ref else "no reference" if r["metric"] != "peak_rss" else "",
+            table_.append([r["core"], f"`{r['workload']}`", r["metric"] + (f" ({r['note']})" if r.get("note") else ""), value(r),
+                           f"{num(ref[0])}{UNIT[ref[1]]} ({ref[2]})" if ref else "no reference" if r["metric"] not in UNREFERENCED else "",
                            f"{q:.1f}&times; slower" if q and q >= 1 else f"{1 / q:.1f}&times; faster" if q else ""])
         run = b["runner"]
         return (f'<h2 id="benchmarks">Benchmarks</h2><p>Commit {b["commit"]} on {b["date"]}: {esc(run["os"])}, {run["cpus"]} cores, load {run["load"]} at the start; a shared CI runner, so read the ratio, not the milliseconds. '
                 f'How each row is measured and the reference numbers: <a href="{GH}/docs/benchmarks.md">docs/benchmarks.md</a>.</p><div class="stats">{tiles}</div>'
                 + rows(table_, ["Core", "Workload", "Metric", "Dafny port", "Hand-written SDK", "Ratio"], cell=lambda c: inline(c) if c.startswith("`") else c))
 
+    def glance_cell(self, lang: str, core: str, workload: str, metrics: tuple[str, ...]) -> str:
+        """The live number, the hand-written reference small beside it; the header carries the unit."""
+        r = bench_row(lang, core, workload, metrics)
+        if not r:
+            return '<small class="muted">not measured in this build</small>'
+        if r["unit"] == "KiB":
+            return value(r)
+        ref = reference().get((lang, core, workload)) if r["metric"] not in UNREFERENCED else None
+        return num(r["value"]) + (f" <small>({num(ref[0])})</small>" if ref else "")
+
     def bench_charts(self) -> str:
         """One chart per core over the six languages, the Dafny port against the hand-written SDK: paired bars on one
         linear axis when every value fits (spread under 20x); else the ratio as the bar, the two numbers as its label."""
         if not any(bench_of(l) for l in check.LANGS):
             return '<h2 id="benchmarks">Benchmarks</h2><p class="muted">Not measured in this build: no <code>conformance/bench/&lt;lang&gt;.json</code> (CI runs <code>bench_ports.py</code> per port and the site job collects the results).</p>'
-        out = [f'<h2 id="benchmarks">Benchmarks</h2><p>The Dafny port of each core against the hand-written SDK it replaces, one workload per core (<a href="{GH}/docs/benchmarks.md">docs/benchmarks.md</a>: what is measured, the reference numbers and their date). The port numbers are the CI results of this build; a shared runner, so the ratio is the figure to read.</p>']
+        out = [f'<h2 id="benchmarks">Benchmarks</h2><h3>Every language at a glance</h3><p>One row per language: the artifact it ships and the CI results of this build, the hand-written SDK\'s number in parentheses where <a href="{GH}/docs/benchmarks.md">docs/benchmarks.md</a> has one. A shared runner, so read the ratio, not the milliseconds.</p>'
+               + rows([[f'<a href="port-{l}.html">{l}</a>'] + [self.glance_cell(l, core, workload, metrics) for _, core, workload, metrics in GLANCE] for l in check.LANGS],
+                      ["Language"] + [label + (f" ({unit})" if unit else "") for (label, *_), unit in zip(GLANCE, GLANCE_UNITS)], cell=str),
+               f'<h3>Per core, against the hand-written SDK</h3><p>The Dafny port of each core against the hand-written SDK it replaces, one workload per core (<a href="{GH}/docs/benchmarks.md">docs/benchmarks.md</a>: what is measured, the reference numbers and their date). The port numbers are the CI results of this build; a shared runner, so the ratio is the figure to read.</p>']
         for core, workload, metrics in HEADLINE:
             pairs = [(l, bench_row(l, core, workload, metrics), reference().get((l, core, workload))) for l in check.LANGS]
             pairs = [(l, r, ref) for l, r, ref in pairs if r]

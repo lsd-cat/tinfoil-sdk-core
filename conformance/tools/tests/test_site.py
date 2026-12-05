@@ -14,10 +14,14 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
+TILES = ["Bundle size", "Verifier", "Sigstore, tinfoil bundle", "EHBP exchange", "Full flow", "Upload, 128 MiB", "Peak RSS, 128 MiB upload"]  # build.GLANCE, in order
 SPECS = {"ehbp": "ehbp/SPEC.md", "sigstore": "sigstore/SPEC.md", "verifier": "verifier/SPEC.md"}
 LANGS = ("go", "python", "kotlin", "rust", "js", "swift")
 BENCH = {"lang": "js", "commit": "abc1234", "date": "2026-12-04", "runner": {"os": "Linux-6.8", "cpus": 4, "load": 1.5}, "rows": [
+    {"core": "artifact", "workload": "bundle", "metric": "size", "value": 153.4, "unit": "KiB", "rounds": 1, "note": "dist/browser.js minified and gzipped"},
     {"core": "verifier", "workload": "golden-happy", "metric": "median", "value": 62.0, "unit": "ms", "rounds": 5},
+    {"core": "ehbp", "workload": "exchange-1KiB", "metric": "median", "value": 4.5, "unit": "ms", "rounds": 50},
+    {"core": "ehbp", "workload": "full-flow", "metric": "median", "value": 68.5, "unit": "ms", "rounds": 20},
     {"core": "sigstore", "workload": "accepting bundles", "metric": "median", "value": 18.0, "unit": "ms", "rounds": 3},
     {"core": "sigstore", "workload": "tinfoil-001-happy-path-snp-tdx-multiplatform", "metric": "median", "value": 16.5, "unit": "ms", "rounds": 3},
     {"core": "sigstore", "workload": "upstream-happy-path-intoto-in-dsse-v3", "metric": "median", "value": 20.0, "unit": "ms", "rounds": 3},
@@ -41,7 +45,7 @@ def site(tmp_path_factory):
 def site_bench(tmp_path_factory):
     bench = tmp_path_factory.mktemp("bench")
     (bench / "js.json").write_text(json.dumps(BENCH))
-    (bench / "python.json").write_text(json.dumps({**BENCH, "lang": "python", "rows": [{**BENCH["rows"][0], "value": 355.0}]}))  # widens the verifier spread past 20x
+    (bench / "python.json").write_text(json.dumps({**BENCH, "lang": "python", "rows": [{**BENCH["rows"][1], "value": 355.0}, {**BENCH["rows"][0], "value": 2048.0, "note": "the wheel"}]}))  # widens the verifier spread past 20x; a MiB-sized artifact
     return build(tmp_path_factory.mktemp("site-bench"), bench)
 
 
@@ -120,11 +124,20 @@ def test_benchmarks_absent_say_so(site):
 
 def test_benchmarks_present_render_tiles_table_and_home_charts(site_bench):
     port = site_bench["port-js"]
-    assert "Not measured" not in port and port.count('<div class="stat">') >= 5  # lines, bundle and the three headline tiles
+    assert "Not measured" not in port and port.count('<div class="stat">') == 2 + len(TILES)  # lines and bundle at the top, then one tile per GLANCE entry
+    assert port.count("153 KiB") == 3 and port.count("dist/browser.js minified and gzipped") == 3  # the artifact row: both bundle tiles and the table
+    assert [m.group(1) for m in re.finditer(r'<span class="label">([^<]+)</span>', port.split('id="benchmarks"')[1])] == TILES
     assert "62 ms" in port and "8.5 ms (tinfoil-js)" in port and "7.3&times; slower" in port  # golden-happy against docs/benchmarks.md
     assert "no reference" in port and "whole process" in port  # accepting bundles has no hand-written row; the note travels
+    assert "<td>4.5 ms</td><td>no reference</td>" in port and "<td>68.5 ms</td><td>no reference</td>" in port  # the flows: pending references
     assert "Not measured in this build" in site_bench["port-go"]
+    assert "2.0 MiB" in site_bench["port-python"]
     home = site_bench["index"]
+    glance = home.split("Every language at a glance")[1].split("<h3>")[0]
+    assert glance.count("<tr>") == 1 + len(LANGS) and glance.count("not measured in this build") == 4 * len(TILES) + 5  # four languages without a result; python has two rows of seven
+    assert "<td>153 KiB</td><td>62 <small>(8.5)</small></td><td>16.5 <small>(4.71)</small></td><td>4.5</td><td>68.5</td><td>240 <small>(253)</small></td><td>90</td>" in glance
+    assert "<td>2.0 MiB</td><td>355 <small>(13.7)</small></td>" in glance
+    assert home.index("Every language at a glance") < home.index('id="chart-bench-verifier"')
     for core in ("verifier", "sigstore", "ehbp"):
         assert re.search(rf'<figure class="fig" id="chart-bench-{core}">.*?<svg class="chart".*?</svg>.*?</figure>', home, re.S), core
     assert "7.3x: 62 ms vs 8.5 ms" in home and "25.9x: 355 ms vs 13.7 ms" in home  # the ratio form: 355 against 8.5 is a spread over 20x
