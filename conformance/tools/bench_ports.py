@@ -9,7 +9,7 @@ ports/<lang>/scripts, `go test -bench`, the Kotlin `bench` task, the Rust exampl
 `ehbp-bench` target of the adapter package. Swift's verifier and Sigstore rows time the
 conformance adapter, one process per call (note `whole process`). The artifact is what the port
 ships, built here: the gzipped browser bundle (minified by its build), the wheel, the stripped Go adapter, the
-release rlibs, the jar, the macOS slice of the xcframework.
+stripped Rust adapter, the jar, the stripped macOS slice of the xcframework.
 
     conformance/.venv/bin/python conformance/tools/bench_ports.py --lang js [--rounds 5] [--out conformance/bench]
 
@@ -169,15 +169,13 @@ def artifact(lang: str) -> dict:
         out = ROOT / "conformance/.bin/go-adapter-stripped"
         subprocess.run(["go", "build", "-ldflags=-s -w", "-o", str(out), "./internal/conformance/adapter"], cwd=ROOT / "ports/go", **quiet)
         size, note = out.stat().st_size, "the conformance adapter binary, stripped"
-    elif lang == "rust":
-        subprocess.run(["cargo", "build", "--release"], cwd=ROOT / "ports/rust", **quiet)
-        rel = ROOT / "ports/rust/target/release"
-        size, note = (rel / "libtinfoil_ehbp.rlib").stat().st_size + newest(list(rel.rglob("libehbp_events_core-*.rlib"))).stat().st_size, "the release rlibs of tinfoil-ehbp and the generated crate"  # deps/ or build/<crate>/<hash>/out/, by cargo version
+    elif lang == "rust":  # built by build_adapters; its manifest's size profile strips it (an rlib is not what ships)
+        size, note = (ROOT / "conformance/adapters/rust/target/release/ehbp-adapter").stat().st_size, "the conformance adapter binary, stripped"
     elif lang == "kotlin":
         subprocess.run(["./gradlew", "-q", "-PnoAndroid", "jar"], cwd=ROOT / "ports/kotlin", **quiet)
         size, note = newest([p for p in (ROOT / "ports/kotlin/build/libs").glob("*.jar") if not p.name.endswith("-sources.jar")]).stat().st_size, "the jar"
     else:
-        size, note = newest(list((ROOT / "ports/swift/EHBPCore.xcframework").glob("macos-*/libehbp_ffi.a"))).stat().st_size, "the macOS slice of EHBPCore.xcframework"
+        size, note = newest(list((ROOT / "ports/swift/EHBPCore.xcframework").glob("macos-*/libehbp_ffi.a"))).stat().st_size, "the macOS slice of EHBPCore.xcframework, stripped"
     return row("artifact", "bundle", "size", size / 1024, "KiB", 1, note)
 
 
