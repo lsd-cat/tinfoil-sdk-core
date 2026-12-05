@@ -24,5 +24,8 @@ application {
     // One JVM per fixture: favour startup over peak throughput. The heap cap keeps
     // the reported RSS comparable to Go's true peak on --heavy runs: a streaming
     // client fits, a buffering one fails visibly instead of inflating young gen.
-    applicationDefaultJvmArgs = listOf("-XX:TieredStopAtLevel=1", "-Xshare:auto", "-Xmx256m", "-XX:+UseSerialGC")
+    // -Xss8m: the TDX collateral's percent-encoded issuer chain is decoded one
+    // recursive frame per byte (Verifier.PercentDecode); the C1 frames of
+    // TieredStopAtLevel=1 overflow Linux's 1 MiB default (macOS arm64 has 2 MiB).
+    applicationDefaultJvmArgs = listOf("-XX:TieredStopAtLevel=1", "-Xshare:auto", "-Xmx256m", "-XX:+UseSerialGC", "-Xss8m")
 }
