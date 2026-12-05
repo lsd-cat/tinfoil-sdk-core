@@ -20,7 +20,7 @@ static reference below, measured once by hand. The site shows both, and the rati
 | ehbp | `full-flow` | median ms | the verifier over `golden-happy`, then a new client (key discovery) and one exchange as above: the client's connection-setup cost, 20 rounds, `--mode full` (`BenchmarkFullFlow`, `-Pbench=full`, `ehbp-bench full`) |
 | ehbp | `echo-64KiB` | median ms | `conformance/tools/bench.py`: the conformance adapter against the Go oracle, one process per request |
 | ehbp | `upload-16MiB`, `upload-128MiB` | MiB/s and peak RSS MiB | `bench.py`, the `large_body` operation (`digest` scenario) |
-| artifact | `bundle` | size KiB | what the port ships, built by `bench_ports.py`: JS the browser bundle of `npm run build:browser` (minified by esbuild there) gzipped; Python the wheel (`python -m build`, else the generated package on disk, the note says which); Go the conformance adapter binary stripped (`-ldflags=-s -w`); Rust the release rlibs of `tinfoil-ehbp` and the generated crate; Kotlin the jar; Swift the macOS slice of `EHBPCore.xcframework` |
+| artifact | `bundle` | size KiB | what the port ships, built by `bench_ports.py`: JS the browser bundle of `npm run build:browser` (minified by esbuild there) gzipped; Python the wheel (`python -m build`, else the generated package on disk, the note says which); Go the conformance adapter binary stripped (`-ldflags=-s -w`); Rust the conformance adapter binary, stripped by its size profile; Kotlin the jar; Swift the macOS slice of `EHBPCore.xcframework`, stripped by `build-core.sh` |
 
 CI runners are shared machines. Compare the ratio to the reference, not the ms
 between two runs. Each JSON records the runner's OS, core count and load.
@@ -94,3 +94,33 @@ SDKs is the price of the translated core: boxed sequences and big integers in
 the Dafny runtimes, and the trait call per native operation. The EHBP upload
 numbers sit within a few percent of the hand-written clients, because the bytes
 go through the native HTTP file and the core only decides.
+
+## Artifact size
+
+Size is measured on what ships, stripped: a linked binary, never an rlib (an
+rlib carries bitcode and metadata the linker drops). The Rust crates build with
+a size profile (`ports/rust/Cargo.toml`, `ports/rust/ffi/Cargo.toml`: `opt-level
+= "s"`, fat LTO, one codegen unit, symbols stripped; the FFI keeps `panic =
+"unwind"` so a panic becomes an error at the Swift boundary). Cargo reads only
+the root manifest's profile, so the conformance adapter and any binary that
+depends on `tinfoil-ehbp` set the same profile themselves. `build-core.sh` runs
+`strip -S -x` over every xcframework slice. Measured on 2026-12-05, bytes,
+before and after the profile:
+
+| Artifact | Before | After |
+| --- | --- | --- |
+| Rust conformance adapter, stripped, macOS arm64 | 9 380 472 | 5 660 808 |
+| Rust conformance adapter, stripped, Linux x86_64 | 10 692 568 | 6 175 824 |
+| a binary calling `verify_attestation` and `verify_bundle` once, stripped, macOS arm64 | 4 869 264 | 2 967 736 |
+| the same binary, Linux x86_64 | 4 474 824 | 2 912 472 |
+| `EHBPCore.xcframework`, macOS arm64 slice | 27 408 624 | 6 359 736 |
+| a Swift executable over the EHBP package, `-c release`, stripped, macOS arm64 | 4 719 888 | 3 448 768 |
+| `libehbp_ffi.a`, Linux x86_64, as cargo writes it | 37 214 674 | 15 792 216 |
+
+The generated core is two thirds of the text of a linked binary (`cargo bloat
+--crates`: 2.3 MiB of 3.5 MiB before the profile); `num-bigint` and the Dafny
+integer are 200 KiB, the `Sequence` monomorphizations 570 KiB. The verifier
+bench is unchanged under the profile: back to back on the same laptop, 48 to
+51 ms with it, 51 to 55 ms without (fat LTO inlines the runtime into the core
+and pays for `opt-level = "s"`). `opt-level = "z"` saved another ten percent
+of bytes at 83 ms and was not kept.
