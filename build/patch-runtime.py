@@ -41,7 +41,12 @@ Running it twice is a no-op.
       iteration yield the same ints and equality with a list-backed byte
       sequence compares element-wise. `bytes(seq)` and `SeqOfStr` are the
       port's conversions the runtime lacked (Seq(bytes) and VerbatimString
-      are its own).
+      are its own). An int index on a list- or bytes-backed Seq returns the
+      element before the isinstance chain (the cores' s[i]: half the
+      verifier's time was that chain), a slice of a list-backed Seq is the
+      list's own slice (a C copy, where the lazy Slice is a generator per
+      element when read), and a one-dimensional Array is the list itself,
+      so a[i] and a[i] := v are list operations.
   go: every sequence element is an interface{} (16 bytes per byte, scanned by
       the GC), so a 128 KiB chunk costs 2 MiB of pointerful heap and the
       collector throttles the server. SeqOfBytes builds a []byte-backed
@@ -258,14 +263,77 @@ def SeqOfStr(s):
         """            self.elems = iterable if isinstance(iterable, Concat) else bytes(iterable) if isinstance(iterable, (bytes, bytearray)) else (list(iterable) if iterable is not None else [])""",
     ),
     (
-        """        if isinstance(key, slice):
+        """    def __getitem__(self, key):
+        if isinstance(key, slice):
             start, stop, step = key.indices(len(self))
             elements = self.elems if isinstance(self.elems, Slice) else self.Elements""",
-        """        if isinstance(key, slice):
-            if isinstance(self.elems, bytes):
-                return Seq(self.elems[key], isStr=self.isStr)
+        """    def __getitem__(self, key):
+        # An int index on a flat store (the hot path: every s[i] of the cores) skips the isinstance chain.
+        e = self.elems
+        if type(key) is int and (type(e) is list or type(e) is bytes):
+            return e[key]
+        if isinstance(key, slice):
+            if isinstance(e, (bytes, list)):
+                # A slice of a flat store is the store's own slice (a C copy for a list; a lazy Slice is a Python
+                # generator per element when it is read, dearer than the copy).
+                return Seq(e[key], isStr=self.isStr)
             start, stop, step = key.indices(len(self))
             elements = self.elems if isinstance(self.elems, Slice) else self.Elements""",
+    ),
+    (
+        """class Array:
+    def __init__(self, initValue, *dims):
+        def create_structure(initValue, *dims):
+            return [initValue if len(dims) <= 1 else create_structure(initValue, *dims[1:]) for _ in range(dims[0])]
+        self.dims = list(dims)
+        self.arr = create_structure(initValue, *dims)
+
+    def __dafnystr__(self) -> str:
+        return f'array{self.dims}'
+
+    def __str__(self):
+        return self.__dafnystr__()
+
+    def length(self, i):
+        return self.dims[i] if i < len(self.dims) else None
+
+    def __len__(self):
+        return self.length(0)
+""",
+        """class Array(list):
+    # A one-dimensional array is the list itself, so a[i] and a[i] := v stay in C (every array of the cores);
+    # a multi-dimensional one is ArrayN, the runtime's nested lists. Arrays compare by reference, as in Dafny.
+    def __new__(cls, initValue, *dims):
+        return list.__new__(ArrayN if len(dims) > 1 else cls)
+
+    def __init__(self, initValue, *dims):
+        self.dims = list(dims)
+        list.__init__(self, [initValue] * dims[0])
+
+    def __eq__(self, other):
+        return self is other
+
+    __hash__ = object.__hash__
+
+    def __dafnystr__(self) -> str:
+        return f'array{self.dims}'
+
+    def __str__(self):
+        return self.__dafnystr__()
+
+    def length(self, i):
+        return self.dims[i] if i < len(self.dims) else None
+
+class ArrayN(Array):
+    def __init__(self, initValue, *dims):
+        def create_structure(initValue, *dims):
+            return [initValue if len(dims) <= 1 else create_structure(initValue, *dims[1:]) for _ in range(dims[0])]
+        self.dims = list(dims)
+        self.arr = create_structure(initValue, *dims)
+
+    def __len__(self):
+        return self.length(0)
+""",
     ),
     (
         """    def __eq__(self, other: object) -> bool:

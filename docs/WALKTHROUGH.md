@@ -407,7 +407,7 @@ and fails if a Dafny upgrade moves it. In CI a missing anchor fails the
 | --- | --- |
 | `Seq` without argument spreading | JS |
 | the Sigstore and Verifier methods that reach the `Crypto` trait made `async`, their call sites awaited (`asyncify`) | JS |
-| byte sequences kept as `bytes` | Python |
+| byte sequences kept as `bytes`; an `int` index and a slice of a sequence on fast paths; a one-dimensional array as the list itself | Python |
 | byte sequences unboxed | Go |
 
 [constructs.md](constructs.md) measures what each construct costs per backend, stock and patched, and the style rules for hot paths that follow.
