@@ -9,6 +9,7 @@ KEY_CONFIG_PROBLEM_TYPE = "urn:ietf:params:ehbp:error:key-config"
 
 KEY_ID = 0  # the core always writes key id 0 (MarshalConfig)
 KEM_X25519_HKDF_SHA256 = 32
+KEM_MLKEM768_X25519 = 25722
 KDF_HKDF_SHA256 = 1
 AEAD_AES_256_GCM = 2
 

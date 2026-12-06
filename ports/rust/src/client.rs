@@ -42,8 +42,8 @@ pub enum KeySource {
     Discover,
     /// A key configuration (RFC 9458 bytes).
     Config(Vec<u8>),
-    /// The X25519 public key itself.
-    PublicKey([u8; 32]),
+    /// The public key itself: 32 bytes (X25519) or 1216 (MLKEM768-X25519).
+    PublicKey(Vec<u8>),
 }
 
 #[derive(Clone)]
@@ -85,16 +85,16 @@ impl Client {
         })
     }
 
-    // discover: the same discovery the constructor runs; the 32-byte public key.
+    // discover: the same discovery the constructor runs; the selected public key.
 
     /// The discovery the constructor runs (SPEC 3.1), for callers that cache
     /// keys: the server's public key, for `KeySource::PublicKey`.
     pub async fn discover(
         server: impl AsRef<str>,
         http_client: Option<reqwest::Client>,
-    ) -> Result<[u8; 32]> {
+    ) -> Result<Vec<u8>> {
         let client = Self::new(server, KeySource::Discover, http_client).await?;
-        Ok(client.public_key.try_into().expect("core key length"))
+        Ok(client.public_key)
     }
 
     // token: the exchange in flight.

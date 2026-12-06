@@ -13,6 +13,9 @@ crate-type = ["cdylib", "staticlib"]
 [dependencies]
 ehbp-core = { path = "../generated", package = "ehbp-events-core" }
 dafny_runtime = { package = "dafny-runtime", version = "=0.3.1", features = ["sync"] }
+# The two primitives CryptoKit lacks on older Apple OSes, exported to the Swift native object (ehbp.h).
+ml-kem = { version = "0.3", features = ["getrandom"] }
+sha3 = "0.12"
 
 # Size profile as ports/rust/Cargo.toml. Cargo cannot strip a static library, so the debug info
 # of the shipped std objects is stripped by build-core.sh and the app's link drops the rest.

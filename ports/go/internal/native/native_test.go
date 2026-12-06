@@ -154,7 +154,7 @@ func TestRoundTripAgainstMiddleware(t *testing.T) {
 func TestGeneratedPrintersRedactSecrets(t *testing.T) {
 	secret := _dafny.SeqOfBytes(bytes.Repeat([]byte{0xAB}, 32))
 	token := core.Companion_Token_.Create_Token_(secret, secret)
-	ctx := ev.Companion_Ctx_.Create_Ctx_(secret, _dafny.SeqOfBytes(make([]byte, 12)), secret, 0)
+	ctx := ev.Companion_Ctx_.Create_Ctx_(secret, _dafny.SeqOfBytes(make([]byte, 12)), secret, 0, core.Companion_Kem_.Create_DhKemX25519_())
 	store := ev.Companion_SessionStore_.Create_SessionStore_(1, wrappers.Companion_Option_.Create_Some_(token))
 	for _, v := range []any{token, ctx, store, ev.Companion_Action_.Create_PublishToken_(1, secret, secret)} {
 		if s := fmt.Sprint(v); !strings.Contains(s, "(<redacted>)") || strings.Contains(s, "171") {

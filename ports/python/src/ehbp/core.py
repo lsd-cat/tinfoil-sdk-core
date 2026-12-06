@@ -44,7 +44,7 @@ class SessionRecoveryToken:
 
 
 def parse_config(config: bytes) -> bytes:
-    """The public key of the first key configuration in `config` (RFC 9458, SPEC 3.2)."""
+    """The MLKEM768-X25519 public key selected from the key configurations in `config` (RFC 9458, SPEC 3.2)."""
     return bytes(unwrap(EHBP.default__.ParseConfig(_dafny.Seq(bytes(config)))))
 
 
@@ -54,7 +54,7 @@ def marshal_config(public_key: bytes) -> bytes:
 
 
 def check_public_key(public_key: bytes) -> bytes:
-    """`publicKey` itself once the core has checked its length."""
+    """`publicKey` itself once the core has checked its length and, for MLKEM768-X25519, its ML-KEM key."""
     return bytes(unwrap(EHBP.default__.CheckPublicKey(_dafny.Seq(bytes(public_key)))))
 
 

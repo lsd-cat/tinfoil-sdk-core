@@ -19,10 +19,10 @@ EhbpState *ehbp_state_new(const uint8_t *in, size_t in_len);
 void ehbp_state_free(EhbpState *state);
 
 /* The native object and the Http and Session objects as one callback (one tag table, docs/swift-ffi.md):
- * `method` is the trait method (0 X25519, 1 HmacSha256, 2 AeadSeal, 3 AeadOpen, 4 RandomBytes, 5 Send,
- * 6 ReadHead, 7 Write, 8 Read, 9 Close, 10 EmitPlaintext, 11 BeginSession, 12 PublishToken, 13 ClearToken,
- * 14 Sha256, 15 Sha384, 16 VerifyEcdsa, 17 VerifyEd25519, 18 VerifyEcdsaSha256, 19 VerifyEcdsaSha384,
- * 20 VerifyRsaPssSha384), `in` its encoded arguments; the encoded result goes to `out` malloc'd (released by
+ * `method` is the trait method (0 X25519, 1 MlKem768Encaps, 2 Sha3, 3 HmacSha256, 4 AeadSeal, 5 AeadOpen,
+ * 6 RandomBytes, 7 Send, 8 ReadHead, 9 Write, 10 Read, 11 Close, 12 EmitPlaintext, 13 BeginSession,
+ * 14 PublishToken, 15 ClearToken, 16 Sha256, 17 Sha384, 18 VerifyEcdsa, 19 VerifyEd25519, 20 VerifyEcdsaSha256,
+ * 21 VerifyEcdsaSha384, 22 VerifyRsaPssSha384), `in` its encoded arguments; the encoded result goes to `out` malloc'd (released by
  * Rust with free), or nothing. Return 0; anything else fails the run (-1). */
 typedef int32_t (*EhbpCallback)(void *ctx, uint8_t method, const uint8_t *in, size_t in_len, uint8_t **out, size_t *out_len);
 
@@ -43,7 +43,13 @@ int32_t ehbp_call(uint32_t op, const uint8_t *in, size_t in_len, uint8_t **out, 
 
 void ehbp_free_buf(uint8_t *buf, size_t len);
 
-/* The Sigstore and verifier cores over the same callback, tags 14 to 20 (ctx may be NULL). */
+/* The two primitives of the Swift native object that CryptoKit lacks below OS 26: ML-KEM-768 encapsulation
+ * (FIPS 203) to the 1184-byte key, out = 32-byte shared secret || 1088-byte ciphertext (1 on a malformed key);
+ * and SHA3-256. */
+int32_t ehbp_mlkem768_encaps(const uint8_t *pk, size_t pk_len, uint8_t **out, size_t *out_len);
+int32_t ehbp_sha3_256(const uint8_t *data, size_t data_len, uint8_t **out, size_t *out_len);
+
+/* The Sigstore and verifier cores over the same callback, tags 16 to 22 (ctx may be NULL). */
 
 /* One trait-taking core method by op number (0 Sigstore.VerifyJson, 1 Verifier.VerifyJson, 2 Verifier.RunStage;
  * METHODS in gen/ffi.py), encoded arguments in, encoded result out. 0 ok; 1 malformed input; 2 unknown op;

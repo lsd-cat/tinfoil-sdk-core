@@ -33,8 +33,16 @@ type Server struct {
 	Failure                 error // Respond or Fail: what the handler's next read returns
 }
 
-func NewServer(privateKey, publicKey []byte, body io.Reader, w http.ResponseWriter) *Server {
-	return &Server{state: sv.Companion_Default___.ServerInitial(_dafny.SeqOfBytes(privateKey), _dafny.SeqOfBytes(publicKey)), body: body, W: w}
+// KeyPair is one server key pair as the core takes it (EHBPServer.KeyPair): the X25519 scalar, or the 64-byte
+// ML-KEM-768 seed then the X25519 scalar, and the public key of the KEM its length names.
+type KeyPair struct{ Private, Public []byte }
+
+func NewServer(keys []KeyPair, body io.Reader, w http.ResponseWriter) *Server {
+	pairs := make([]interface{}, len(keys))
+	for i, k := range keys {
+		pairs[i] = sv.Companion_KeyPair_.Create_KeyPair_(_dafny.SeqOfBytes(k.Private), _dafny.SeqOfBytes(k.Public))
+	}
+	return &Server{state: sv.Companion_Default___.ServerInitial(_dafny.SeqOf(pairs...)), body: body, W: w}
 }
 
 // Server is the core's SHttp: each method converts at the runtime boundary

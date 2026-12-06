@@ -4,6 +4,8 @@ bytes in and bytes out, and ``Native``, the one class of the Native trait
 
 | method               | used by  | library                                            |
 | x25519               | EHBP     | cryptography X25519                                |
+| ml_kem768_encaps     | EHBP     | cryptography MLKEM768                              |
+| sha3                 | EHBP     | hashlib sha3_256                                   |
 | hmac_sha256          | EHBP     | cryptography HMAC                                  |
 | aead_seal            | EHBP     | cryptography AESGCM                                |
 | aead_open            | EHBP     | cryptography AESGCM                                |
@@ -25,6 +27,7 @@ import os
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, hmac, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
+from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM768PublicKey
 from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -34,7 +37,8 @@ from .._gen import _dafny
 
 # crypto: one native call each, bytes in, bytes out. A failure is an empty
 # result (or ok False for aead_open), which the core rejects by length.
-# The cryptography package: X25519 (raw output; the core refuses an all-zero one), HMAC, AESGCM; os.urandom.
+# The cryptography package: X25519 (raw output; the core refuses an all-zero one), ML-KEM-768, HMAC, AESGCM;
+# hashlib's SHA3-256; os.urandom.
 
 
 def x25519(scalar: bytes, point: bytes) -> bytes:
@@ -43,6 +47,17 @@ def x25519(scalar: bytes, point: bytes) -> bytes:
         return priv.exchange(X25519PublicKey.from_public_bytes(point))
     except Exception:  # noqa: BLE001 - a failure is an empty result
         return b""
+
+
+def ml_kem768_encaps(pk: bytes) -> tuple[bytes, bytes]:
+    try:
+        return MLKEM768PublicKey.from_public_bytes(pk).encapsulate()
+    except Exception:  # noqa: BLE001 - a failure is an empty result
+        return b"", b""
+
+
+def sha3(data: bytes) -> bytes:
+    return hashlib.sha3_256(data).digest()
 
 
 def hmac_sha256(key: bytes, data: bytes) -> bytes:
@@ -141,6 +156,13 @@ class Native(gen.Native):
 
     def X25519(self, scalar: _dafny.Seq, point: _dafny.Seq) -> _dafny.Seq:
         return _dafny.Seq(x25519(bytes(scalar), bytes(point)))
+
+    def MlKem768Encaps(self, pk: _dafny.Seq) -> tuple[_dafny.Seq, _dafny.Seq]:
+        ss, ct = ml_kem768_encaps(bytes(pk))
+        return _dafny.Seq(ss), _dafny.Seq(ct)
+
+    def Sha3(self, data: _dafny.Seq) -> _dafny.Seq:
+        return _dafny.Seq(sha3(bytes(data)))
 
     def HmacSha256(self, key: _dafny.Seq, data: _dafny.Seq) -> _dafny.Seq:
         return _dafny.Seq(hmac_sha256(bytes(key), bytes(data)))

@@ -4,6 +4,8 @@
 //!
 //! | method                | used by  | library                                                                 |
 //! | x25519                | EHBP     | x25519-dalek                                                            |
+//! | ml_kem768_encaps      | EHBP     | ml-kem                                                                  |
+//! | sha3                  | EHBP     | sha3                                                                    |
 //! | hmac_sha256           | EHBP     | hmac with sha2                                                          |
 //! | aead_seal             | EHBP     | aes-gcm                                                                 |
 //! | aead_open             | EHBP     | aes-gcm                                                                 |
@@ -25,6 +27,7 @@ use ehbp_core::EHBPEvents as ev;
 use ehbp_core::EHBP::Sequence;
 use ehbp_core::{Native as native, Sigstore as sigstore, Verifier as verifier};
 use hmac::{Hmac, Mac};
+use ml_kem::{kem::Encapsulate, EncapsulationKey768};
 use p256::{ecdsa::signature::hazmat::PrehashVerifier, pkcs8::DecodePublicKey};
 use rand::{rngs::OsRng, TryRngCore};
 use sha2::{Digest, Sha256, Sha384};
@@ -33,7 +36,8 @@ use crate::core::{bytes, seq};
 
 // crypto: one native call each, bytes in, bytes out. A failure is an empty
 // result (or ok false for aead_open), which the core rejects by length.
-// x25519-dalek (its raw output; the core refuses an all-zero one), hmac with sha2, aes-gcm, rand's OsRng.
+// x25519-dalek (its raw output; the core refuses an all-zero one), ml-kem (the system RNG), sha3, hmac with
+// sha2, aes-gcm, rand's OsRng.
 
 #[rustfmt::skip]
 fn gcm<'a>(key: &[u8], nonce: &'a [u8]) -> Option<(Aes256Gcm, &'a Nonce<U12>)> {
@@ -45,6 +49,17 @@ pub(crate) fn x25519(scalar: &[u8], point: &[u8]) -> Vec<u8> {
     let (scalar, point) = (<[u8; 32]>::try_from(scalar).ok(), <[u8; 32]>::try_from(point).ok());
     scalar.zip(point).map(|(s, p)| x25519_dalek::x25519(s, p).to_vec()).unwrap_or_default()
 }
+
+#[rustfmt::skip]
+pub(crate) fn ml_kem768_encaps(pk: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    match <[u8; 1184]>::try_from(pk).ok().and_then(|b| EncapsulationKey768::new(&b.into()).ok()) {
+        Some(ek) => { let (ct, ss) = ek.encapsulate(); (ss.to_vec(), ct.to_vec()) }
+        None => (Vec::new(), Vec::new()),
+    }
+}
+
+#[rustfmt::skip]
+pub(crate) fn sha3(data: &[u8]) -> Vec<u8> { <sha3::Sha3_256 as sha3::Digest>::digest(data).to_vec() }
 
 #[rustfmt::skip]
 pub(crate) fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
@@ -119,6 +134,8 @@ impl native::Native for Native {}
 #[rustfmt::skip]
 impl ev::Crypto for Native {
     fn X25519(&self, scalar: &Sequence<u8>, point: &Sequence<u8>) -> Sequence<u8> { seq(&x25519(&bytes(scalar), &bytes(point))) }
+    fn MlKem768Encaps(&self, pk: &Sequence<u8>) -> (Sequence<u8>, Sequence<u8>) { let (ss, ct) = ml_kem768_encaps(&bytes(pk)); (seq(&ss), seq(&ct)) }
+    fn Sha3(&self, data: &Sequence<u8>) -> Sequence<u8> { seq(&sha3(&bytes(data))) }
     fn HmacSha256(&self, key: &Sequence<u8>, data: &Sequence<u8>) -> Sequence<u8> { seq(&hmac_sha256(&bytes(key), &bytes(data))) }
     fn AeadSeal(&self, key: &Sequence<u8>, nonce: &Sequence<u8>, plaintext: &Sequence<u8>) -> Sequence<u8> { seq(&aead_seal(&bytes(key), &bytes(nonce), &bytes(plaintext))) }
     fn AeadOpen(&self, key: &Sequence<u8>, nonce: &Sequence<u8>, ciphertext: &Sequence<u8>) -> (bool, Sequence<u8>) { let (ok, plaintext) = aead_open(&bytes(key), &bytes(nonce), &bytes(ciphertext)); (ok, seq(&plaintext)) }

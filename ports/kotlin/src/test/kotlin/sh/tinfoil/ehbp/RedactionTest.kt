@@ -12,7 +12,7 @@ class RedactionTest {
     fun generatedPrintersRedactSecrets() {
         val secret = DafnySequence.fromBytes(ByteArray(32) { 0xAB.toByte() })
         val token = EHBP.Token.create(secret, secret)
-        val ctx = EHBPEvents.Ctx.create(secret, DafnySequence.fromBytes(ByteArray(12)), secret, 0L)
+        val ctx = EHBPEvents.Ctx.create(secret, DafnySequence.fromBytes(ByteArray(12)), secret, 0L, EHBP.Kem.create_DhKemX25519())
         val store = EHBPEvents.SessionStore.create(1L, Std.Wrappers.Option.create_Some(EHBP.Token._typeDescriptor(), token))
         for (value in listOf(token, ctx, store, EHBPEvents.Action.create_PublishToken(1L, secret, secret))) {
             val rendered = value.toString()

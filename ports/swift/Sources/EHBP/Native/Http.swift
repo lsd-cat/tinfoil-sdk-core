@@ -143,7 +143,7 @@ final class Http: @unchecked Sendable {
 /// The one tag table of the callback (docs/swift-ffi.md): EHBP's Crypto, Http and Session methods in
 /// declaration order (ehbp/events.dfy), then the Sigstore and verifier methods of the Native trait (shared/native.dfy).
 enum Method: UInt8 {
-    case x25519, hmacSha256, aeadSeal, aeadOpen, randomBytes
+    case x25519, mlKem768Encaps, sha3, hmacSha256, aeadSeal, aeadOpen, randomBytes
     case send, readHead, write, read, close, emitPlaintext
     case beginSession, publishToken, clearToken
     case sha256, sha384, verifyEcdsa, verifyEd25519, verifyEcdsaSha256, verifyEcdsaSha384, verifyRsaPssSha384
@@ -157,6 +157,8 @@ let callback: EhbpCallback = { ctx, method, input, len, out, outLen in
     var w = Writer()
     switch Method(rawValue: method) {
     case .x25519: let scalar = r.bytes(), point = r.bytes(); w.bytes(x25519(scalar, point))
+    case .mlKem768Encaps: let (ss, ct) = mlKem768Encaps(r.bytes()); w.bytes(ss); w.bytes(ct)
+    case .sha3: w.bytes(sha3(r.bytes()))
     case .hmacSha256: let key = r.bytes(), data = r.bytes(); w.bytes(hmacSha256(key, data))
     case .aeadSeal: let key = r.bytes(), nonce = r.bytes(), plaintext = r.bytes(); w.bytes(aeadSeal(key, nonce, plaintext))
     case .aeadOpen:

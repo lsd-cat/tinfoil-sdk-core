@@ -377,37 +377,46 @@ impl Writer {
                 w.u8(4);
                 w.seq(point);
             }
-            ev::Event::HmacResult { mac } => {
+            ev::Event::MlKemEncapsResult { ss, ct } => {
                 w.u8(5);
+                w.seq(ss);
+                w.seq(ct);
+            }
+            ev::Event::Sha3Result { digest } => {
+                w.u8(6);
+                w.seq(digest);
+            }
+            ev::Event::HmacResult { mac } => {
+                w.u8(7);
                 w.seq(mac);
             }
             ev::Event::AeadSealResult { ciphertext } => {
-                w.u8(6);
+                w.u8(8);
                 w.seq(ciphertext);
             }
             ev::Event::AeadOpenResult { ok, plaintext } => {
-                w.u8(7);
+                w.u8(9);
                 w.bool(*ok);
                 w.seq(plaintext);
             }
             ev::Event::ResponseHead { status, headers, redirected } => {
-                w.u8(8);
+                w.u8(10);
                 w.int(status);
                 w.headers(headers);
                 w.bool(*redirected);
             }
             ev::Event::Chunk { stream, data, eof } => {
-                w.u8(9);
+                w.u8(11);
                 w.stream(stream);
                 w.seq(data);
                 w.bool(*eof);
             }
             ev::Event::StreamFailed { stream } => {
-                w.u8(10);
+                w.u8(12);
                 w.stream(stream);
             }
-            ev::Event::CallerRead {} => w.u8(11),
-            ev::Event::CallerClose {} => w.u8(12),
+            ev::Event::CallerRead {} => w.u8(13),
+            ev::Event::CallerClose {} => w.u8(14),
         }
     }
     fn action(&mut self, v: &ev::Action) {
@@ -433,66 +442,74 @@ impl Writer {
                 w.seq(scalar);
                 w.seq(point);
             }
-            ev::Action::HmacSha256 { key, data } => {
+            ev::Action::MlKem768Encaps { pk } => {
                 w.u8(5);
+                w.seq(pk);
+            }
+            ev::Action::Sha3 { data } => {
+                w.u8(6);
+                w.seq(data);
+            }
+            ev::Action::HmacSha256 { key, data } => {
+                w.u8(7);
                 w.seq(key);
                 w.seq(data);
             }
             ev::Action::AeadSeal { key, nonce, plaintext } => {
-                w.u8(6);
+                w.u8(8);
                 w.seq(key);
                 w.seq(nonce);
                 w.seq(plaintext);
             }
             ev::Action::AeadOpen { key, nonce, ciphertext } => {
-                w.u8(7);
+                w.u8(9);
                 w.seq(key);
                 w.seq(nonce);
                 w.seq(ciphertext);
             }
             ev::Action::Send { verb, url, headers, hasBody } => {
-                w.u8(8);
+                w.u8(10);
                 w.str(verb);
                 w.str(url);
                 w.headers(headers);
                 w.bool(*hasBody);
             }
-            ev::Action::ReadHead {} => w.u8(9),
+            ev::Action::ReadHead {} => w.u8(11),
             ev::Action::Write { data, end } => {
-                w.u8(10);
+                w.u8(12);
                 w.seq(data);
                 w.body_end(end);
             }
             ev::Action::Read { stream } => {
-                w.u8(11);
+                w.u8(13);
                 w.stream(stream);
             }
             ev::Action::Close { stream } => {
-                w.u8(12);
+                w.u8(14);
                 w.stream(stream);
             }
             ev::Action::EmitPlaintext { data } => {
-                w.u8(13);
+                w.u8(15);
                 w.seq(data);
             }
             ev::Action::Passthrough { status, headers, prefix } => {
-                w.u8(14);
+                w.u8(16);
                 w.int(status);
                 w.headers(headers);
                 w.seq(prefix);
             }
             ev::Action::Done { status, headers } => {
-                w.u8(15);
+                w.u8(17);
                 w.int(status);
                 w.headers(headers);
             }
-            ev::Action::Finished {} => w.u8(16),
+            ev::Action::Finished {} => w.u8(18),
             ev::Action::Discovered { publicKey } => {
-                w.u8(17);
+                w.u8(19);
                 w.seq(publicKey);
             }
             ev::Action::Fail { code, message } => {
-                w.u8(18);
+                w.u8(20);
                 w.code(code);
                 w.str(message);
             }
@@ -938,14 +955,16 @@ impl<'a> Reader<'a> {
             2 => ev::Event::SessionBegun { generation: r.u64()? },
             3 => ev::Event::RandomResult { data: r.seq()? },
             4 => ev::Event::X25519Result { point: r.seq()? },
-            5 => ev::Event::HmacResult { mac: r.seq()? },
-            6 => ev::Event::AeadSealResult { ciphertext: r.seq()? },
-            7 => ev::Event::AeadOpenResult { ok: r.bool()?, plaintext: r.seq()? },
-            8 => ev::Event::ResponseHead { status: r.int()?, headers: r.headers()?, redirected: r.bool()? },
-            9 => ev::Event::Chunk { stream: Arc::new(r.stream()?), data: r.seq()?, eof: r.bool()? },
-            10 => ev::Event::StreamFailed { stream: Arc::new(r.stream()?) },
-            11 => ev::Event::CallerRead {},
-            12 => ev::Event::CallerClose {},
+            5 => ev::Event::MlKemEncapsResult { ss: r.seq()?, ct: r.seq()? },
+            6 => ev::Event::Sha3Result { digest: r.seq()? },
+            7 => ev::Event::HmacResult { mac: r.seq()? },
+            8 => ev::Event::AeadSealResult { ciphertext: r.seq()? },
+            9 => ev::Event::AeadOpenResult { ok: r.bool()?, plaintext: r.seq()? },
+            10 => ev::Event::ResponseHead { status: r.int()?, headers: r.headers()?, redirected: r.bool()? },
+            11 => ev::Event::Chunk { stream: Arc::new(r.stream()?), data: r.seq()?, eof: r.bool()? },
+            12 => ev::Event::StreamFailed { stream: Arc::new(r.stream()?) },
+            13 => ev::Event::CallerRead {},
+            14 => ev::Event::CallerClose {},
             _ => return Err(Bad),
         })
     }
@@ -957,20 +976,22 @@ impl<'a> Reader<'a> {
             2 => ev::Action::ClearToken { generation: r.u64()? },
             3 => ev::Action::RandomBytes { length: r.int()? },
             4 => ev::Action::X25519 { scalar: r.seq()?, point: r.seq()? },
-            5 => ev::Action::HmacSha256 { key: r.seq()?, data: r.seq()? },
-            6 => ev::Action::AeadSeal { key: r.seq()?, nonce: r.seq()?, plaintext: r.seq()? },
-            7 => ev::Action::AeadOpen { key: r.seq()?, nonce: r.seq()?, ciphertext: r.seq()? },
-            8 => ev::Action::Send { verb: r.str()?, url: r.str()?, headers: r.headers()?, hasBody: r.bool()? },
-            9 => ev::Action::ReadHead {},
-            10 => ev::Action::Write { data: r.seq()?, end: Arc::new(r.body_end()?) },
-            11 => ev::Action::Read { stream: Arc::new(r.stream()?) },
-            12 => ev::Action::Close { stream: Arc::new(r.stream()?) },
-            13 => ev::Action::EmitPlaintext { data: r.seq()? },
-            14 => ev::Action::Passthrough { status: r.int()?, headers: r.headers()?, prefix: r.seq()? },
-            15 => ev::Action::Done { status: r.int()?, headers: r.headers()? },
-            16 => ev::Action::Finished {},
-            17 => ev::Action::Discovered { publicKey: r.seq()? },
-            18 => ev::Action::Fail { code: Arc::new(r.code()?), message: r.str()? },
+            5 => ev::Action::MlKem768Encaps { pk: r.seq()? },
+            6 => ev::Action::Sha3 { data: r.seq()? },
+            7 => ev::Action::HmacSha256 { key: r.seq()?, data: r.seq()? },
+            8 => ev::Action::AeadSeal { key: r.seq()?, nonce: r.seq()?, plaintext: r.seq()? },
+            9 => ev::Action::AeadOpen { key: r.seq()?, nonce: r.seq()?, ciphertext: r.seq()? },
+            10 => ev::Action::Send { verb: r.str()?, url: r.str()?, headers: r.headers()?, hasBody: r.bool()? },
+            11 => ev::Action::ReadHead {},
+            12 => ev::Action::Write { data: r.seq()?, end: Arc::new(r.body_end()?) },
+            13 => ev::Action::Read { stream: Arc::new(r.stream()?) },
+            14 => ev::Action::Close { stream: Arc::new(r.stream()?) },
+            15 => ev::Action::EmitPlaintext { data: r.seq()? },
+            16 => ev::Action::Passthrough { status: r.int()?, headers: r.headers()?, prefix: r.seq()? },
+            17 => ev::Action::Done { status: r.int()?, headers: r.headers()? },
+            18 => ev::Action::Finished {},
+            19 => ev::Action::Discovered { publicKey: r.seq()? },
+            20 => ev::Action::Fail { code: Arc::new(r.code()?), message: r.str()? },
             _ => return Err(Bad),
         })
     }
@@ -1415,6 +1436,8 @@ mod generated {
             ev::Event::SessionBegun { generation: 7u64 },
             ev::Event::RandomResult { data: Sequence::from_array_owned(vec![1u8, 2, 3]) },
             ev::Event::X25519Result { point: Sequence::from_array_owned(vec![1u8, 2, 3]) },
+            ev::Event::MlKemEncapsResult { ss: Sequence::from_array_owned(vec![1u8, 2, 3]), ct: Sequence::from_array_owned(vec![1u8, 2, 3]) },
+            ev::Event::Sha3Result { digest: Sequence::from_array_owned(vec![1u8, 2, 3]) },
             ev::Event::HmacResult { mac: Sequence::from_array_owned(vec![1u8, 2, 3]) },
             ev::Event::AeadSealResult { ciphertext: Sequence::from_array_owned(vec![1u8, 2, 3]) },
             ev::Event::AeadOpenResult { ok: true, plaintext: Sequence::from_array_owned(vec![1u8, 2, 3]) },
@@ -1432,6 +1455,8 @@ mod generated {
             ev::Action::ClearToken { generation: 7u64 },
             ev::Action::RandomBytes { length: DafnyInt::from(7i64) },
             ev::Action::X25519 { scalar: Sequence::from_array_owned(vec![1u8, 2, 3]), point: Sequence::from_array_owned(vec![1u8, 2, 3]) },
+            ev::Action::MlKem768Encaps { pk: Sequence::from_array_owned(vec![1u8, 2, 3]) },
+            ev::Action::Sha3 { data: Sequence::from_array_owned(vec![1u8, 2, 3]) },
             ev::Action::HmacSha256 { key: Sequence::from_array_owned(vec![1u8, 2, 3]), data: Sequence::from_array_owned(vec![1u8, 2, 3]) },
             ev::Action::AeadSeal { key: Sequence::from_array_owned(vec![1u8, 2, 3]), nonce: Sequence::from_array_owned(vec![1u8, 2, 3]), plaintext: Sequence::from_array_owned(vec![1u8, 2, 3]) },
             ev::Action::AeadOpen { key: Sequence::from_array_owned(vec![1u8, 2, 3]), nonce: Sequence::from_array_owned(vec![1u8, 2, 3]), ciphertext: Sequence::from_array_owned(vec![1u8, 2, 3]) },
@@ -1952,48 +1977,50 @@ fn args() -> Writer {
 #[rustfmt::skip]
 impl ev::Crypto for Bridge {
     fn X25519(&self, scalar: &Sequence<u8>, point: &Sequence<u8>) -> Sequence<u8> { let mut w = args(); w.seq(scalar); w.seq(point); self.read(0, w, |r| r.seq()) }
-    fn HmacSha256(&self, key: &Sequence<u8>, data: &Sequence<u8>) -> Sequence<u8> { let mut w = args(); w.seq(key); w.seq(data); self.read(1, w, |r| r.seq()) }
-    fn AeadSeal(&self, key: &Sequence<u8>, nonce: &Sequence<u8>, plaintext: &Sequence<u8>) -> Sequence<u8> { let mut w = args(); w.seq(key); w.seq(nonce); w.seq(plaintext); self.read(2, w, |r| r.seq()) }
-    fn AeadOpen(&self, key: &Sequence<u8>, nonce: &Sequence<u8>, ciphertext: &Sequence<u8>) -> (bool, Sequence<u8>) { let mut w = args(); w.seq(key); w.seq(nonce); w.seq(ciphertext); self.read(3, w, |r| Ok((r.bool()?, r.seq()?))) }
-    fn RandomBytes(&self, length: &core::nat) -> Sequence<u8> { let mut w = args(); w.int(length); self.read(4, w, |r| r.seq()) }
+    fn MlKem768Encaps(&self, pk: &Sequence<u8>) -> (Sequence<u8>, Sequence<u8>) { let mut w = args(); w.seq(pk); self.read(1, w, |r| Ok((r.seq()?, r.seq()?))) }
+    fn Sha3(&self, data: &Sequence<u8>) -> Sequence<u8> { let mut w = args(); w.seq(data); self.read(2, w, |r| r.seq()) }
+    fn HmacSha256(&self, key: &Sequence<u8>, data: &Sequence<u8>) -> Sequence<u8> { let mut w = args(); w.seq(key); w.seq(data); self.read(3, w, |r| r.seq()) }
+    fn AeadSeal(&self, key: &Sequence<u8>, nonce: &Sequence<u8>, plaintext: &Sequence<u8>) -> Sequence<u8> { let mut w = args(); w.seq(key); w.seq(nonce); w.seq(plaintext); self.read(4, w, |r| r.seq()) }
+    fn AeadOpen(&self, key: &Sequence<u8>, nonce: &Sequence<u8>, ciphertext: &Sequence<u8>) -> (bool, Sequence<u8>) { let mut w = args(); w.seq(key); w.seq(nonce); w.seq(ciphertext); self.read(5, w, |r| Ok((r.bool()?, r.seq()?))) }
+    fn RandomBytes(&self, length: &core::nat) -> Sequence<u8> { let mut w = args(); w.int(length); self.read(6, w, |r| r.seq()) }
 }
 
 #[allow(non_snake_case)]
 #[rustfmt::skip]
 impl ev::Http for Bridge {
-    fn Send(&self, verb: &Sequence<DafnyChar>, url: &Sequence<DafnyChar>, headers: &Headers, hasBody: bool) { let mut w = args(); w.str(verb); w.str(url); w.headers(headers); w.bool(hasBody); self.call(5, w); }
-    fn ReadHead(&self) -> (bool, DafnyInt, Headers, bool) { self.read(6, args(), |r| Ok((r.bool()?, r.int()?, r.headers()?, r.bool()?))) }
-    fn Write(&self, data: &Sequence<u8>, end: &Arc<ev::BodyEnd>) { let mut w = args(); w.seq(data); w.body_end(end); self.call(7, w); }
-    fn Read(&self, stream: &Arc<ev::Stream>) -> (bool, Sequence<u8>, bool) { let mut w = args(); w.stream(stream); self.read(8, w, |r| Ok((r.bool()?, r.seq()?, r.bool()?))) }
-    fn Close(&self, stream: &Arc<ev::Stream>) { let mut w = args(); w.stream(stream); self.call(9, w); }
-    fn EmitPlaintext(&self, data: &Sequence<u8>) { let mut w = args(); w.seq(data); self.call(10, w); }
+    fn Send(&self, verb: &Sequence<DafnyChar>, url: &Sequence<DafnyChar>, headers: &Headers, hasBody: bool) { let mut w = args(); w.str(verb); w.str(url); w.headers(headers); w.bool(hasBody); self.call(7, w); }
+    fn ReadHead(&self) -> (bool, DafnyInt, Headers, bool) { self.read(8, args(), |r| Ok((r.bool()?, r.int()?, r.headers()?, r.bool()?))) }
+    fn Write(&self, data: &Sequence<u8>, end: &Arc<ev::BodyEnd>) { let mut w = args(); w.seq(data); w.body_end(end); self.call(9, w); }
+    fn Read(&self, stream: &Arc<ev::Stream>) -> (bool, Sequence<u8>, bool) { let mut w = args(); w.stream(stream); self.read(10, w, |r| Ok((r.bool()?, r.seq()?, r.bool()?))) }
+    fn Close(&self, stream: &Arc<ev::Stream>) { let mut w = args(); w.stream(stream); self.call(11, w); }
+    fn EmitPlaintext(&self, data: &Sequence<u8>) { let mut w = args(); w.seq(data); self.call(12, w); }
 }
 
 #[allow(non_snake_case)]
 #[rustfmt::skip]
 impl ev::Session for Bridge {
-    fn BeginSession(&self) -> u64 { self.read(11, args(), |r| r.u64()) }
-    fn PublishToken(&self, generation: u64, exportedSecret: &Sequence<u8>, requestEnc: &Sequence<u8>) { let mut w = args(); w.u64(generation); w.seq(exportedSecret); w.seq(requestEnc); self.call(12, w); }
-    fn ClearToken(&self, generation: u64) { let mut w = args(); w.u64(generation); self.call(13, w); }
+    fn BeginSession(&self) -> u64 { self.read(13, args(), |r| r.u64()) }
+    fn PublishToken(&self, generation: u64, exportedSecret: &Sequence<u8>, requestEnc: &Sequence<u8>) { let mut w = args(); w.u64(generation); w.seq(exportedSecret); w.seq(requestEnc); self.call(14, w); }
+    fn ClearToken(&self, generation: u64) { let mut w = args(); w.u64(generation); self.call(15, w); }
 }
 
 // The Sigstore and verifier Crypto traits over the same callback, the tags continuing the table
-// (14..20: the methods of sigstore/core.dfy then verifier/core.dfy, the Native trait's order).
+// (16..22: the methods of sigstore/core.dfy then verifier/core.dfy, the Native trait's order).
 #[allow(non_snake_case)]
 #[rustfmt::skip]
 impl sigstore::Crypto for Bridge {
-    fn Sha256(&self, b: &Sequence<u8>) -> Sequence<u8> { let mut w = args(); w.seq(b); self.read(14, w, |r| r.seq()) }
-    fn Sha384(&self, b: &Sequence<u8>) -> Sequence<u8> { let mut w = args(); w.seq(b); self.read(15, w, |r| r.seq()) }
-    fn VerifyEcdsa(&self, spki: &Sequence<u8>, digest: &Sequence<u8>, sig: &Sequence<u8>) -> bool { let mut w = args(); w.seq(spki); w.seq(digest); w.seq(sig); self.read(16, w, |r| r.bool()) }
-    fn VerifyEd25519(&self, spki: &Sequence<u8>, msg: &Sequence<u8>, sig: &Sequence<u8>) -> bool { let mut w = args(); w.seq(spki); w.seq(msg); w.seq(sig); self.read(17, w, |r| r.bool()) }
-    fn VerifyEcdsaSha256(&self, spki: &Sequence<u8>, msg: &Sequence<u8>, sig: &Sequence<u8>) -> bool { let mut w = args(); w.seq(spki); w.seq(msg); w.seq(sig); self.read(18, w, |r| r.bool()) }
-    fn VerifyEcdsaSha384(&self, spki: &Sequence<u8>, msg: &Sequence<u8>, sig: &Sequence<u8>) -> bool { let mut w = args(); w.seq(spki); w.seq(msg); w.seq(sig); self.read(19, w, |r| r.bool()) }
+    fn Sha256(&self, b: &Sequence<u8>) -> Sequence<u8> { let mut w = args(); w.seq(b); self.read(16, w, |r| r.seq()) }
+    fn Sha384(&self, b: &Sequence<u8>) -> Sequence<u8> { let mut w = args(); w.seq(b); self.read(17, w, |r| r.seq()) }
+    fn VerifyEcdsa(&self, spki: &Sequence<u8>, digest: &Sequence<u8>, sig: &Sequence<u8>) -> bool { let mut w = args(); w.seq(spki); w.seq(digest); w.seq(sig); self.read(18, w, |r| r.bool()) }
+    fn VerifyEd25519(&self, spki: &Sequence<u8>, msg: &Sequence<u8>, sig: &Sequence<u8>) -> bool { let mut w = args(); w.seq(spki); w.seq(msg); w.seq(sig); self.read(19, w, |r| r.bool()) }
+    fn VerifyEcdsaSha256(&self, spki: &Sequence<u8>, msg: &Sequence<u8>, sig: &Sequence<u8>) -> bool { let mut w = args(); w.seq(spki); w.seq(msg); w.seq(sig); self.read(20, w, |r| r.bool()) }
+    fn VerifyEcdsaSha384(&self, spki: &Sequence<u8>, msg: &Sequence<u8>, sig: &Sequence<u8>) -> bool { let mut w = args(); w.seq(spki); w.seq(msg); w.seq(sig); self.read(21, w, |r| r.bool()) }
 }
 
 #[allow(non_snake_case)]
 #[rustfmt::skip]
 impl verifier::Crypto for Bridge {
-    fn VerifyRsaPssSha384(&self, spki: &Sequence<u8>, msg: &Sequence<u8>, sig: &Sequence<u8>) -> bool { let mut w = args(); w.seq(spki); w.seq(msg); w.seq(sig); self.read(20, w, |r| r.bool()) }
+    fn VerifyRsaPssSha384(&self, spki: &Sequence<u8>, msg: &Sequence<u8>, sig: &Sequence<u8>) -> bool { let mut w = args(); w.seq(spki); w.seq(msg); w.seq(sig); self.read(22, w, |r| r.bool()) }
 }
 
 impl UpcastObject<DynAny> for Bridge {
@@ -2147,6 +2174,30 @@ pub unsafe extern "C" fn ehbp_call(op: u32, input: *const u8, len: usize, out: *
     })
 }
 
+/// ML-KEM-768 encapsulation (FIPS 203) to the 1184-byte key at `pk`, for the Swift port's native object: `out` is
+/// the 32-byte shared secret then the 1088-byte ciphertext. 1 on a malformed key.
+/// # Safety
+/// `pk` points to `len` bytes; `out`/`out_len` are valid.
+#[no_mangle]
+pub unsafe extern "C" fn ehbp_mlkem768_encaps(pk: *const u8, len: usize, out: *mut *mut u8, out_len: *mut usize) -> i32 {
+    use ml_kem::kem::Encapsulate;
+    let pk = std::slice::from_raw_parts(pk, len);
+    guarded(out, out_len, || {
+        let ek = <[u8; 1184]>::try_from(pk).ok().and_then(|b| ml_kem::EncapsulationKey768::new(&b.into()).ok()).ok_or(1)?;
+        let (ct, ss) = ek.encapsulate();
+        Ok([ss.as_slice(), ct.as_slice()].concat())
+    })
+}
+
+/// SHA3-256 of `data`, for the Swift port's native object.
+/// # Safety
+/// `data` points to `len` bytes; `out`/`out_len` are valid.
+#[no_mangle]
+pub unsafe extern "C" fn ehbp_sha3_256(data: *const u8, len: usize, out: *mut *mut u8, out_len: *mut usize) -> i32 {
+    let data = std::slice::from_raw_parts(data, len);
+    guarded(out, out_len, || Ok(<sha3::Sha3_256 as sha3::Digest>::digest(data).to_vec()))
+}
+
 /// # Safety
 /// `buf`/`len` came from one of the out pointers above and are freed once.
 #[no_mangle]
@@ -2250,9 +2301,9 @@ mod tests {
         *(ctx as *mut Vec<u8>) = vec![method];
         let mut w = Writer(Vec::new());
         match method {
-            6 => { w.bool(true); w.int(&DafnyInt::from(422i64)); w.headers(&Sequence::from_array_owned(vec![(string_of("Content-Type"), string_of("application/problem+json"))])); w.bool(false); }
-            8 => { assert_eq!(std::slice::from_raw_parts(input, len), [1]); w.bool(true); w.bytes(&std::mem::take(&mut *BODY.lock().unwrap())); w.bool(true); }
-            5 | 9 | 10 => {}
+            8 => { w.bool(true); w.int(&DafnyInt::from(422i64)); w.headers(&Sequence::from_array_owned(vec![(string_of("Content-Type"), string_of("application/problem+json"))])); w.bool(false); }
+            10 => { assert_eq!(std::slice::from_raw_parts(input, len), [1]); w.bool(true); w.bytes(&std::mem::take(&mut *BODY.lock().unwrap())); w.bool(true); }
+            7 | 11 | 12 => {}
             _ => return 1,
         }
         // The result is malloc'd for Rust's free, as Swift does.
@@ -2285,7 +2336,7 @@ mod tests {
             let outcome = std::slice::from_raw_parts(out, len).to_vec();
             ehbp_free_buf(out, len);
             ehbp_state_free(state);
-            assert_eq!(&outcome[..2], &[1, 14], "Some(Passthrough)");
+            assert_eq!(&outcome[..2], &[1, 16], "Some(Passthrough)");
             rc
         }).unwrap().join().unwrap();
         assert_eq!(rc, 0);
@@ -2323,8 +2374,8 @@ mod tests {
             let ctx = &mut last as *mut Vec<u8> as *mut c_void;
             assert_eq!(ehbp_run(state, [1u8].as_ptr(), 1, callback, ctx, &mut out, &mut len), 0);
             let outcome = take(out, len);
-            assert_eq!(&outcome[..2], &[1, 18], "Some(Fail)");
-            assert_eq!(last, [9u8], "Close(ResponseBody) was the last call");
+            assert_eq!(&outcome[..2], &[1, 20], "Some(Fail)");
+            assert_eq!(last, [11u8], "Close(ResponseBody) was the last call");
             // A malformed event, and a callback that fails (CallerRead in Ended state needs none, so use Start on a fresh state).
             assert_eq!(ehbp_run(state, [200u8].as_ptr(), 1, callback, ctx, &mut out, &mut len), 1);
             assert_eq!(ehbp_keys_of(state, &mut out, &mut len), 0);

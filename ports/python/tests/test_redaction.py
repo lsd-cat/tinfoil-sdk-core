@@ -8,7 +8,7 @@ from ehbp._gen import EHBP, EHBPEvents, Std_Wrappers, _dafny
 def test_generated_printers_redact_secrets():
     secret = _dafny.Seq(bytes([0xAB]) * 32)
     token = EHBP.Token_Token(secret, secret)
-    ctx = EHBPEvents.Ctx_Ctx(secret, _dafny.Seq(bytes(12)), secret, 0)
+    ctx = EHBPEvents.Ctx_Ctx(secret, _dafny.Seq(bytes(12)), secret, 0, EHBP.Kem_DhKemX25519())
     store = EHBPEvents.SessionStore_SessionStore(1, Std_Wrappers.Option_Some(token))
     for value in (token, ctx, store, EHBPEvents.Action_PublishToken(1, secret, secret)):
         for rendered in (str(value), repr(value), _dafny.string_of(value)):

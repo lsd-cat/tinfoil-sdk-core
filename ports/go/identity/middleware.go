@@ -20,12 +20,12 @@ import (
 func (i *Identity) Middleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			sk, err := i.sk.Bytes()
+			keys, err := i.KeyPairs()
 			if err != nil {
 				http.Error(w, "failed to decrypt request", http.StatusInternalServerError)
 				return
 			}
-			x := native.NewServer(sk, i.pk.Bytes(), r.Body, w)
+			x := native.NewServer(keys, r.Body, w)
 			x.Pass = func() { next.ServeHTTP(w, r) }
 			x.Handler = func() {
 				// The handler reads the core's plaintext stream in place of the wire body.

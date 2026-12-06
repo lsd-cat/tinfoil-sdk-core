@@ -40,6 +40,18 @@ type observation struct {
 	TrailingBytes    int    `json:"trailing_bytes"`
 	Proto            string `json:"proto"`
 	UserAgent        string `json:"user_agent"`
+	// KEMID is inferred from the encapsulated key length (SPEC 5.2): which advertised KEM the runner picked.
+	KEMID string `json:"kem_id"`
+}
+
+func kemIDForEnc(encHex string) string {
+	switch len(encHex) / 2 {
+	case 32:
+		return "0x0020"
+	case 1120:
+		return "0x647a"
+	}
+	return fmt.Sprintf("unknown(%d bytes)", len(encHex)/2)
 }
 
 var (
@@ -313,6 +325,7 @@ func scenario(id *identity.Identity) http.HandlerFunc {
 				TrailingBytes:    trailing,
 				Proto:            r.Proto,
 				UserAgent:        r.UserAgent(),
+				KEMID:            kemIDForEnc(r.Header.Get(protocol.EncapsulatedKeyHeader)),
 			}
 			if m := r.Header.Get("X-Conformance-Marker"); m != "" {
 				obsMu.Lock()
@@ -377,6 +390,14 @@ func scenario(id *identity.Identity) http.HandlerFunc {
 
 		switch name {
 		case "echo":
+			writeEncrypted(w, nonce, framed, http.StatusOK)
+		case "require_hybrid":
+			// Asserts the client selected MLKEM768-X25519 (SPEC 3.2): the enc length names the KEM (SPEC 5.2),
+			// and an X25519 client gets a 400 it can decrypt.
+			if len(r.Header.Get(protocol.EncapsulatedKeyHeader))/2 != 1120 {
+				writeEncrypted(w, nonce, framed, http.StatusBadRequest)
+				return
+			}
 			writeEncrypted(w, nonce, framed, http.StatusOK)
 		case "empty_encrypted":
 			// A nonce but zero frames: nothing authenticates the success, so
