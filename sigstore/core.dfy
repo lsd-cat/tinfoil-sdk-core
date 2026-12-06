@@ -244,6 +244,12 @@ module Sigstore {
     }
   }
   by method {
+    // A string without an escape (the common case) is one slice; the pieces below are for the others.
+    var end := LiteralEnd(s, i);
+    if end < |s| && s[end] == '"' && |acc| + (end - i) <= MaxString {
+      assert Grow(acc, s[i..end]) == Some(acc + s[i..end]) && (|acc| == 0 ==> acc + s[i..end] == s[i..end]);
+      return Some((if |acc| == 0 then s[i..end] else acc + s[i..end], end + 1));
+    }
     // The literal runs (one slice each) and the escapes (one character each) are gathered as pieces and joined
     // once at the closing quote, so no run is copied again per escape.
     var a := new string[1](_ => acc);
