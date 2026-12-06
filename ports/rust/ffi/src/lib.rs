@@ -204,6 +204,29 @@ impl Writer {
             }
         }
     }
+    fn option_verifier_artifact(&mut self, v: &wrappers::Option<Arc<verifier::Artifact>>) {
+        let w = self;
+        match v {
+            wrappers::Option::None {} => w.u8(0),
+            wrappers::Option::Some { value } => {
+                w.u8(1);
+                w.verifier_artifact(value);
+            }
+        }
+    }
+    fn option_seq_bytes(&mut self, v: &wrappers::Option<Sequence<Sequence<u8>>>) {
+        let w = self;
+        match v {
+            wrappers::Option::None {} => w.u8(0),
+            wrappers::Option::Some { value } => {
+                w.u8(1);
+                w.len(value.cardinality_usize());
+                for e in value.iter() {
+                    w.seq(&e);
+                }
+            }
+        }
+    }
     fn result_bytes_fault(&mut self, v: &wrappers::Result<Sequence<u8>, Arc<core::Fault>>) {
         let w = self;
         match v {
@@ -256,7 +279,7 @@ impl Writer {
             }
         }
     }
-    fn result_verifier_outcome_verifier_ver_fault(&mut self, v: &wrappers::Result<Arc<verifier::Outcome>, Arc<verifier::VerFault>>) {
+    fn result_verifier_outcome_verifier_rejection(&mut self, v: &wrappers::Result<Arc<verifier::Outcome>, Arc<verifier::Rejection>>) {
         let w = self;
         match v {
             wrappers::Result::Success { value } => {
@@ -265,7 +288,7 @@ impl Writer {
             }
             wrappers::Result::Failure { error } => {
                 w.u8(1);
-                w.verifier_ver_fault(error);
+                w.verifier_rejection(error);
             }
         }
     }
@@ -728,7 +751,7 @@ impl Writer {
     fn verifier_outcome(&mut self, v: &verifier::Outcome) {
         let w = self;
         match v {
-            verifier::Outcome::Outcome { platform, enclaveMeasurement, expectedMeasurement, codeMeasurement, items, tlsKey, hpkeKey, expiry, now, code, config, containers } => {
+            verifier::Outcome::Outcome { platform, enclaveMeasurement, expectedMeasurement, codeMeasurement, items, tlsKey, hpkeKey, expiry, now, code, config, containers, platformArtifact } => {
                 w.str(platform);
                 w.len(enclaveMeasurement.cardinality_usize());
                 for e in enclaveMeasurement.iter() {
@@ -756,6 +779,32 @@ impl Writer {
                 for e in containers.iter() {
                     w.seq(&e);
                 }
+                w.verifier_artifact(platformArtifact);
+            }
+        }
+    }
+    fn verifier_partial(&mut self, v: &verifier::Partial) {
+        let w = self;
+        match v {
+            verifier::Partial::Partial { cpuFormat, code, config, platformArtifact, codeMeasurement, enclaveMeasurement, expectedMeasurement, tlsKey, hpkeKeyFp } => {
+                w.option_string(cpuFormat);
+                w.option_verifier_artifact(code);
+                w.option_verifier_config_id(config);
+                w.option_verifier_artifact(platformArtifact);
+                w.option_seq_bytes(codeMeasurement);
+                w.option_seq_bytes(enclaveMeasurement);
+                w.option_seq_bytes(expectedMeasurement);
+                w.option_bytes(tlsKey);
+                w.option_bytes(hpkeKeyFp);
+            }
+        }
+    }
+    fn verifier_rejection(&mut self, v: &verifier::Rejection) {
+        let w = self;
+        match v {
+            verifier::Rejection::Rejection { fault, partial } => {
+                w.verifier_ver_fault(fault);
+                w.verifier_partial(partial);
             }
         }
     }
@@ -831,6 +880,22 @@ impl<'a> Reader<'a> {
             _ => return Err(Bad),
         })
     }
+    fn option_verifier_artifact(&mut self) -> Result<wrappers::Option<Arc<verifier::Artifact>>, Bad> {
+        let r = self;
+        Ok(match r.u8()? {
+            0 => wrappers::Option::None {},
+            1 => wrappers::Option::Some { value: Arc::new(r.verifier_artifact()?) },
+            _ => return Err(Bad),
+        })
+    }
+    fn option_seq_bytes(&mut self) -> Result<wrappers::Option<Sequence<Sequence<u8>>>, Bad> {
+        let r = self;
+        Ok(match r.u8()? {
+            0 => wrappers::Option::None {},
+            1 => wrappers::Option::Some { value: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(r.seq()?); } Sequence::from_array_owned(v) } },
+            _ => return Err(Bad),
+        })
+    }
     fn result_bytes_fault(&mut self) -> Result<wrappers::Result<Sequence<u8>, Arc<core::Fault>>, Bad> {
         let r = self;
         Ok(match r.u8()? {
@@ -863,11 +928,11 @@ impl<'a> Reader<'a> {
             _ => return Err(Bad),
         })
     }
-    fn result_verifier_outcome_verifier_ver_fault(&mut self) -> Result<wrappers::Result<Arc<verifier::Outcome>, Arc<verifier::VerFault>>, Bad> {
+    fn result_verifier_outcome_verifier_rejection(&mut self) -> Result<wrappers::Result<Arc<verifier::Outcome>, Arc<verifier::Rejection>>, Bad> {
         let r = self;
         Ok(match r.u8()? {
             0 => wrappers::Result::Success { value: Arc::new(r.verifier_outcome()?) },
-            1 => wrappers::Result::Failure { error: Arc::new(r.verifier_ver_fault()?) },
+            1 => wrappers::Result::Failure { error: Arc::new(r.verifier_rejection()?) },
             _ => return Err(Bad),
         })
     }
@@ -1124,7 +1189,15 @@ impl<'a> Reader<'a> {
     }
     fn verifier_outcome(&mut self) -> Result<verifier::Outcome, Bad> {
         let r = self;
-        Ok(verifier::Outcome::Outcome { platform: r.str()?, enclaveMeasurement: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(r.seq()?); } Sequence::from_array_owned(v) }, expectedMeasurement: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(r.seq()?); } Sequence::from_array_owned(v) }, codeMeasurement: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(r.seq()?); } Sequence::from_array_owned(v) }, items: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(Arc::new(r.verifier_item()?)); } Sequence::from_array_owned(v) }, tlsKey: r.seq()?, hpkeKey: r.seq()?, expiry: r.int()?, now: r.int()?, code: Arc::new(r.verifier_artifact()?), config: Arc::new(r.option_verifier_config_id()?), containers: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(r.seq()?); } Sequence::from_array_owned(v) } })
+        Ok(verifier::Outcome::Outcome { platform: r.str()?, enclaveMeasurement: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(r.seq()?); } Sequence::from_array_owned(v) }, expectedMeasurement: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(r.seq()?); } Sequence::from_array_owned(v) }, codeMeasurement: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(r.seq()?); } Sequence::from_array_owned(v) }, items: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(Arc::new(r.verifier_item()?)); } Sequence::from_array_owned(v) }, tlsKey: r.seq()?, hpkeKey: r.seq()?, expiry: r.int()?, now: r.int()?, code: Arc::new(r.verifier_artifact()?), config: Arc::new(r.option_verifier_config_id()?), containers: { let n = r.len()?; let mut v = Vec::with_capacity(n.min(1024)); for _ in 0..n { v.push(r.seq()?); } Sequence::from_array_owned(v) }, platformArtifact: Arc::new(r.verifier_artifact()?) })
+    }
+    fn verifier_partial(&mut self) -> Result<verifier::Partial, Bad> {
+        let r = self;
+        Ok(verifier::Partial::Partial { cpuFormat: Arc::new(r.option_string()?), code: Arc::new(r.option_verifier_artifact()?), config: Arc::new(r.option_verifier_config_id()?), platformArtifact: Arc::new(r.option_verifier_artifact()?), codeMeasurement: Arc::new(r.option_seq_bytes()?), enclaveMeasurement: Arc::new(r.option_seq_bytes()?), expectedMeasurement: Arc::new(r.option_seq_bytes()?), tlsKey: Arc::new(r.option_bytes()?), hpkeKeyFp: Arc::new(r.option_bytes()?) })
+    }
+    fn verifier_rejection(&mut self) -> Result<verifier::Rejection, Bad> {
+        let r = self;
+        Ok(verifier::Rejection::Rejection { fault: Arc::new(r.verifier_ver_fault()?), partial: Arc::new(r.verifier_partial()?) })
     }
 }
 
@@ -1254,7 +1327,7 @@ pub fn method(op: u32, input: &[u8], cs: &Object<dyn sigstore::Crypto>, cv: &Obj
             let a3 = r.seq()?;
             let a4 = r.int()?;
             let out = verifier::_default::VerifyJson(cv, &a0, &a1, &a2, &a3, &a4);
-            w.result_verifier_outcome_verifier_ver_fault(&out);
+            w.result_verifier_outcome_verifier_rejection(&out);
         }
         2 => {
             let a0 = r.str()?;
@@ -1324,6 +1397,18 @@ mod generated {
             wrappers::Option::Some { value: Arc::new(sample_sigstore_sig_code().pop().unwrap()) },
         ]
     }
+    fn sample_option_verifier_artifact() -> Vec<wrappers::Option<Arc<verifier::Artifact>>> {
+        vec![
+            wrappers::Option::None {},
+            wrappers::Option::Some { value: Arc::new(sample_verifier_artifact().pop().unwrap()) },
+        ]
+    }
+    fn sample_option_seq_bytes() -> Vec<wrappers::Option<Sequence<Sequence<u8>>>> {
+        vec![
+            wrappers::Option::None {},
+            wrappers::Option::Some { value: Sequence::from_array_owned(vec![Sequence::from_array_owned(vec![1u8, 2, 3])]) },
+        ]
+    }
     fn sample_result_bytes_fault() -> Vec<wrappers::Result<Sequence<u8>, Arc<core::Fault>>> {
         vec![
             wrappers::Result::Success { value: Sequence::from_array_owned(vec![1u8, 2, 3]) },
@@ -1348,10 +1433,10 @@ mod generated {
             wrappers::Result::Failure { error: Arc::new(sample_sigstore_sig_fault().pop().unwrap()) },
         ]
     }
-    fn sample_result_verifier_outcome_verifier_ver_fault() -> Vec<wrappers::Result<Arc<verifier::Outcome>, Arc<verifier::VerFault>>> {
+    fn sample_result_verifier_outcome_verifier_rejection() -> Vec<wrappers::Result<Arc<verifier::Outcome>, Arc<verifier::Rejection>>> {
         vec![
             wrappers::Result::Success { value: Arc::new(sample_verifier_outcome().pop().unwrap()) },
-            wrappers::Result::Failure { error: Arc::new(sample_verifier_ver_fault().pop().unwrap()) },
+            wrappers::Result::Failure { error: Arc::new(sample_verifier_rejection().pop().unwrap()) },
         ]
     }
     fn sample_result_string_verifier_ver_fault() -> Vec<wrappers::Result<Sequence<DafnyChar>, Arc<verifier::VerFault>>> {
@@ -1598,7 +1683,17 @@ mod generated {
     }
     fn sample_verifier_outcome() -> Vec<verifier::Outcome> {
         vec![
-            verifier::Outcome::Outcome { platform: string_of("héllo"), enclaveMeasurement: Sequence::from_array_owned(vec![Sequence::from_array_owned(vec![1u8, 2, 3])]), expectedMeasurement: Sequence::from_array_owned(vec![Sequence::from_array_owned(vec![1u8, 2, 3])]), codeMeasurement: Sequence::from_array_owned(vec![Sequence::from_array_owned(vec![1u8, 2, 3])]), items: Sequence::from_array_owned(vec![Arc::new(sample_verifier_item().pop().unwrap())]), tlsKey: Sequence::from_array_owned(vec![1u8, 2, 3]), hpkeKey: Sequence::from_array_owned(vec![1u8, 2, 3]), expiry: DafnyInt::from(7i64), now: DafnyInt::from(7i64), code: Arc::new(sample_verifier_artifact().pop().unwrap()), config: Arc::new(sample_option_verifier_config_id().pop().unwrap()), containers: Sequence::from_array_owned(vec![Sequence::from_array_owned(vec![1u8, 2, 3])]) },
+            verifier::Outcome::Outcome { platform: string_of("héllo"), enclaveMeasurement: Sequence::from_array_owned(vec![Sequence::from_array_owned(vec![1u8, 2, 3])]), expectedMeasurement: Sequence::from_array_owned(vec![Sequence::from_array_owned(vec![1u8, 2, 3])]), codeMeasurement: Sequence::from_array_owned(vec![Sequence::from_array_owned(vec![1u8, 2, 3])]), items: Sequence::from_array_owned(vec![Arc::new(sample_verifier_item().pop().unwrap())]), tlsKey: Sequence::from_array_owned(vec![1u8, 2, 3]), hpkeKey: Sequence::from_array_owned(vec![1u8, 2, 3]), expiry: DafnyInt::from(7i64), now: DafnyInt::from(7i64), code: Arc::new(sample_verifier_artifact().pop().unwrap()), config: Arc::new(sample_option_verifier_config_id().pop().unwrap()), containers: Sequence::from_array_owned(vec![Sequence::from_array_owned(vec![1u8, 2, 3])]), platformArtifact: Arc::new(sample_verifier_artifact().pop().unwrap()) },
+        ]
+    }
+    fn sample_verifier_partial() -> Vec<verifier::Partial> {
+        vec![
+            verifier::Partial::Partial { cpuFormat: Arc::new(sample_option_string().pop().unwrap()), code: Arc::new(sample_option_verifier_artifact().pop().unwrap()), config: Arc::new(sample_option_verifier_config_id().pop().unwrap()), platformArtifact: Arc::new(sample_option_verifier_artifact().pop().unwrap()), codeMeasurement: Arc::new(sample_option_seq_bytes().pop().unwrap()), enclaveMeasurement: Arc::new(sample_option_seq_bytes().pop().unwrap()), expectedMeasurement: Arc::new(sample_option_seq_bytes().pop().unwrap()), tlsKey: Arc::new(sample_option_bytes().pop().unwrap()), hpkeKeyFp: Arc::new(sample_option_bytes().pop().unwrap()) },
+        ]
+    }
+    fn sample_verifier_rejection() -> Vec<verifier::Rejection> {
+        vec![
+            verifier::Rejection::Rejection { fault: Arc::new(sample_verifier_ver_fault().pop().unwrap()), partial: Arc::new(sample_verifier_partial().pop().unwrap()) },
         ]
     }
 
@@ -1670,6 +1765,22 @@ mod generated {
             assert_eq!(&r.option_sigstore_sig_code().unwrap(), v);
             r.done().unwrap();
         }
+        for (i, v) in sample_option_verifier_artifact().iter().enumerate() {
+            let mut w = Writer(Vec::new());
+            w.option_verifier_artifact(v);
+            assert_eq!(w.0[0], i as u8);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.option_verifier_artifact().unwrap(), v);
+            r.done().unwrap();
+        }
+        for (i, v) in sample_option_seq_bytes().iter().enumerate() {
+            let mut w = Writer(Vec::new());
+            w.option_seq_bytes(v);
+            assert_eq!(w.0[0], i as u8);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.option_seq_bytes().unwrap(), v);
+            r.done().unwrap();
+        }
         for (i, v) in sample_result_bytes_fault().iter().enumerate() {
             let mut w = Writer(Vec::new());
             w.result_bytes_fault(v);
@@ -1702,12 +1813,12 @@ mod generated {
             assert_eq!(&r.result_sigstore_verified_sigstore_sig_fault().unwrap(), v);
             r.done().unwrap();
         }
-        for (i, v) in sample_result_verifier_outcome_verifier_ver_fault().iter().enumerate() {
+        for (i, v) in sample_result_verifier_outcome_verifier_rejection().iter().enumerate() {
             let mut w = Writer(Vec::new());
-            w.result_verifier_outcome_verifier_ver_fault(v);
+            w.result_verifier_outcome_verifier_rejection(v);
             assert_eq!(w.0[0], i as u8);
             let mut r = Reader(&w.0);
-            assert_eq!(&r.result_verifier_outcome_verifier_ver_fault().unwrap(), v);
+            assert_eq!(&r.result_verifier_outcome_verifier_rejection().unwrap(), v);
             r.done().unwrap();
         }
         for (i, v) in sample_result_string_verifier_ver_fault().iter().enumerate() {
@@ -1894,6 +2005,20 @@ mod generated {
             w.verifier_outcome(v);
             let mut r = Reader(&w.0);
             assert_eq!(&r.verifier_outcome().unwrap(), v);
+            r.done().unwrap();
+        }
+        for v in sample_verifier_partial().iter() {
+            let mut w = Writer(Vec::new());
+            w.verifier_partial(v);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.verifier_partial().unwrap(), v);
+            r.done().unwrap();
+        }
+        for v in sample_verifier_rejection().iter() {
+            let mut w = Writer(Vec::new());
+            w.verifier_rejection(v);
+            let mut r = Reader(&w.0);
+            assert_eq!(&r.verifier_rejection().unwrap(), v);
             r.done().unwrap();
         }
     }

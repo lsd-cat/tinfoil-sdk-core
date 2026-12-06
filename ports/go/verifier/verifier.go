@@ -25,12 +25,13 @@ type Config struct {
 	ApprovalTime   int64
 }
 
-// Code is the code or runtime artifact (5.8.3).
+// Code is an artifact of 5.8.3: the code or runtime artifact, or the platform artifact.
 type Code struct {
 	Repo        string
 	Tag         string
 	Commit      string
 	SubjectName string
+	Digest      []byte
 }
 
 // Item is one crypto_material item as sent (5.6.4).
@@ -41,13 +42,14 @@ type Item struct {
 }
 
 // Result is what a verified document proves (SPEC 5.8): the platform, the
-// artifact and its digest, the config identity and the verified container
+// artifact and its digest, the platform artifact, the config identity and the verified container
 // digests (config profile), the code and enclave registers (an unfixed code
 // register empty), the items, the channel keys and the expiry (seconds since the epoch).
 type Result struct {
 	Platform           string
 	CodeDigest         []byte
 	Code               Code
+	PlatformArtifact   Code
 	Config             *Config
 	Containers         [][]byte
 	Items              []Item
@@ -58,12 +60,32 @@ type Result struct {
 	Expiry             int64
 }
 
+// Partial is what the layers before a rejection established (SPEC 5.8.5); a
+// nil or empty member's layer did not pass. CPUFormat is the envelope's; Code,
+// Config, PlatformArtifact and CodeMeasurement the provenance layer's;
+// EnclaveMeasurement the quote layer's; ExpectedMeasurement the policy
+// assembly's. The fingerprints are unverified: TLSKeyFingerprint as the
+// document sent it, HPKEKeyFingerprint the SHA-256 of the HPKE key.
+type Partial struct {
+	CPUFormat           string
+	Code                *Code
+	Config              *Config
+	PlatformArtifact    *Code
+	CodeMeasurement     [][]byte
+	EnclaveMeasurement  [][]byte
+	ExpectedMeasurement [][]byte
+	TLSKeyFingerprint   []byte
+	HPKEKeyFingerprint  []byte
+}
+
 // Error is a failed verification; Code is a code of verifier/SPEC.md section 6,
-// Cause the nested Sigstore code under PROVENANCE_BUNDLE (6.1.3, "" none) and Error() is "<CODE>: <detail>".
+// Cause the nested Sigstore code under PROVENANCE_BUNDLE (6.1.3, "" none), Partial
+// the facts of the layers that passed (set by VerifyAttestation, nil from Stage) and Error() is "<CODE>: <detail>".
 type Error struct {
-	Code   string
-	Detail string
-	Cause  string
+	Code    string
+	Detail  string
+	Cause   string
+	Partial *Partial
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Detail }
@@ -78,6 +100,47 @@ func bytesOf(s _dafny.Sequence) [][]byte {
 
 func text(s _dafny.Sequence) string { return s.VerbatimString(false) }
 
+func artifact(a Verifier.Artifact) Code {
+	return Code{text(a.Dtor_repo()), text(a.Dtor_tag()), text(a.Dtor_commit()), text(a.Dtor_subjectName()), _dafny.ToByteArray(a.Dtor_digest())}
+}
+
+func config(c Verifier.ConfigId) *Config {
+	return &Config{text(c.Dtor_name()), _dafny.ToByteArray(c.Dtor_digest()), text(c.Dtor_endorsementRef()), text(c.Dtor_signingKeyHint()), text(c.Dtor_registryId()), c.Dtor_approvalTime().Int64()}
+}
+
+// partial is the core's Partial; an absent fact is nil (a register list nil, not empty).
+func partial(p Verifier.Partial) *Partial {
+	out := &Partial{}
+	if p.Dtor_cpuFormat().Is_Some() {
+		out.CPUFormat = text(p.Dtor_cpuFormat().Dtor_value().(_dafny.Sequence))
+	}
+	if p.Dtor_code().Is_Some() {
+		a := artifact(p.Dtor_code().Dtor_value().(Verifier.Artifact))
+		out.Code = &a
+	}
+	if p.Dtor_config().Is_Some() {
+		out.Config = config(p.Dtor_config().Dtor_value().(Verifier.ConfigId))
+	}
+	if p.Dtor_platformArtifact().Is_Some() {
+		a := artifact(p.Dtor_platformArtifact().Dtor_value().(Verifier.Artifact))
+		out.PlatformArtifact = &a
+	}
+	regs := func(o Std_Wrappers.Option) [][]byte {
+		if !o.Is_Some() {
+			return nil
+		}
+		return bytesOf(o.Dtor_value().(_dafny.Sequence))
+	}
+	out.CodeMeasurement, out.EnclaveMeasurement, out.ExpectedMeasurement = regs(p.Dtor_codeMeasurement()), regs(p.Dtor_enclaveMeasurement()), regs(p.Dtor_expectedMeasurement())
+	if p.Dtor_tlsKey().Is_Some() {
+		out.TLSKeyFingerprint = _dafny.ToByteArray(p.Dtor_tlsKey().Dtor_value().(_dafny.Sequence))
+	}
+	if p.Dtor_hpkeKeyFp().Is_Some() {
+		out.HPKEKeyFingerprint = _dafny.ToByteArray(p.Dtor_hpkeKeyFp().Dtor_value().(_dafny.Sequence))
+	}
+	return out
+}
+
 // fault is the core's VerFault as an *Error: the message is its FaultString.
 func fault(f Verifier.VerFault) error {
 	e := &Error{Code: text(Verifier.Companion_Default___.CodeString(f.Dtor_code())), Detail: text(f.Dtor_message())}
@@ -89,11 +152,11 @@ func fault(f Verifier.VerFault) error {
 }
 
 func result(o Verifier.Outcome) *Result {
-	a := o.Dtor_code()
 	r := &Result{
 		Platform:           text(o.Dtor_platform()),
-		CodeDigest:         _dafny.ToByteArray(a.Dtor_digest()),
-		Code:               Code{text(a.Dtor_repo()), text(a.Dtor_tag()), text(a.Dtor_commit()), text(a.Dtor_subjectName())},
+		CodeDigest:         _dafny.ToByteArray(o.Dtor_code().Dtor_digest()),
+		Code:               artifact(o.Dtor_code()),
+		PlatformArtifact:   artifact(o.Dtor_platformArtifact()),
 		Containers:         bytesOf(o.Dtor_containers()),
 		CodeMeasurement:    bytesOf(o.Dtor_codeMeasurement()),
 		EnclaveMeasurement: bytesOf(o.Dtor_enclaveMeasurement()),
@@ -102,8 +165,7 @@ func result(o Verifier.Outcome) *Result {
 		Expiry:             o.Dtor_expiry().Int64(),
 	}
 	if o.Dtor_config().Is_Some() {
-		c := o.Dtor_config().Dtor_value().(Verifier.ConfigId)
-		r.Config = &Config{text(c.Dtor_name()), _dafny.ToByteArray(c.Dtor_digest()), text(c.Dtor_endorsementRef()), text(c.Dtor_signingKeyHint()), text(c.Dtor_registryId()), c.Dtor_approvalTime().Int64()}
+		r.Config = config(o.Dtor_config().Dtor_value().(Verifier.ConfigId))
 	}
 	items := o.Dtor_items()
 	for i := uint32(0); i < items.Cardinality(); i++ {
@@ -116,11 +178,14 @@ func result(o Verifier.Outcome) *Result {
 // VerifyAttestation verifies a Tinfoil v3 attestation document (exact JSON
 // bytes) fetched under the caller's 32-byte nonce, against trust and policy
 // (the JSON objects of SPEC 3.9), at now seconds since the epoch (SPEC 3.7).
-// The error is an *Error.
+// The error is an *Error with the Partial facts of the layers that passed.
 func VerifyAttestation(document, nonce, trust, policy []byte, now int64) (*Result, error) {
 	res := Verifier.Companion_Default___.VerifyJson(crypto, _dafny.SeqOfBytes(document), _dafny.SeqOfBytes(nonce), _dafny.SeqOfBytes(trust), _dafny.SeqOfBytes(policy), _dafny.IntOfInt64(now))
 	if res.Is_Failure() {
-		return nil, fault(res.Dtor_error().(Verifier.VerFault))
+		rj := res.Dtor_error().(Verifier.Rejection)
+		e := fault(rj.Dtor_fault()).(*Error)
+		e.Partial = partial(rj.Dtor_partial())
+		return nil, e
 	}
 	return result(res.Dtor_value().(Verifier.Outcome)), nil
 }

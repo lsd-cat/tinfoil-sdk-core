@@ -14,10 +14,10 @@ const fixtures: any[] = JSON.parse(readFileSync(VECTORS + 'golden.json', 'utf8')
 const anchor = (a: any) => ('ref' in a ? JSON.parse(readFileSync(VECTORS + `trust/${a.ref}.json`, 'utf8')) : a);
 const utf8 = (s: string) => new TextEncoder().encode(s);
 /** The fixture's inputs as the shim takes them: the trust anchors inlined (SPEC 3.9.2), the pin as the policy. */
-const run = (id: string) => {
+const run = (id: string, pins: Record<string, string> = {}) => {
   const { trust, ...inputs } = fixtures.find((f) => f.id === id).inputs;
   const inlined = Object.fromEntries(Object.entries(trust).map(([k, v]) => [k, Array.isArray(v) ? v.map(anchor) : anchor(v)]));
-  return verifyAttestation(new Uint8Array(Buffer.from(inputs.document_json, 'base64')), unhex(inputs.nonce_hex), inlined, { repo: inputs.repo }, inputs.verification_time_unix);
+  return verifyAttestation(new Uint8Array(Buffer.from(inputs.document_json, 'base64')), unhex(inputs.nonce_hex), inlined, { repo: inputs.repo, ...pins }, inputs.verification_time_unix);
 };
 
 it('verifyAttestation accepts the golden document with its pinned facts', async () => {
@@ -35,6 +35,24 @@ it('verifyAttestation accepts the golden document with its pinned facts', async 
 it('verifyAttestation rejects with the spec code, and a misspelt policy member is refused by name', async () => {
   await assert.rejects(run('i5-not-endorsed'), (e: unknown) => e instanceof VerifierError && e.code === 'POLICY_NOT_ENDORSED' && e.message.startsWith('POLICY_NOT_ENDORSED: '));
   await assert.rejects(verifyAttestation(new Uint8Array(), new Uint8Array(32), {}, { repo: 'o/n', max_agee: 1 } as any, 0), (e: unknown) => e instanceof VerifierError && e.message === 'INVALID_INPUT: policy: unknown member max_agee');
+});
+
+// SPEC 3.6.3, 5.5.6, 5.8.3, 5.8.5: a pin equal to the quote's register accepts with the platform artifact; a conflicting one rejects with the facts of the layers before it.
+it('verifyAttestation pins registers and reports the partial facts on rejection', async () => {
+  const fx = fixtures.find((f) => f.id === 'golden-happy');
+  const launch: string = fx.expect.outputs.enclave_measurement.registers[0];
+  const v = await run('golden-happy', { pinned_launch: launch });
+  assert.strictEqual(v.platformArtifact.repo, 'tinfoilsh/cvmimage');
+  assert.strictEqual(hex(v.code.digest), fx.expect.outputs.code_digest);
+  await assert.rejects(run('golden-happy', { pinned_launch: '00'.repeat(48) }), (e: unknown) => {
+    assert.ok(e instanceof VerifierError && e.code === 'POLICY_PIN_CONFLICT' && e.partial !== undefined);
+    const p = e.partial;
+    assert.ok(p.cpuFormat !== undefined && p.code?.repo === fx.inputs.repo && p.platformArtifact !== undefined && p.expectedMeasurement === undefined);
+    assert.deepStrictEqual(p.enclaveMeasurement?.map(hex), [launch]);
+    assert.strictEqual(hex(p.tlsKeyFingerprint!), fx.expect.outputs.tls_public_key_fp);
+    assert.strictEqual(p.hpkeKeyFingerprint?.length, 32);
+    return true;
+  });
 });
 
 it('RSASSA-PSS SHA-384 salt 48 over the message', async () => {

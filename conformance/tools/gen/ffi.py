@@ -52,7 +52,7 @@ OPS = [
 # arguments after the Crypto one, result). The Crypto is the callback (swift-ffi.md).
 METHODS = [
     ("VerifyJson", "Sigstore", [("bundle", "bytes"), ("root", "bytes"), ("policyJson", "bytes"), ("artifact", "SigstoreArtifactInput")], "Result<SigstoreVerified, SigstoreSigFault>"),
-    ("VerifyJson", "Verifier", [("document", "bytes"), ("nonce", "bytes"), ("trustJson", "bytes"), ("policyJson", "bytes"), ("now", "int")], "Result<VerifierOutcome, VerifierVerFault>"),
+    ("VerifyJson", "Verifier", [("document", "bytes"), ("nonce", "bytes"), ("trustJson", "bytes"), ("policyJson", "bytes"), ("now", "int")], "Result<VerifierOutcome, VerifierRejection>"),
     ("RunStage", "Verifier", [("stage", "string"), ("document", "bytes"), ("nonce", "Option<bytes>"), ("trustJson", "bytes"), ("policyJson", "bytes"), ("now", "int")], "Result<string, VerifierVerFault>"),
 ]
 # What else crosses: ehbp_state_new's constructor arguments, Run's event and outcome, KeysOf's result.

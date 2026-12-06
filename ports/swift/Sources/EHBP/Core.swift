@@ -164,7 +164,11 @@ public struct VerifierArtifact { public let repo: String, tag: String, commit: S
 
 public struct VerifierConfigId { public let name: String, digest: Data, endorsementRef: String, signingKeyHint: String, registryId: String, approvalTime: Int64; public init(name: String, digest: Data, endorsementRef: String, signingKeyHint: String, registryId: String, approvalTime: Int64) { self.name = name; self.digest = digest; self.endorsementRef = endorsementRef; self.signingKeyHint = signingKeyHint; self.registryId = registryId; self.approvalTime = approvalTime } }
 
-public struct VerifierOutcome { public let platform: String, enclaveMeasurement: [Data], expectedMeasurement: [Data], codeMeasurement: [Data], items: [VerifierItem], tlsKey: Data, hpkeKey: Data, expiry: Int64, now: Int64, code: VerifierArtifact, config: VerifierConfigId?, containers: [Data]; public init(platform: String, enclaveMeasurement: [Data], expectedMeasurement: [Data], codeMeasurement: [Data], items: [VerifierItem], tlsKey: Data, hpkeKey: Data, expiry: Int64, now: Int64, code: VerifierArtifact, config: VerifierConfigId?, containers: [Data]) { self.platform = platform; self.enclaveMeasurement = enclaveMeasurement; self.expectedMeasurement = expectedMeasurement; self.codeMeasurement = codeMeasurement; self.items = items; self.tlsKey = tlsKey; self.hpkeKey = hpkeKey; self.expiry = expiry; self.now = now; self.code = code; self.config = config; self.containers = containers } }
+public struct VerifierOutcome { public let platform: String, enclaveMeasurement: [Data], expectedMeasurement: [Data], codeMeasurement: [Data], items: [VerifierItem], tlsKey: Data, hpkeKey: Data, expiry: Int64, now: Int64, code: VerifierArtifact, config: VerifierConfigId?, containers: [Data], platformArtifact: VerifierArtifact; public init(platform: String, enclaveMeasurement: [Data], expectedMeasurement: [Data], codeMeasurement: [Data], items: [VerifierItem], tlsKey: Data, hpkeKey: Data, expiry: Int64, now: Int64, code: VerifierArtifact, config: VerifierConfigId?, containers: [Data], platformArtifact: VerifierArtifact) { self.platform = platform; self.enclaveMeasurement = enclaveMeasurement; self.expectedMeasurement = expectedMeasurement; self.codeMeasurement = codeMeasurement; self.items = items; self.tlsKey = tlsKey; self.hpkeKey = hpkeKey; self.expiry = expiry; self.now = now; self.code = code; self.config = config; self.containers = containers; self.platformArtifact = platformArtifact } }
+
+public struct VerifierPartial { public let cpuFormat: String?, code: VerifierArtifact?, config: VerifierConfigId?, platformArtifact: VerifierArtifact?, codeMeasurement: [Data]?, enclaveMeasurement: [Data]?, expectedMeasurement: [Data]?, tlsKey: Data?, hpkeKeyFp: Data?; public init(cpuFormat: String?, code: VerifierArtifact?, config: VerifierConfigId?, platformArtifact: VerifierArtifact?, codeMeasurement: [Data]?, enclaveMeasurement: [Data]?, expectedMeasurement: [Data]?, tlsKey: Data?, hpkeKeyFp: Data?) { self.cpuFormat = cpuFormat; self.code = code; self.config = config; self.platformArtifact = platformArtifact; self.codeMeasurement = codeMeasurement; self.enclaveMeasurement = enclaveMeasurement; self.expectedMeasurement = expectedMeasurement; self.tlsKey = tlsKey; self.hpkeKeyFp = hpkeKeyFp } }
+
+public struct VerifierRejection { public let fault: VerifierVerFault, partial: VerifierPartial; public init(fault: VerifierVerFault, partial: VerifierPartial) { self.fault = fault; self.partial = partial } }
 
 extension Writer {
     mutating func headers(_ v: Headers) { self.len(v.count); for e in v { self.str(e.0); self.str(e.1) } }
@@ -176,6 +180,8 @@ extension Writer {
     mutating func optionToken(_ v: Token?) { if let v { u8(1); self.token(v) } else { u8(0) } }
     mutating func optionVerifierConfigId(_ v: VerifierConfigId?) { if let v { u8(1); self.verifierConfigId(v) } else { u8(0) } }
     mutating func optionSigstoreSigCode(_ v: SigstoreSigCode?) { if let v { u8(1); self.sigstoreSigCode(v) } else { u8(0) } }
+    mutating func optionVerifierArtifact(_ v: VerifierArtifact?) { if let v { u8(1); self.verifierArtifact(v) } else { u8(0) } }
+    mutating func optionSeqBytes(_ v: [Data]?) { if let v { u8(1); self.len(v.count); for e in v { self.bytes(e) } } else { u8(0) } }
     mutating func code(_ v: Code) { u8(v.rawValue) }
     mutating func fault(_ v: Fault) { self.code(v.code); self.str(v.message) }
     mutating func token(_ v: Token) { self.bytes(v.exportedSecret); self.bytes(v.requestEnc) }
@@ -254,7 +260,9 @@ extension Writer {
     mutating func verifierItem(_ v: VerifierItem) { self.str(v.id); self.str(v.format); self.str(v.data) }
     mutating func verifierArtifact(_ v: VerifierArtifact) { self.str(v.repo); self.str(v.tag); self.str(v.commit); self.str(v.subjectName); self.bytes(v.digest) }
     mutating func verifierConfigId(_ v: VerifierConfigId) { self.str(v.name); self.bytes(v.digest); self.str(v.endorsementRef); self.str(v.signingKeyHint); self.str(v.registryId); self.int(v.approvalTime) }
-    mutating func verifierOutcome(_ v: VerifierOutcome) { self.str(v.platform); self.len(v.enclaveMeasurement.count); for e in v.enclaveMeasurement { self.bytes(e) }; self.len(v.expectedMeasurement.count); for e in v.expectedMeasurement { self.bytes(e) }; self.len(v.codeMeasurement.count); for e in v.codeMeasurement { self.bytes(e) }; self.len(v.items.count); for e in v.items { self.verifierItem(e) }; self.bytes(v.tlsKey); self.bytes(v.hpkeKey); self.int(v.expiry); self.int(v.now); self.verifierArtifact(v.code); self.optionVerifierConfigId(v.config); self.len(v.containers.count); for e in v.containers { self.bytes(e) } }
+    mutating func verifierOutcome(_ v: VerifierOutcome) { self.str(v.platform); self.len(v.enclaveMeasurement.count); for e in v.enclaveMeasurement { self.bytes(e) }; self.len(v.expectedMeasurement.count); for e in v.expectedMeasurement { self.bytes(e) }; self.len(v.codeMeasurement.count); for e in v.codeMeasurement { self.bytes(e) }; self.len(v.items.count); for e in v.items { self.verifierItem(e) }; self.bytes(v.tlsKey); self.bytes(v.hpkeKey); self.int(v.expiry); self.int(v.now); self.verifierArtifact(v.code); self.optionVerifierConfigId(v.config); self.len(v.containers.count); for e in v.containers { self.bytes(e) }; self.verifierArtifact(v.platformArtifact) }
+    mutating func verifierPartial(_ v: VerifierPartial) { self.optionString(v.cpuFormat); self.optionVerifierArtifact(v.code); self.optionVerifierConfigId(v.config); self.optionVerifierArtifact(v.platformArtifact); self.optionSeqBytes(v.codeMeasurement); self.optionSeqBytes(v.enclaveMeasurement); self.optionSeqBytes(v.expectedMeasurement); self.optionBytes(v.tlsKey); self.optionBytes(v.hpkeKeyFp) }
+    mutating func verifierRejection(_ v: VerifierRejection) { self.verifierVerFault(v.fault); self.verifierPartial(v.partial) }
 }
 
 extension Reader {
@@ -315,6 +323,20 @@ extension Reader {
         default: preconditionFailure("core: bad Option tag")
         }
     }
+    mutating func optionVerifierArtifact() -> VerifierArtifact? {
+        switch u8() {
+        case 0: return nil
+        case 1: return verifierArtifact()
+        default: preconditionFailure("core: bad Option tag")
+        }
+    }
+    mutating func optionSeqBytes() -> [Data]? {
+        switch u8() {
+        case 0: return nil
+        case 1: return (0..<len()).map { _ in bytes() }
+        default: preconditionFailure("core: bad Option tag")
+        }
+    }
     mutating func resultBytesFault() throws -> Data {
         switch u8() {
         case 0: return bytes()
@@ -343,10 +365,10 @@ extension Reader {
         default: preconditionFailure("core: bad Result tag")
         }
     }
-    mutating func resultVerifierOutcomeVerifierVerFault() throws -> VerifierOutcome {
+    mutating func resultVerifierOutcomeVerifierRejection() throws -> VerifierOutcome {
         switch u8() {
         case 0: return verifierOutcome()
-        case 1: throw error(verifierVerFault())
+        case 1: throw error(verifierRejection())
         default: preconditionFailure("core: bad Result tag")
         }
     }
@@ -440,7 +462,9 @@ extension Reader {
     mutating func verifierItem() -> VerifierItem { VerifierItem(id: str(), format: str(), data: str()) }
     mutating func verifierArtifact() -> VerifierArtifact { VerifierArtifact(repo: str(), tag: str(), commit: str(), subjectName: str(), digest: bytes()) }
     mutating func verifierConfigId() -> VerifierConfigId { VerifierConfigId(name: str(), digest: bytes(), endorsementRef: str(), signingKeyHint: str(), registryId: str(), approvalTime: int()) }
-    mutating func verifierOutcome() -> VerifierOutcome { VerifierOutcome(platform: str(), enclaveMeasurement: (0..<len()).map { _ in bytes() }, expectedMeasurement: (0..<len()).map { _ in bytes() }, codeMeasurement: (0..<len()).map { _ in bytes() }, items: (0..<len()).map { _ in verifierItem() }, tlsKey: bytes(), hpkeKey: bytes(), expiry: int(), now: int(), code: verifierArtifact(), config: optionVerifierConfigId(), containers: (0..<len()).map { _ in bytes() }) }
+    mutating func verifierOutcome() -> VerifierOutcome { VerifierOutcome(platform: str(), enclaveMeasurement: (0..<len()).map { _ in bytes() }, expectedMeasurement: (0..<len()).map { _ in bytes() }, codeMeasurement: (0..<len()).map { _ in bytes() }, items: (0..<len()).map { _ in verifierItem() }, tlsKey: bytes(), hpkeKey: bytes(), expiry: int(), now: int(), code: verifierArtifact(), config: optionVerifierConfigId(), containers: (0..<len()).map { _ in bytes() }, platformArtifact: verifierArtifact()) }
+    mutating func verifierPartial() -> VerifierPartial { VerifierPartial(cpuFormat: optionString(), code: optionVerifierArtifact(), config: optionVerifierConfigId(), platformArtifact: optionVerifierArtifact(), codeMeasurement: optionSeqBytes(), enclaveMeasurement: optionSeqBytes(), expectedMeasurement: optionSeqBytes(), tlsKey: optionBytes(), hpkeKeyFp: optionBytes()) }
+    mutating func verifierRejection() -> VerifierRejection { VerifierRejection(fault: verifierVerFault(), partial: verifierPartial()) }
 }
 // ffi:end
 
@@ -625,7 +649,7 @@ enum Core {
     /// Over the native object behind `callback` (ehbp_method).
     static func verifierVerifyJson(_ document: Data, _ nonce: Data, _ trustJson: Data, _ policyJson: Data, _ now: Int64) throws -> VerifierOutcome {
         var w = Writer(); w.bytes(document); w.bytes(nonce); w.bytes(trustJson); w.bytes(policyJson); w.int(now)
-        var r = method(1, w); defer { precondition(r.atEnd, "core: trailing bytes") }; return try r.resultVerifierOutcomeVerifierVerFault()
+        var r = method(1, w); defer { precondition(r.atEnd, "core: trailing bytes") }; return try r.resultVerifierOutcomeVerifierRejection()
     }
 
     /// Over the native object behind `callback` (ehbp_method).

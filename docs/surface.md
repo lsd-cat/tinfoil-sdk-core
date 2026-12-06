@@ -130,11 +130,15 @@ JSON object of `verifier/SPEC.md` 3.9.2 (the Sigstore trusted root, the AMD
 KDS chains, the Intel root, the Tinfoil key sets of 3.6.6, by default the
 embedded signing key; a production port embeds them), the policy as the
 JSON object of 3.9.1 (the repository or project pin, the freshness maximum
-age, the pinned launch register, the registry ids) and the verification
-time. It returns the verified facts of `verifier/SPEC.md` 5.8 (for the
-config profile the config identity and the verified container digests too)
-or one code of its section 6; a Sigstore failure is `PROVENANCE_BUNDLE` with
-the Sigstore code nested.
+age, the pinned registers of the SEV-SNP launch or the TDX MRTD and RTMRs,
+the registry ids) and the verification time. It returns the verified facts
+of `verifier/SPEC.md` 5.8 (the code and platform artifacts; for the config
+profile the config identity and the verified container digests too) or one
+code of its section 6 with the partial facts of the layers that passed
+(5.8.5, on the error: Go `Error.Partial`, JavaScript `VerifierError.partial`,
+Python `VerifierError.partial`, Rust `VerifierError.partial`, Kotlin
+`VerifierError.partial`, Swift `VerifierError.partial`); a Sigstore failure
+is `PROVENANCE_BUNDLE` with the Sigstore code nested.
 
 ### The surface per language
 

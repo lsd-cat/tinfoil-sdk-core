@@ -140,6 +140,29 @@ func TestVerifyAttestationRejectsWithTheSpecCode(t *testing.T) {
 	}
 }
 
+// SPEC 3.6.3, 5.5.6, 5.8.3, 5.8.5: a pin equal to the quote's register accepts with the platform artifact; a
+// conflicting one rejects at the policy layer with the facts of the layers before it.
+func TestVerifyAttestationPinsAndPartialFacts(t *testing.T) {
+	f, document, nonce, trust, _, now := inputs(t, "golden-happy")
+	launch := f.Expect.Outputs.EnclaveMeasurement.Registers[0]
+	policy, _ := json.Marshal(map[string]string{"repo": f.Inputs.Repo, "pinned_launch": launch})
+	v, err := VerifyAttestation(document, nonce, trust, policy, now)
+	if err != nil || v.PlatformArtifact.Repo != "tinfoilsh/cvmimage" || len(v.PlatformArtifact.Digest) != 32 || hex.EncodeToString(v.Code.Digest) != f.Expect.Outputs.CodeDigest {
+		t.Fatalf("pinned: %v %+v", err, v)
+	}
+	policy, _ = json.Marshal(map[string]string{"repo": f.Inputs.Repo, "pinned_launch": hex.EncodeToString(make([]byte, 48))})
+	_, err = VerifyAttestation(document, nonce, trust, policy, now)
+	var e *Error
+	if !errors.As(err, &e) || e.Code != "POLICY_PIN_CONFLICT" || e.Partial == nil {
+		t.Fatalf("err %v", err)
+	}
+	p := e.Partial
+	if p.CPUFormat == "" || p.Code == nil || p.Code.Repo != f.Inputs.Repo || p.PlatformArtifact == nil || !same(hexes(p.EnclaveMeasurement), []string{launch}) || p.ExpectedMeasurement != nil ||
+		hex.EncodeToString(p.TLSKeyFingerprint) != f.Expect.Outputs.TLSKeyFP || len(p.HPKEKeyFingerprint) != 32 {
+		t.Fatalf("partial %+v", p)
+	}
+}
+
 func TestRsassaPssSha384Salt48OverTheMessage(t *testing.T) {
 	spki, _ := hex.DecodeString("30820122300d06092a864886f70d01010105000382010f003082010a0282010100b284684656c993bd3a22a3e2d4282da3630fee7eb09938746fba87e1304037182bd4fc04f4d9e9f707273781e766072bb8c91432434f1750a61d3e53260443120e7c1f9814cebf8619cbdf1082e991daa8751cda03a713a23b942eb11e429927022b28808f863b9a1444675675707351cef4d626879962f94ac250f547da4bc69bf094970c02c99dfb133d2b33d245076af8457df3d029a515308a54679a8d7e2b9281f151714164f874fd9b8457664f1a7114033c4ab9b2d6570c765245149562ba8b0576a346b67b7353cab19c0b15f3d46c56bcf3b1d06117891acca731ec68a9c31710dc0f76777443266cc4665dff5743f7e473c596f5f5a69ae1cc4d090203010001")
 	sig, _ := hex.DecodeString("4abe020efb1ea41acb480ec99e759566ed0061a5b6ef755ad7c5114650a61d6e91a6287ca72bcd71f264e5530faaa1dea367cb76ac842a7cc67a9a47a075d4b62c0dc8e545b954c6aef6823a72872633c33df17646f7e6312fe59dcb5037cf80034950d1cb32c00b195a26aca88c94673d9aea0f43c6fa695b9b49178885ae20b24489cfbe56231ae605e9fef08d8696e5e97681c706b9d4c41da0ffc1145d68bde939a254ffd0d2bc003e52f214e99bdab0b9a262afbcc56f35d00bc10cfc0b23f9c3f6305d57a68e15683400d55cdc162c8e886a3664144687a9247ae882dc01bcd7609354d26bc026c7716a50cc223ec7c6dad81f79f5494a76946245af62")

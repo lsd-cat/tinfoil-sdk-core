@@ -64,6 +64,23 @@ class VerifierTest {
         assertEquals("INVALID_INPUT: trust: unknown member amd_chains", assertFailsWith<VerifierError> { verifyAttestation(ByteArray(0), ByteArray(32), """{"amd_chains":[]}""", """{"repo":"o/n"}""", 0) }.message)
     }
 
+    /** SPEC 3.6.3, 5.5.6, 5.8.3, 5.8.5: a pin equal to the quote's register accepts with the platform artifact; a conflicting one rejects with the facts of the layers before it. */
+    @Test
+    fun verifyAttestationPinsRegistersAndReportsThePartialFacts() {
+        val i = GoldenFixtures.inputs("golden-happy")
+        val want = GoldenFixtures.fixtures["golden-happy"]!!["expect"]!!.jsonObject["outputs"]!!.jsonObject
+        val launch = want["enclave_measurement"]!!.jsonObject["registers"]!!.jsonArray[0].jsonPrimitive.content
+        val repo = GoldenFixtures.fixtures["golden-happy"]!!["inputs"]!!.jsonObject["repo"]!!.jsonPrimitive.content
+        val v = verifyAttestation(i.document, i.nonce, i.trust, """{"repo":"$repo","pinned_launch":"$launch"}""", i.now)
+        assertEquals("tinfoilsh/cvmimage", v.platformArtifact.repo); assertEquals(want["code_digest"]!!.jsonPrimitive.content, v.code.digest.toHex())
+        val err = assertFailsWith<VerifierError> { verifyAttestation(i.document, i.nonce, i.trust, """{"repo":"$repo","pinned_launch":"${"00".repeat(48)}"}""", i.now) }
+        assertEquals("POLICY_PIN_CONFLICT", err.code)
+        val p = err.partial!!
+        assertTrue(p.cpuFormat != null && p.code!!.repo == repo && p.platformArtifact != null && p.expectedMeasurement == null)
+        assertEquals(listOf(launch), p.enclaveMeasurement!!.map { it.toHex() })
+        assertEquals(want["tls_public_key_fp"]!!.jsonPrimitive.content, p.tlsKeyFingerprint!!.toHex()); assertEquals(32, p.hpkeKeyFingerprint!!.size)
+    }
+
     @Test
     fun rsassaPssSha384Salt48OverTheMessage() {
         val spki = hex("30820122300d06092a864886f70d01010105000382010f003082010a0282010100b284684656c993bd3a22a3e2d4282da3630fee7eb09938746fba87e1304037182bd4fc04f4d9e9f707273781e766072bb8c91432434f1750a61d3e53260443120e7c1f9814cebf8619cbdf1082e991daa8751cda03a713a23b942eb11e429927022b28808f863b9a1444675675707351cef4d626879962f94ac250f547da4bc69bf094970c02c99dfb133d2b33d245076af8457df3d029a515308a54679a8d7e2b9281f151714164f874fd9b8457664f1a7114033c4ab9b2d6570c765245149562ba8b0576a346b67b7353cab19c0b15f3d46c56bcf3b1d06117891acca731ec68a9c31710dc0f76777443266cc4665dff5743f7e473c596f5f5a69ae1cc4d090203010001")

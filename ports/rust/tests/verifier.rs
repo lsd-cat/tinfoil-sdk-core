@@ -53,6 +53,27 @@ fn verify_attestation_rejects_with_the_spec_code() {
     assert_eq!(verify_attestation(&document, &[0; 32], br#"{"amd_chains":[]}"#, &policy, now).unwrap_err().to_string(), "INVALID_INPUT: trust: unknown member amd_chains");
 }
 
+/// SPEC 3.6.3, 5.5.6, 5.8.3, 5.8.5: a pin equal to the quote's register accepts with the platform artifact; a
+/// conflicting one rejects with the facts of the layers before it.
+#[test]
+fn verify_attestation_pins_registers_and_reports_the_partial_facts() {
+    let (fx, document, nonce, trust, _, now) = inputs("golden", "golden-happy");
+    let nonce = nonce.unwrap();
+    let launch = fx["expect"]["outputs"]["enclave_measurement"]["registers"][0].as_str().unwrap();
+    let policy = json!({ "repo": fx["inputs"]["repo"], "pinned_launch": launch }).to_string().into_bytes();
+    let v = verify_attestation(&document, &nonce, &trust, &policy, now).unwrap();
+    assert_eq!(v.platform_artifact.repo, "tinfoilsh/cvmimage");
+    assert_eq!(hex::encode(&v.code.digest), fx["expect"]["outputs"]["code_digest"]);
+    let policy = json!({ "repo": fx["inputs"]["repo"], "pinned_launch": "00".repeat(48) }).to_string().into_bytes();
+    let err = verify_attestation(&document, &nonce, &trust, &policy, now).unwrap_err();
+    assert_eq!(err.code, "POLICY_PIN_CONFLICT");
+    let p = err.partial.unwrap();
+    assert!(p.cpu_format.is_some() && p.code.unwrap().repo == fx["inputs"]["repo"] && p.platform_artifact.is_some() && p.expected_measurement.is_none());
+    assert_eq!(p.enclave_measurement.unwrap().iter().map(hex::encode).collect::<Vec<_>>(), vec![launch.to_string()]);
+    assert_eq!(hex::encode(p.tls_key_fingerprint.unwrap()), fx["expect"]["outputs"]["tls_public_key_fp"]);
+    assert_eq!(p.hpke_key_fingerprint.unwrap().len(), 32);
+}
+
 /// The TDX quote path recurses deeper than the SEV one: it fits the 2 MiB stack of a tokio worker thread.
 #[test]
 fn tdx_quote_stage_runs_on_a_worker_sized_stack() {

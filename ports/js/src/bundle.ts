@@ -260,13 +260,18 @@ export interface Verifier_Artifact { dtor_repo: Str; dtor_tag: Str; dtor_commit:
 export interface Verifier_ArtifactCtors { create_Artifact(repo: Str, tag: Str, commit: Str, subjectName: Str, digest: Bytes): Verifier_Artifact }
 export interface Verifier_ConfigId { dtor_name: Str; dtor_digest: Bytes; dtor_endorsementRef: Str; dtor_signingKeyHint: Str; dtor_registryId: Str; dtor_approvalTime: BigNumber }
 export interface Verifier_ConfigIdCtors { create_ConfigId(name: Str, digest: Bytes, endorsementRef: Str, signingKeyHint: Str, registryId: Str, approvalTime: BigNumber): Verifier_ConfigId }
-export interface Verifier_Outcome { dtor_platform: Str; dtor_enclaveMeasurement: Seq<Bytes>; dtor_expectedMeasurement: Seq<Bytes>; dtor_codeMeasurement: Seq<Bytes>; dtor_items: Seq<Verifier_Item>; dtor_tlsKey: Bytes; dtor_hpkeKey: Bytes; dtor_expiry: BigNumber; dtor_now: BigNumber; dtor_code: Verifier_Artifact; dtor_config: Option<Verifier_ConfigId>; dtor_containers: Seq<Bytes> }
-export interface Verifier_OutcomeCtors { create_Outcome(platform: Str, enclaveMeasurement: Seq<Bytes>, expectedMeasurement: Seq<Bytes>, codeMeasurement: Seq<Bytes>, items: Seq<Verifier_Item>, tlsKey: Bytes, hpkeKey: Bytes, expiry: BigNumber, now: BigNumber, code: Verifier_Artifact, config: Option<Verifier_ConfigId>, containers: Seq<Bytes>): Verifier_Outcome }
+export interface Verifier_Outcome { dtor_platform: Str; dtor_enclaveMeasurement: Seq<Bytes>; dtor_expectedMeasurement: Seq<Bytes>; dtor_codeMeasurement: Seq<Bytes>; dtor_items: Seq<Verifier_Item>; dtor_tlsKey: Bytes; dtor_hpkeKey: Bytes; dtor_expiry: BigNumber; dtor_now: BigNumber; dtor_code: Verifier_Artifact; dtor_config: Option<Verifier_ConfigId>; dtor_containers: Seq<Bytes>; dtor_platformArtifact: Verifier_Artifact }
+export interface Verifier_OutcomeCtors { create_Outcome(platform: Str, enclaveMeasurement: Seq<Bytes>, expectedMeasurement: Seq<Bytes>, codeMeasurement: Seq<Bytes>, items: Seq<Verifier_Item>, tlsKey: Bytes, hpkeKey: Bytes, expiry: BigNumber, now: BigNumber, code: Verifier_Artifact, config: Option<Verifier_ConfigId>, containers: Seq<Bytes>, platformArtifact: Verifier_Artifact): Verifier_Outcome }
+export interface Verifier_Partial { dtor_cpuFormat: Option<Str>; dtor_code: Option<Verifier_Artifact>; dtor_config: Option<Verifier_ConfigId>; dtor_platformArtifact: Option<Verifier_Artifact>; dtor_codeMeasurement: Option<Seq<Bytes>>; dtor_enclaveMeasurement: Option<Seq<Bytes>>; dtor_expectedMeasurement: Option<Seq<Bytes>>; dtor_tlsKey: Option<Bytes>; dtor_hpkeKeyFp: Option<Bytes> }
+export interface Verifier_PartialCtors { create_Partial(cpuFormat: Option<Str>, code: Option<Verifier_Artifact>, config: Option<Verifier_ConfigId>, platformArtifact: Option<Verifier_Artifact>, codeMeasurement: Option<Seq<Bytes>>, enclaveMeasurement: Option<Seq<Bytes>>, expectedMeasurement: Option<Seq<Bytes>>, tlsKey: Option<Bytes>, hpkeKeyFp: Option<Bytes>): Verifier_Partial }
+export interface Verifier_Rejection { dtor_fault: Verifier_VerFault; dtor_partial: Verifier_Partial }
+export interface Verifier_RejectionCtors { create_Rejection(fault: Verifier_VerFault, partial: Verifier_Partial): Verifier_Rejection }
 export interface VerifierModule {
   __default: {
-    VerifyJson(c: unknown, document: Bytes, nonce: Bytes, trustJson: Bytes, policyJson: Bytes, now: BigNumber): Promise<Result<Verifier_Outcome, Verifier_VerFault>>;
+    VerifyJson(c: unknown, document: Bytes, nonce: Bytes, trustJson: Bytes, policyJson: Bytes, now: BigNumber): Promise<Result<Verifier_Outcome, Verifier_Rejection>>;
     RunStage(c: unknown, stage: Str, document: Bytes, nonce: Option<Bytes>, trustJson: Bytes, policyJson: Bytes, now: BigNumber): Promise<Result<Str, Verifier_VerFault>>;
     OutcomeJson(o: Verifier_Outcome): Str;
+    PartialJson(p: Verifier_Partial): Str;
     CodeString(c: Verifier_VerCode): Str;
     Codes: Seq<Verifier_VerCode>;
     Layer(c: Verifier_VerCode): Str;
@@ -278,6 +283,8 @@ export interface VerifierModule {
   Artifact: Verifier_ArtifactCtors;
   ConfigId: Verifier_ConfigIdCtors;
   Outcome: Verifier_OutcomeCtors;
+  Partial: Verifier_PartialCtors;
+  Rejection: Verifier_RejectionCtors;
 }
 /** The bundle's modules, as build/generate-events.sh exports them. */
 export interface Modules {
