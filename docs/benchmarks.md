@@ -87,20 +87,20 @@ column order.
 | js | sigstore | upstream-happy-path-intoto-in-dsse-v3 | median | 4.30 | ms | sigstore-browser |
 | python | sigstore | tinfoil-001-happy-path-snp-tdx-multiplatform | median | 1.25 | ms | sigstore-python |
 | python | sigstore | upstream-happy-path-intoto-in-dsse-v3 | median | 1.24 | ms | sigstore-python |
-| go | sigstore | tinfoil-001-happy-path-snp-tdx-multiplatform | median | pending | ms | sigstore-go |
-| go | sigstore | upstream-happy-path-intoto-in-dsse-v3 | median | pending | ms | sigstore-go |
-| rust | sigstore | tinfoil-001-happy-path-snp-tdx-multiplatform | median | pending | ms | tinfoil-rs |
-| rust | sigstore | upstream-happy-path-intoto-in-dsse-v3 | median | pending | ms | tinfoil-rs |
-| kotlin | sigstore | tinfoil-001-happy-path-snp-tdx-multiplatform | median | pending | ms | the Go binary the SDK ships |
-| kotlin | sigstore | upstream-happy-path-intoto-in-dsse-v3 | median | pending | ms | the Go binary the SDK ships |
-| swift | sigstore | tinfoil-001-happy-path-snp-tdx-multiplatform | median | pending | ms | the Go binary the SDK ships |
-| swift | sigstore | upstream-happy-path-intoto-in-dsse-v3 | median | pending | ms | the Go binary the SDK ships |
+| go | sigstore | tinfoil-001-happy-path-snp-tdx-multiplatform | median | 2.22 | ms | sigstore-go through tinfoil-go origin/main f7cfa26, root parsed once, in process (2026-12-04, load 8) |
+| go | sigstore | upstream-happy-path-intoto-in-dsse-v3 | median | 2.25 | ms | sigstore-go through tinfoil-go, same run |
+| rust | sigstore | tinfoil-001-happy-path-snp-tdx-multiplatform | median | 3.53 | ms | tinfoil-rs a2cc5da `--release`, in process (2026-12-04, load 7.5) |
+| rust | sigstore | upstream-happy-path-intoto-in-dsse-v3 | median | 3.54 | ms | tinfoil-rs, same run |
+| kotlin | sigstore | tinfoil-001-happy-path-snp-tdx-multiplatform | median | 2.22 | ms | the Go binary the SDK ships (TinfoilGo.aar); the Go number, not timed through the binary |
+| kotlin | sigstore | upstream-happy-path-intoto-in-dsse-v3 | median | 2.25 | ms | the Go binary the SDK ships; the Go number |
+| swift | sigstore | tinfoil-001-happy-path-snp-tdx-multiplatform | median | 2.22 | ms | the Go binary the SDK ships (Tinfoil.xcframework); the Go number, not timed through the binary |
+| swift | sigstore | upstream-happy-path-intoto-in-dsse-v3 | median | 2.25 | ms | the Go binary the SDK ships; the Go number |
 | js | verifier | golden-happy | median | 8.5 | ms | tinfoil-js |
 | python | verifier | golden-happy | median | 13.7 | ms | tinfoil-python |
-| go | verifier | golden-happy | median | pending | ms | tinfoil-go |
-| rust | verifier | golden-happy | median | pending | ms | tinfoil-rs |
-| kotlin | verifier | golden-happy | median | pending | ms | the Go binary the SDK ships |
-| swift | verifier | golden-happy | median | pending | ms | the Go binary the SDK ships |
+| go | verifier | golden-happy | median | 5.3 | ms | tinfoil-go origin/main f7cfa26 verify-only, in process, 20 rounds (2026-12-04, load 8) |
+| rust | verifier | golden-happy | median | 14.7 | ms | tinfoil-rs a2cc5da `--release`, in process (2026-12-04, load 7.5) |
+| kotlin | verifier | golden-happy | median | 5.3 | ms | the Go binary the SDK ships; the Go number, not timed through the binary |
+| swift | verifier | golden-happy | median | 5.3 | ms | the Go binary the SDK ships; the Go number, not timed through the binary |
 
 ## The Dafny ports, as last measured by hand
 
