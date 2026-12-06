@@ -22,6 +22,24 @@ static reference below, measured once by hand. The site shows both, and the rati
 | ehbp | `upload-16MiB`, `upload-128MiB` | MiB/s and peak RSS MiB | `bench.py`, the `large_body` operation (`digest` scenario) |
 | artifact | `bundle` | size KiB | what the port ships, built by `bench_ports.py`: JS the browser bundle of `npm run build:browser` (minified by esbuild there) gzipped; Python the wheel (`python -m build`, else the generated package on disk, the note says which); Go the conformance adapter binary stripped (`-ldflags=-s -w`); Rust the conformance adapter binary, stripped by its size profile; Kotlin the jar; Swift the macOS slice of `EHBPCore.xcframework`, stripped by `build-core.sh` |
 
+### Peak RSS is mostly headroom
+
+The `upload-128MiB` peak RSS of Kotlin and JavaScript is not what the port
+holds. Measured by hand on 2026-12-06 (the laptop below, one process per
+fixture, the adapter's own JVM and Node flags; Go, Rust and Swift report their
+live set because their runtimes return memory as they go):
+
+| Port | peak RSS, 128 MiB | live heap during the upload | the rest |
+| --- | --- | --- | --- |
+| kotlin | 150 MiB (148 at 16 MiB, 110 at 1 MiB) | 9 MiB after every young collection (`-Xlog:gc*`: `78M->9M(247M)`); the class histogram holds 5 MiB of `byte[]` and no `Byte[]` | 55 MiB is the JVM with the adapter's classes and no upload; the young generation of the serial 256 MiB heap (`-Xmx256m` in `conformance/adapters/kotlin/build.gradle.kts`) fills to 78 MiB between collections. `-Xmx64m` gives 95 MiB, `-Xmx32m` 75, `-Xmx16m` fails. The cap is adapter configuration; a library consumer's JVM sizes its own heap |
+| js | 118 to 131 MiB (110 at 16 MiB, 80 at 1 MiB) | 15 MiB used of a 20 MiB V8 heap, 13 to 32 MiB of ArrayBuffers in flight (the fetch stack's socket buffers and the chunk queue) | a bare `node` peaks at 37 MiB while it starts, 55 once the port is imported and compiled; RSS during the upload is a steady 75 MiB, and the high-water mark above it is the young generation's semi-spaces, which V8 commits and releases between samples (`--max-semi-space-size=1` gives 90 MiB) |
+
+Neither port boxes bytes. Kotlin's `DafnySequence.fromBytes` and `toByteArray`
+keep a `byte[]`-backed sequence through the runtime's concatenation and slice
+(`Array.newArray` under `TypeDescriptor.BYTE`); JavaScript's `_dafny.Bytes` is
+a `Uint8Array` whose slices are views (`build/patch-runtime.py`). Size a client
+by the live heap column, not the RSS row.
+
 CI runners are shared machines. Compare the ratio to the reference, not the ms
 between two runs. Each JSON records the runner's OS, core count and load.
 
