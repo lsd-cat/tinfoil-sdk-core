@@ -205,7 +205,7 @@ func largeBodyOp() async throws {
         remaining -= Int64(n)
         return n == block.count ? block : block.prefix(n)
     })
-    res["status"] = response.statusCode
+    report(response)
     setBody(data)
     var usage = rusage()
     getrusage(RUSAGE_SELF, &usage)
