@@ -32,7 +32,15 @@ cases add `pin_kind` (`project`), `registry_ids` and the `tinfoil` anchor (the
 three key sets of 3.6.6 as PEM; `trust/tinfoil-synthetic.json`, and
 `trust/tinfoil-signing-key.json` for the production key tinfoil-go embeds),
 and on acceptance the facts `config_digest`, `config_name`, `registry_id`,
-`runtime_tag` and `container_digests`.
+`runtime_tag` and `container_digests`. `pins.json` is the register pins
+(SPEC 3.6.3, 5.5.6, 5.5.7): `config_fixtures.py --pins` derives it from the
+committed `golden-happy`, `tdx-golden-happy` and `config-happy-key-signed`
+accepts, each register pinned to the quote's (accept) and to another value
+(`POLICY_MEASUREMENT_MISMATCH` for a register the release leaves open,
+`POLICY_PIN_CONFLICT` for one it fixes), a pin of the other platform, and
+the malformed pins of 3.6.3 (`INVALID_INPUT`); the pins are the `inputs`
+members `pinned_launch`, `pinned_mrtd`, `pinned_rtmr0` to `pinned_rtmr3`,
+which the runners pass to the policy under the same names.
 
 `spec_ref` names the rule ids of tinfoil-conformance
 `docs/SPEC_COVERAGE_V3.md` the case exercises (read from the fixture id, or

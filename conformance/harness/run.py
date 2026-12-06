@@ -317,8 +317,8 @@ def load_sigstore(fixture):
 def load_verifier(fixture):
     """A verifier fixture in the harness shape, as the core's RunStage takes it:
     the stage, the exact document, the nonce, the trust anchors inlined
-    (verifier/SPEC.md 3.9.2), the policy of 3.9.1 (the pin by its kind and the
-    registry ids) and the clock (NEEDS_CLOCK_NOW when the case pins none). The
+    (verifier/SPEC.md 3.9.2), the policy of 3.9.1 (the pin by its kind, the
+    registry ids and the pinned registers) and the clock (NEEDS_CLOCK_NOW when the case pins none). The
     expectation is the pinned code and cause, else the layer of the tinfoil
     code; on acceptance the pinned facts, which the adapter reports as the
     UTF-8 hex of `name=value;...`."""
@@ -327,6 +327,7 @@ def load_verifier(fixture):
     policy = {inp.get("pin_kind", "repo"): inp["repo"]}
     if "registry_ids" in inp:
         policy["registry_ids"] = inp["registry_ids"]
+    policy.update({k: v for k, v in inp.items() if k.startswith("pinned_")})
     inputs = {"stage": fixture["operation"], "document_json": inp["document_json"], "nonce_hex": inp["nonce_hex"],
               "trust": {k: [anchor(a) for a in v] if isinstance(v, list) else anchor(v) for k, v in inp["trust"].items()}, "policy": policy,
               "verification_time_unix": inp.get("verification_time_unix", NEEDS_CLOCK_NOW)}

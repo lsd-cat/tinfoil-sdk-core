@@ -28,6 +28,12 @@
         "repo": {"type": "string", "pattern": "^[^/]+/[^/]+$", "description": "The pinned code repository (owner/name); the endorsement identity."},
         "pin_kind": {"enum": ["repo", "project"], "description": "The kind of the pin (verifier/SPEC.md 3.6.1): a repository reference (default) or a project reference (config profile)."},
         "registry_ids": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "The accepted registry ids (3.6.5); absent selects the public registry."},
+        "pinned_launch": {"$ref": "#/$defs/pin"},
+        "pinned_mrtd": {"$ref": "#/$defs/pin"},
+        "pinned_rtmr0": {"$ref": "#/$defs/pin"},
+        "pinned_rtmr1": {"$ref": "#/$defs/pin"},
+        "pinned_rtmr2": {"$ref": "#/$defs/pin"},
+        "pinned_rtmr3": {"$ref": "#/$defs/pin"},
         "verification_time_unix": {"type": "integer", "minimum": 1, "description": "The pinned appraisal clock, seconds since the epoch. Absent: the case verifies at the current time (tag needs-clock)."},
         "trust": {
           "type": "object",
@@ -107,6 +113,7 @@
       "required": ["trusted_root_json"],
       "properties": {"trusted_root_json": {"type": "string", "contentEncoding": "base64", "description": "Exact trusted root bytes, base64."}}
     },
+    "pin": {"type": "string", "pattern": "^([0-9a-f]{2})*$", "description": "A pinned register (3.6.3, 3.9.1), passed to the policy under the same name; the verifier rejects one that is not 48 bytes."},
     "pem": {"type": "string", "pattern": "^-----BEGIN CERTIFICATE-----\n[\\s\\S]*-----END CERTIFICATE-----\n?$"},
     "public_key_pem": {"type": "string", "pattern": "^-----BEGIN PUBLIC KEY-----\n[\\s\\S]*-----END PUBLIC KEY-----\n?$"},
     "tinfoil_keys": {

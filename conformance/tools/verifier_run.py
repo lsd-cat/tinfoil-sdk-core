@@ -79,7 +79,7 @@ def run_one(fx: dict, crypto, _dafny, Verifier, Std_Wrappers) -> tuple[str, dict
     document = base64.b64decode(inp["document_json"])
     nonce = Std_Wrappers.Option_Some(_dafny.Seq(bytes.fromhex(inp["nonce_hex"]))) if inp["nonce_hex"] else Std_Wrappers.Option_None()
     trust = {k: [anchor(a) for a in v] if isinstance(v, list) else anchor(v) for k, v in inp["trust"].items()}
-    policy = {inp.get("pin_kind", "repo"): inp["repo"], **({"registry_ids": inp["registry_ids"]} if "registry_ids" in inp else {})}
+    policy = {inp.get("pin_kind", "repo"): inp["repo"], **({"registry_ids": inp["registry_ids"]} if "registry_ids" in inp else {}), **{k: v for k, v in inp.items() if k.startswith("pinned_")}}
     now = inp.get("verification_time_unix", NEEDS_CLOCK_NOW)
     r = Verifier.default__.RunStage(crypto, _dafny.SeqOfStr(fx["operation"]), _dafny.Seq(document), nonce, _dafny.Seq(json.dumps(trust).encode()), _dafny.Seq(json.dumps(policy).encode()), now)
     if r.is_Failure:

@@ -276,10 +276,49 @@ class Material:
         return registry_leaf(self.reg_root, self.reg_root_key, self.reg_leaf_key, scope, **kw)
 
 
+def pin_fixtures() -> list[dict]:
+    """Register pins over the committed accepts (SPEC 3.6.3, 5.5.6, 5.5.7; conformance/vectors/verifier/pins.json):
+    the release profile on both platforms and the config profile, each register pinned to the quote's and to
+    another value, a pin of the other platform, and the malformed pins of 3.6.3."""
+    out = []
+    for family, fid, platform in (("golden", "golden-happy", "sev"), ("golden-tdx", "tdx-golden-happy", "tdx"), ("config", "config-happy-key-signed", "sev")):
+        base = next(f for f in json.loads((OUT / f"{family}.json").read_text()) if f["id"] == fid)
+        regs = base["expect"]["outputs"]["enclave_measurement"]["registers"]
+        names = ["pinned_launch"] if platform == "sev" else ["pinned_mrtd", "pinned_rtmr0", "pinned_rtmr1", "pinned_rtmr2", "pinned_rtmr3"]
+        open_ = {"pinned_mrtd", "pinned_rtmr0", "pinned_rtmr3"} if family == "golden-tdx" else set()  # left to the platform by a TDX release (5.5.7)
+
+        def add(suffix: str, rule: str, pins: dict, code=None, note=""):
+            fx = copy.deepcopy(base)
+            fx.pop("description", None)
+            fx.update({"id": f"{fid}-{suffix}", "source": "synthetic:verifier/config_fixtures.py", "spec_ref": f"verifier/SPEC.md {rule}"})
+            fx["inputs"].update(pins)
+            fx["expect"] = {"outcome": "ok" if code is None else "error", "error_code": code,
+                            "tinfoil_code": None if code is None else "MALFORMED_INPUT" if code == "INVALID_INPUT" else "POLICY_REJECTED", "note": note}
+            if code is None:
+                fx["expect"]["outputs"] = base["expect"]["outputs"]
+            fx["tags"] = sorted({*base["tags"], "pins", "tinfoil-accept" if code is None else "tinfoil-reject"} - {"tinfoil-reject" if code is None else "tinfoil-accept"})
+            out.append(fx)
+
+        add("pinned-all", "5.5.6, 5.5.9", dict(zip(names, regs)), note="every register pinned to the quote's")
+        for name, reg in zip(names, regs):
+            short = name.removeprefix("pinned_")
+            add(f"{short}-agrees", "5.5.6", {name: reg}, note=f"{short} pinned to the quote's register")
+            if name in open_:
+                add(f"{short}-differs", "5.5.6, 5.5.7, 5.5.28", {name: "ab" * 48}, code="POLICY_MEASUREMENT_MISMATCH", note=f"{short} is left open by the release; the pin fixes it and the quote differs")
+            else:
+                add(f"{short}-differs", "5.5.6", {name: "ab" * 48}, code="POLICY_PIN_CONFLICT", note=f"{short} is fixed by the release; the pin differs")
+        add("other-platform-pin", "5.5.6", {"pinned_mrtd" if platform == "sev" else "pinned_launch": "ab" * 48}, code="POLICY_PIN_CONFLICT", note="a pin of the other platform")
+        if family == "config":
+            add("both-platform-pins", "3.6.3, 3.9.1", {"pinned_launch": regs[0], "pinned_mrtd": "ab" * 48}, code="INVALID_INPUT", note="pins for both platforms")
+            add("short-pin", "3.6.3", {"pinned_launch": "ab" * 47}, code="INVALID_INPUT", note="a pinned register of 47 bytes")
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tinfoil-conformance", type=Path, default=Path.home() / "tinfoil/tinfoil-conformance")
     ap.add_argument("--check", action="store_true", help="fail if the committed files differ")
+    ap.add_argument("--pins", action="store_true", help="write only pins.json, the pin cases over the committed accepts")
     a = ap.parse_args()
     sys.path[:0] = [str(a.tinfoil_conformance / "fixturegen/v3"), str(a.tinfoil_conformance / "fixturegen")]
     import sigstore_synth as ss  # noqa: E402
@@ -618,16 +657,18 @@ def main() -> int:
     # 5.5.8
     doc2, _ = document(config=happy_config, approval=key_approval(st1), host_data=b"\x00" * 32)
     add("host-data-mismatch", "5.5.8, 5.5.15", doc2, art, code="POLICY_FIELD_MISMATCH", note="the report's HOST_DATA is not the config digest")
-
     # --- write ---
     named.update(amd)
-    files = {OUT / "config.json": json.dumps(fixtures, indent=2, sort_keys=True, ensure_ascii=False) + "\n"}
+    files = {OUT / "config.json": json.dumps(fixtures, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+             OUT / "pins.json": json.dumps(pin_fixtures(), indent=2, sort_keys=True, ensure_ascii=False) + "\n"}
     for name, item in named.items():
         files[OUT / "trust" / f"{name}.json"] = json.dumps(item, indent=2, sort_keys=True) + "\n"
     import jsonschema  # conformance/.venv
     schema = json.loads(SCHEMA.read_text())
-    for f in fixtures:
+    for f in fixtures + pin_fixtures():
         jsonschema.validate(f, schema)
+    if a.pins:  # the pin cases only, derived from the committed accepts; the config material is minted afresh each run
+        files = {p: text for p, text in files.items() if p.name == "pins.json"}
     if a.check:
         bad = [str(p) for p, text in files.items() if not p.exists() or p.read_text() != text]
         print("drift: " + ", ".join(bad) if bad else "config fixtures up to date")
