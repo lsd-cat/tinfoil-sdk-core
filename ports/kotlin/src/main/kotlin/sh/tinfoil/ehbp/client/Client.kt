@@ -42,9 +42,9 @@ import java.io.InputStream
 import java.io.SequenceInputStream
 import java.math.BigInteger
 
-// constructor: a Transport over one server origin and the key a KeySource yields.
+// constructor: a Client over one server origin and the key a KeySource yields.
 
-/** KeySource is where a Transport gets the server's HPKE public key (SPEC 3). */
+/** KeySource is where a Client gets the server's HPKE public key (SPEC 3). */
 sealed class KeySource {
     /** Fetch /.well-known/hpke-keys from the server. */
     object Discover : KeySource()
@@ -55,13 +55,13 @@ sealed class KeySource {
 }
 
 /**
- * Transport encrypts request bodies to the server's key and decrypts response
- * bodies, the way Go's client.Transport implements http.RoundTripper. Requests
- * must target [server]'s origin. roundTrip is a single HTTP transaction on a
+ * Client encrypts request bodies to the server's key and decrypts response
+ * bodies, the way Go's client.Client implements http.RoundTripper. Requests
+ * must target [server]'s origin. request is a single HTTP transaction on a
  * copy of [httpClient] with redirects and the cache disabled; timeouts, TLS
  * pinning, proxies and cookies stay as configured.
  */
-class Transport(server: String, keys: KeySource, httpClient: OkHttpClient = OkHttpClient()) {
+class Client(server: String, keys: KeySource, httpClient: OkHttpClient = OkHttpClient()) {
     private val origin = parseOrigin(server)
     private val httpClient = httpClient.singleTransaction()
     private val publicKey = when (keys) {
@@ -77,14 +77,14 @@ class Transport(server: String, keys: KeySource, httpClient: OkHttpClient = OkHt
     fun sessionRecoveryToken(): SessionRecoveryToken? =
         session.token()?.let { SessionRecoveryToken(bytes(it.dtor_exportedSecret()), bytes(it.dtor_requestEnc())) }
 
-    // request: the one entry point, roundTrip; the core validates, seals, classifies and decrypts.
+    // request: the one entry point; the core validates, seals, classifies and decrypts.
 
     /**
-     * roundTrip performs one encrypted exchange. Throws ProtocolError (coded),
+     * request performs one encrypted exchange. Throws ProtocolError (coded),
      * KeyConfigError on a 422 key configuration problem, or OkHttp's
      * IOException for transport failures.
      */
-    fun roundTrip(req: Request): Response {
+    fun request(req: Request): Response {
         val body = req.body?.also { if (it.isDuplex()) throw ProtocolError(Code.InvalidInput, "duplex request bodies are unsupported") }
         // OkHttp would add the body's media type itself; the core owns the header list.
         val contentType = body?.contentType()?.takeIf { req.header("Content-Type") == null }?.let { "Content-Type" to it.toString() }

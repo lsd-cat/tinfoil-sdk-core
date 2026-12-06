@@ -637,7 +637,7 @@ enum Core {
 }
 
 // The hand-written half of the accessor: the native token type and the exchange
-// helpers over the core, reached through `EHBPClient.core` for the conformance
+// helpers over the core, reached through `Client.core` for the conformance
 // adapter and the tests only (docs/ports.md section 3).
 import Foundation
 

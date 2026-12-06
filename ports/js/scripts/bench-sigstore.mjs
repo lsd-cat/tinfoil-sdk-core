@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as ehbp from '../dist/esm/index.js';
-const { verifyBundle, loadTrustedRoot } = ehbp; // loadTrustedRoot arrives with the handle step
+const { verifyBundle, loadTrustedRoot, verifyWithRoot } = ehbp;
 
 const args = process.argv.slice(2);
 const rounds = Number(args[args.indexOf('--rounds') + 1] || 3);
@@ -38,7 +38,7 @@ for (let r = 0; r < rounds; r++) {
   for (const [i, c] of cases.entries()) {
     const t0 = performance.now();
     let outcome = 'ok';
-    try { await verifyBundle(c.bundle, c.root, c.policy, c.artifact); } catch { outcome = 'error'; }
+    try { await (c.root instanceof Uint8Array ? verifyBundle : verifyWithRoot)(c.bundle, c.root, c.policy, c.artifact); } catch { outcome = 'error'; }
     times[i].push(performance.now() - t0);
     if (outcome !== c.expect) mismatches++;
   }

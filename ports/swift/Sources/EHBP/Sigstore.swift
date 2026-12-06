@@ -32,6 +32,9 @@ public final class TrustedRoot: @unchecked Sendable {
     deinit { ehbp_sigstore_root_free(ptr) }
 }
 
+/// Parses and checks a trusted root (exact JSON bytes) once (the core's LoadRoot); throws SigstoreError (INVALID_TRUSTED_ROOT).
+public func loadTrustedRoot(_ json: Data) throws -> TrustedRoot { try TrustedRoot(json) }
+
 /// Verifies a Sigstore bundle (exact JSON bytes) against a trusted root (exact JSON bytes) under `policy`
 /// (the JSON object of SPEC 3.8, `now` inside) for `artifact`.
 public func verifyBundle(_ bundle: Data, trustedRoot: Data, policy: Data, artifact: SigstoreArtifactInput) throws -> SigstoreVerified {

@@ -3,7 +3,7 @@
 // Reads one fixture on stdin, runs it through the public ehbp API, prints one
 // normalized result. All native-error translation lives in mapError.
 
-import { SigstoreError, Transport, VerifierError, core, discover, codeOf, selfCheck, verifierStage, verifyBundle } from '../../../ports/js/dist/esm/index.js';
+import { SigstoreError, Client, VerifierError, core, discover, codeOf, selfCheck, verifierStage, verifyBundle } from '../../../ports/js/dist/esm/index.js';
 import { spawnSync } from 'node:child_process';
 
 // Node caps response headers at 16 KiB; the oracle sends larger ones to probe
@@ -124,10 +124,10 @@ async function run(fx, res) {
   }
 }
 
-/** A Transport over the oracle, discovering its key through the library. */
+/** A Client over the oracle, discovering its key through the library. */
 async function oracle() {
   const base = process.env.ORACLE_URL;
-  return [base, await Transport.create(base, { discover: true })];
+  return [base, await Client.create(base, { discover: true })];
 }
 
 /** The token-only response path over the framed body, fed whole or split at the fixture's byte offsets; reports the plaintext delivered. */

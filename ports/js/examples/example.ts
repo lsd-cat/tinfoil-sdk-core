@@ -4,7 +4,7 @@
  * Example usage of the EHBP JavaScript client
  */
 
-import { Transport } from '../dist/esm/index.js';
+import { Client } from '../dist/esm/index.js';
 
 async function main() {
   console.log('EHBP JavaScript Client Example');
@@ -14,8 +14,8 @@ async function main() {
     // Create transport (this will fetch server public key)
     console.log('Creating transport...');
     const serverURL = 'http://localhost:8080'; // Adjust as needed
-    const transport = await Transport.create(serverURL, { discover: true });
-    console.log('Transport created successfully');
+    const transport = await Client.create(serverURL, { discover: true });
+    console.log('Client created successfully');
 
     // Example 1: GET request to secure endpoint
     console.log('\n--- GET Request ---');

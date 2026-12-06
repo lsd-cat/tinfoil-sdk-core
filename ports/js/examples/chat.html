@@ -126,7 +126,7 @@
     </div>
 
     <script type="module">
-        import { Transport } from '../dist/browser.js';
+        import { Client } from '../dist/browser.js';
 
         const serverUrl = 'http://localhost:8443';
 
@@ -135,7 +135,7 @@
 
         async function initializeClient() {
             try {
-                transport = await Transport.create(serverUrl, { discover: true });
+                transport = await Client.create(serverUrl, { discover: true });
                 return true;
             } catch (error) {
                 console.error('Failed to connect:', error.message);

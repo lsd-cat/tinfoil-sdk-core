@@ -1,7 +1,7 @@
 // EHBP conformance adapter (Swift). See conformance/adapters/README.md.
 //
 // Reads one fixture on stdin, runs it through the public EHBP API (the pure
-// helpers through EHBPClient.core), prints one normalized result. All
+// helpers through Client.core), prints one normalized result. All
 // native-error translation lives in mapError.
 
 import Foundation
@@ -32,7 +32,7 @@ func setBody(_ d: Data) { res["body_hex"] = d.hexString }
 func run() async throws {
     switch op {
     case "derive_keys":
-        let km = try await EHBPClient.core.deriveResponseKeys(
+        let km = try await Client.core.deriveResponseKeys(
             exportedSecret: hexToData(ins["exportedSecret"]),
             requestEnc: hexToData(ins["requestEnc"]),
             responseNonce: hexToData(ins["responseNonce"]))
@@ -41,21 +41,21 @@ func run() async throws {
         guard let seq = UInt64((ins["seqHex"] as? String) ?? "", radix: 16) else {
             throw EHBPError(.invalidInput, "seqHex is not a hex sequence number")
         }
-        setBody(try EHBPClient.core.computeNonce(nonceBase: hexToData(ins["nonceBase"]), seq: seq))
+        setBody(try Client.core.computeNonce(nonceBase: hexToData(ins["nonceBase"]), seq: seq))
     case "decrypt_response", "decrypt_response_streaming":
         try await decryptOp()
     case "token_roundtrip":
         let token = try SessionRecoveryToken(json: Data(((ins["json"] as? String) ?? "").utf8))
         setBody(token.exportedSecret + token.requestEnc)
     case "parse_config":
-        setBody(try EHBPClient.core.parseConfig(hexToData(ins["config"])))
+        setBody(try Client.core.parseConfig(hexToData(ins["config"])))
     case "marshal_config":
-        setBody(try EHBPClient.core.marshalConfig(publicKey: hexToData(ins["publicKey"])))
+        setBody(try Client.core.marshalConfig(publicKey: hexToData(ins["publicKey"])))
     case "discover":
-        _ = try await EHBPClient.discover(discoverTarget())
+        _ = try await Client.discover(discoverTarget())
     case "residue_selfcheck":
         // The core's shared vectors through this language's crypto bindings.
-        let lines = await EHBPClient.selfCheck()
+        let lines = await Client.selfCheck()
         setBody(Data(lines.joined(separator: "\n").utf8))
         if !lines.isEmpty { res["native_error"] = lines.joined(separator: "; ") }
     case "reject_reserved_header", "reject_cross_origin", "reject_url_credentials":
@@ -90,8 +90,8 @@ func discoverTarget() -> String {
 
 /// A client for the oracle, discovering its keys: the one bootstrap shared by
 /// every oracle-bound operation.
-func oracleClient(_ base: String = env["ORACLE_URL"] ?? "") async throws -> EHBPClient {
-    try await EHBPClient(server: base, keys: .discover)
+func oracleClient(_ base: String = env["ORACLE_URL"] ?? "") async throws -> Client {
+    try await Client(server: base, keys: .discover)
 }
 
 func hardeningOp() async throws {
@@ -115,7 +115,7 @@ func decryptOp() async throws {
     let token = SessionRecoveryToken(exportedSecret: hexToData(ins["exportedSecret"]), requestEnc: hexToData(ins["requestEnc"]))
     let framed = hexToData(ins["encryptedResponse"])
     let segments = op.hasSuffix("streaming") ? splitAt(framed, (fx["chunking"] as? [NSNumber])?.map { $0.intValue }) : [framed]
-    let stream = try await EHBPClient.core.decryptWithToken(token, responseNonce: hexToData(ins["responseNonce"]), chunks: segments)
+    let stream = try await Client.core.decryptWithToken(token, responseNonce: hexToData(ins["responseNonce"]), chunks: segments)
     var acc = Data()
     do {
         for try await chunk in stream { acc.append(chunk) }

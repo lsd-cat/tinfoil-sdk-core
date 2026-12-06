@@ -44,10 +44,10 @@ class ClientTest {
 
     @Test
     fun secureRoundTripAndTokenLifecycle() = echoServer().use { srv ->
-        val tr = Transport(srv.url, KeySource.Discover)
+        val tr = Client(srv.url, KeySource.Discover)
         assertNull(tr.sessionRecoveryToken())
         srv.contentLength = true
-        val resp = tr.roundTrip(post("${srv.url}/echo", "hello"))
+        val resp = tr.request(post("${srv.url}/echo", "hello"))
         assertEquals(200, resp.code)
         assertNotNull(resp.header(ResponseNonceHeader))
         assertNull(resp.header("Content-Length"), "the encrypted length must not describe the plaintext stream")
@@ -61,13 +61,13 @@ class ClientTest {
         val pk = discover("${srv.url}/some/path?q=1")
         assertContentEquals(srv.keys.config(), sh.tinfoil.ehbp.Core.marshalConfig(pk))
         for (keys in listOf(KeySource.Config(srv.keys.config()), KeySource.PublicKey(pk))) {
-            val tr = Transport(srv.url, keys)
-            assertEquals("ok", tr.roundTrip(post("${srv.url}/x", "ok")).body!!.string())
+            val tr = Client(srv.url, keys)
+            assertEquals("ok", tr.request(post("${srv.url}/x", "ok")).body!!.string())
             // A different host string for the same listener is another origin.
-            assertEquals(Code.InvalidInput, assertFailsWith<ProtocolError> { tr.roundTrip(post("http://localhost:${srv.url.substringAfterLast(':')}/x", "ok")) }.code)
+            assertEquals(Code.InvalidInput, assertFailsWith<ProtocolError> { tr.request(post("http://localhost:${srv.url.substringAfterLast(':')}/x", "ok")) }.code)
         }
         for (bad in listOf("http://u:p@localhost/", "ftp://localhost/", "not a url")) {
-            assertEquals(Code.InvalidInput, assertFailsWith<ProtocolError> { Transport(bad, KeySource.PublicKey(pk)) }.code, bad)
+            assertEquals(Code.InvalidInput, assertFailsWith<ProtocolError> { Client(bad, KeySource.PublicKey(pk)) }.code, bad)
         }
     }
 
@@ -78,7 +78,7 @@ class ClientTest {
     }.use { srv ->
         // A bodyless GET and a 302 is exactly what OkHttp would follow on its own.
         val following = OkHttpClient.Builder().followRedirects(true).build()
-        val resp = Transport(srv.url, KeySource.Discover, following).roundTrip(Request.Builder().url("${srv.url}/x").build())
+        val resp = Client(srv.url, KeySource.Discover, following).request(Request.Builder().url("${srv.url}/x").build())
         assertEquals(302, resp.code, "a single transaction: the 3xx surfaces to the caller")
     }
 
@@ -94,7 +94,7 @@ class ClientTest {
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                 .code(503).message("busy").body("busy".toResponseBody()).build()
         }.build()
-        val tr = Transport("https://example.test", KeySource.Config(newKeyPair().config()), http)
+        val tr = Client("https://example.test", KeySource.Config(newKeyPair().config()), http)
         val producer = object : RequestBody() {
             override fun contentType() = null
             override fun writeTo(sink: BufferedSink) {
@@ -105,7 +105,7 @@ class ClientTest {
             }
         }
         val req = Request.Builder().url("https://example.test/").post(producer).build()
-        tr.roundTrip(req).use { assertEquals(503, it.code) }
+        tr.request(req).use { assertEquals(503, it.code) }
         assertEquals(1, writes.get())
     }
 
@@ -115,7 +115,7 @@ class ClientTest {
             blackholeSink().buffer().use { chain.request().body!!.writeTo(it) }
             error("a failed upload completed")
         }.build()
-        val tr = Transport("https://example.test", KeySource.Config(newKeyPair().config()), http)
+        val tr = Client("https://example.test", KeySource.Config(newKeyPair().config()), http)
         for (hasPrefix in listOf(false, true)) {
             val producer = object : RequestBody() {
                 override fun contentType() = null
@@ -125,7 +125,7 @@ class ClientTest {
                 }
             }
             val req = Request.Builder().url("https://example.test/").post(producer).build()
-            assertEquals("producer failed", assertFailsWith<IOException> { tr.roundTrip(req) }.message)
+            assertEquals("producer failed", assertFailsWith<IOException> { tr.request(req) }.message)
             assertNull(tr.sessionRecoveryToken())
         }
     }
@@ -133,8 +133,8 @@ class ClientTest {
     @Test
     fun tokenClearedWhenTheRequestCannotBeSent() {
         val port = java.net.ServerSocket(0).use { it.localPort } // closed again: nothing listens
-        val tr = Transport("http://127.0.0.1:$port", KeySource.Config(newKeyPair().config()))
-        assertFailsWith<IOException> { tr.roundTrip(post("http://127.0.0.1:$port/x", "hi")) }
+        val tr = Client("http://127.0.0.1:$port", KeySource.Config(newKeyPair().config()))
+        assertFailsWith<IOException> { tr.request(post("http://127.0.0.1:$port/x", "hi")) }
         assertNull(tr.sessionRecoveryToken(), "token consumed by the transport failure")
     }
 
@@ -144,8 +144,8 @@ class ClientTest {
             Response.Builder().code(422).message("Unprocessable Content").addHeader("Content-Type", "application/problem+json")
                 .body("""{"type":"urn:ietf:params:ehbp:error:key-config","title":"stale key"}""".toResponseBody())
         }
-        val tr = Transport("https://example.test", KeySource.Config(newKeyPair().config()), http)
-        val e = assertFailsWith<KeyConfigError> { tr.roundTrip(post("https://example.test/x", "hi")) }
+        val tr = Client("https://example.test", KeySource.Config(newKeyPair().config()), http)
+        val e = assertFailsWith<KeyConfigError> { tr.request(post("https://example.test/x", "hi")) }
         assertEquals(Code.KeyConfigMismatch, codeOf(e))
         assertEquals("KEY_CONFIG_MISMATCH: stale key", e.message)
         assertNull(tr.sessionRecoveryToken())
@@ -159,8 +159,8 @@ class ClientTest {
         }.use { srv ->
             val dir = File.createTempFile("ehbp-cache", "").also { it.delete(); it.mkdirs() }
             val cache = Cache(dir, 10L shl 20)
-            val tr = Transport(srv.url, KeySource.Discover, OkHttpClient.Builder().cache(cache).build())
-            repeat(2) { tr.roundTrip(Request.Builder().url("${srv.url}/keys-like").build()).body!!.bytes() }
+            val tr = Client(srv.url, KeySource.Discover, OkHttpClient.Builder().cache(cache).build())
+            repeat(2) { tr.request(Request.Builder().url("${srv.url}/keys-like").build()).body!!.bytes() }
             assertEquals(2, hits.get(), "every request reaches the server")
             assertEquals(0, cache.requestCount(), "the derived client has no cache at all")
             assertEquals(0, cache.writeSuccessCount())
@@ -183,10 +183,10 @@ class ClientTest {
 
     @Test
     fun latestRequestOwnsRecoveryToken() = echoServer().use { srv ->
-        val tr = Transport(srv.url, KeySource.Discover)
-        val first = tr.roundTrip(post("${srv.url}/x", "one"))
+        val tr = Client(srv.url, KeySource.Discover)
+        val first = tr.request(post("${srv.url}/x", "one"))
         val firstToken = tr.sessionRecoveryToken()
-        val second = tr.roundTrip(post("${srv.url}/x", "two"))
+        val second = tr.request(post("${srv.url}/x", "two"))
         val secondToken = tr.sessionRecoveryToken()
         assertNotNull(secondToken)
         assertTrue(!firstToken!!.requestEnc.contentEquals(secondToken.requestEnc))

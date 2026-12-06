@@ -4,8 +4,8 @@
 // With -Pbench=sigstore: verifyWithRoot over every accepting Sigstore fixture, the root loaded once per
 // fixture, printing the per-fixture medians (conformance/tools/bench_ports.py reads all four).
 // -Pbench=exchange and -Pbench=full need ORACLE_URL (the Go oracle): exchange times one encrypted
-// 1 KiB POST to /s/echo and its decrypted reply on a warm Transport; full times the verifier then a
-// new Transport (key discovery) and one exchange, the client's connection-setup cost. The first
+// 1 KiB POST to /s/echo and its decrypted reply on a warm Client; full times the verifier then a
+// new Client (key discovery) and one exchange, the client's connection-setup cost. The first
 // round of each is discarded.
 //
 //     cd ports/kotlin && ./gradlew -q -PnoAndroid bench [-Prounds=5] [-Pbench=sigstore|exchange|full]
@@ -18,7 +18,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import sh.tinfoil.ehbp.client.KeySource
-import sh.tinfoil.ehbp.client.Transport
+import sh.tinfoil.ehbp.client.Client
 import java.io.File
 import java.util.Base64
 
@@ -29,14 +29,14 @@ fun main(args: Array<String>) {
     val inputs = GoldenFixtures.inputs("golden-happy")
     val base = System.getenv("ORACLE_URL") ?: ""
     val body = ByteArray(1024) { 'a'.code.toByte() }
-    fun exchange(tr: Transport) = tr.roundTrip(Request.Builder().url("$base/s/echo").post(body.toRequestBody()).build()).use {
+    fun exchange(tr: Client) = tr.request(Request.Builder().url("$base/s/echo").post(body.toRequestBody()).build()).use {
         check(it.code == 200 && it.body!!.bytes().contentEquals(body)) { "echo failed: ${it.code}" }
     }
-    val warm = if (mode == "verifier") null else Transport(base, KeySource.Discover)
+    val warm = if (mode == "verifier") null else Client(base, KeySource.Discover)
     val step: () -> Unit = when (mode) {
         "verifier" -> { { inputs.verify() } }
         "exchange" -> { { exchange(warm!!) } }
-        "full" -> { { inputs.verify(); exchange(Transport(base, KeySource.Discover)) } }
+        "full" -> { { inputs.verify(); exchange(Client(base, KeySource.Discover)) } }
         else -> error("unknown mode $mode")
     }
     val discard = if (warm == null) 0 else 1

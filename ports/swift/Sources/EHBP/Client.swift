@@ -17,7 +17,7 @@ public enum KeySource: Sendable {
 }
 
 /// Streaming EHBP client for making encrypted HTTP requests.
-public final class EHBPClient: @unchecked Sendable {
+public final class Client: @unchecked Sendable {
     private let baseURL: URL
     private let origin: Origin
     private let publicKey: Data
@@ -29,12 +29,12 @@ public final class EHBPClient: @unchecked Sendable {
     /// `server` is an http(s) origin; `session` carries the native transport
     /// options (timeouts, pinning). Redirects are never followed.
     public init(server: String, keys: KeySource, session: URLSession = .shared) async throws {
-        let (baseURL, origin) = try EHBPClient.parse(server)
+        let (baseURL, origin) = try Client.parse(server)
         self.baseURL = baseURL
         self.origin = origin
         self.urlSession = session
         switch keys {
-        case .discover: publicKey = try await EHBPClient.discover(origin, session)
+        case .discover: publicKey = try await Client.discover(origin, session)
         case .config(let config): publicKey = try Core.parseConfig(config)
         case .publicKey(let key): publicKey = try Core.checkPublicKey(key)
         }
@@ -117,7 +117,7 @@ public final class EHBPClient: @unchecked Sendable {
         headers: [String: String] = [:],
         body: Data?
     ) async throws -> (data: Data, response: HTTPURLResponse) {
-        try await request(method: method, path: path, headers: headers, bodySource: body.map(EHBPClient.once))
+        try await request(method: method, path: path, headers: headers, bodySource: body.map(Client.once))
     }
 
     public func requestStream(
@@ -126,7 +126,7 @@ public final class EHBPClient: @unchecked Sendable {
         headers: [String: String] = [:],
         body: Data?
     ) async throws -> (stream: AsyncThrowingStream<Data, Error>, response: HTTPURLResponse) {
-        try await requestStream(method: method, path: path, headers: headers, bodySource: body.map(EHBPClient.once))
+        try await requestStream(method: method, path: path, headers: headers, bodySource: body.map(Client.once))
     }
 
     // selfCheck: the core's known-answer vectors through this port's crypto.

@@ -4,7 +4,7 @@
 // core's and pinned by the token-* and decrypt-response-* fixtures.
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert';
-import { Transport, PROTOCOL, core } from '../index.js';
+import { Client, PROTOCOL, core } from '../index.js';
 import { type Key } from 'hpke';
 import { serverKeys, encryptedResponse, hex, NONCE_LENGTH } from './support.js';
 
@@ -12,7 +12,7 @@ describe('sessionRecoveryToken', () => {
   let publicKey: Uint8Array;
   let privateKey: Key;
   before(async () => ({ publicKey, privateKey } = await serverKeys()));
-  const transport = (fetch: typeof globalThis.fetch) => new Transport('https://server.test', { publicKey }, { fetch });
+  const transport = (fetch: typeof globalThis.fetch) => new Client('https://server.test', { publicKey }, { fetch });
   const echo = async (input: RequestInfo | URL, init?: RequestInit) => encryptedResponse(privateKey, new Request(input, init));
   const gate = () => { let open!: () => void; const p = new Promise<void>((r) => { open = r; }); return { open, p }; };
 

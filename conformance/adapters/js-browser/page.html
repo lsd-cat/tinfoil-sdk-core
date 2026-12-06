@@ -8,7 +8,7 @@
 // one normalized result object.
 import * as EHBP from '/browser.js';
 
-const { SigstoreError, Transport, VerifierError, core, codeOf, verifierStage, verifyBundle } = EHBP;
+const { SigstoreError, Client, VerifierError, core, codeOf, verifierStage, verifyBundle } = EHBP;
 
 const HEADER_SUBSET = ['ehbp-response-nonce', 'content-length', 'transfer-encoding', 'content-type'];
 const RESPONSE_NONCE_HEADER = 'Ehbp-Response-Nonce';
@@ -100,7 +100,7 @@ async function decrypt(fx, res) {
 
 async function tokenBeforeResponse(fx, res, oracleUrl) {
   const base = oracleUrl.replace(/\/$/, '');
-  const transport = await Transport.create(base, { discover: true });
+  const transport = await Client.create(base, { discover: true });
   const req = fx.request;
   const pending = transport.request(base + req.path, { method: req.method, headers: req.headers || {}, body: req.body_hex != null ? hb(req.body_hex) : undefined });
   await new Promise((r) => setTimeout(r, 500)); // oracle holds 5 s
@@ -126,7 +126,7 @@ async function largeBody(fx, res, oracleUrl) {
     return;
   }
   const base = oracleUrl.replace(/\/$/, '');
-  const transport = await Transport.create(base, { discover: true });
+  const transport = await Client.create(base, { discover: true });
   const block = new Uint8Array(1 << 20);
   for (let i = 0; i < block.length; i++) block[i] = (i + seed) & 0xff;
   let remaining = size;
@@ -146,7 +146,7 @@ async function largeBody(fx, res, oracleUrl) {
 
 async function doRequest(fx, res, oracleUrl) {
   const base = oracleUrl.replace(/\/$/, '');
-  const transport = await Transport.create(base, { discover: true });
+  const transport = await Client.create(base, { discover: true });
   const req = fx.request;
   const init = { method: req.method, headers: req.headers || {} };
   if (fx.operation === 'request_stream') {

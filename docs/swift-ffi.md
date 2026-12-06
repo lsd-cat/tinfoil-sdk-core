@@ -10,7 +10,7 @@ The Swift native files (`ports/swift/Sources/EHBP/Native/`) have the layout of
 generated types and coders (`ffi` region), the hand-written `CoreState` whose
 `run` is the core's `Run` over the three trait objects, the generated `Core`
 enum of op wrappers (`core` region) and the hand-written `CoreHelpers` the
-conformance adapter and the tests reach through `EHBPClient.core` (ports.md
+conformance adapter and the tests reach through `Client.core` (ports.md
 section 3). The native object and the Http and Session objects are one C
 callback with one tag table (below), so Swift writes no loop and no
 dispatch: `Run` calls back for every trait method. The Sigstore and verifier

@@ -23,24 +23,24 @@ import (
 	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/protocol"
 )
 
-// constructor: a Transport over one server origin and the key a KeySource yields.
+// constructor: a Client over one server origin and the key a KeySource yields.
 
-// Transport is an http.RoundTripper bound to one server origin and its HPKE
+// Client is an http.RoundTripper bound to one server origin and its HPKE
 // public key.
-type Transport struct {
+type Client struct {
 	publicKey  []byte
 	httpClient *http.Client
 	origin     core.Origin
 	session    native.Session
 }
 
-// Option configures a Transport.
-type Option func(*Transport)
+// Option configures a Client.
+type Option func(*Client)
 
 // WithHTTPClient sets the http.Client whose Transport sends encrypted
 // requests and which fetches the key configuration. A nil client keeps the default.
 func WithHTTPClient(c *http.Client) Option {
-	return func(t *Transport) {
+	return func(t *Client) {
 		if c != nil {
 			t.httpClient = c
 		}
@@ -64,12 +64,12 @@ func PublicKey(key []byte) KeySource {
 // Discovered is the KeySource that fetches /.well-known/hpke-keys from the server (Discover).
 func Discovered() KeySource { return Discover }
 
-// New returns a Transport bound to server's origin, with the key keys yields.
-func New(server string, keys KeySource, opts ...Option) (*Transport, error) {
+// New returns a Client bound to server's origin, with the key keys yields.
+func New(server string, keys KeySource, opts ...Option) (*Client, error) {
 	if keys == nil {
 		return nil, protocol.Errorf(protocol.InvalidInput, "key source is required")
 	}
-	t, err := newTransport(server, opts)
+	t, err := newClient(server, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -79,12 +79,12 @@ func New(server string, keys KeySource, opts ...Option) (*Transport, error) {
 	return t, nil
 }
 
-func newTransport(server string, opts []Option) (*Transport, error) {
+func newClient(server string, opts []Option) (*Client, error) {
 	origin, err := parseOrigin(server)
 	if err != nil {
 		return nil, err
 	}
-	t := &Transport{httpClient: &http.Client{}, origin: origin}
+	t := &Client{httpClient: &http.Client{}, origin: origin}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(t)
@@ -125,7 +125,7 @@ func parseOrigin(server string) (core.Origin, error) {
 // RoundTrip performs one encrypted exchange. The core validates the request,
 // seals the body when present, classifies the response and decrypts it; the
 // returned response is the stack's own with its body replaced.
-func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t *Client) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL == nil {
 		return nil, protocol.Errorf(protocol.InvalidInput, "request has no URL")
 	}
@@ -173,7 +173,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return nil, errors.New("exchange ended without an outcome")
 }
 
-func (t *Transport) roundTripper() http.RoundTripper {
+func (t *Client) roundTripper() http.RoundTripper {
 	if t.httpClient.Transport != nil {
 		return t.httpClient.Transport
 	}
@@ -185,7 +185,7 @@ func (t *Transport) roundTripper() http.RoundTripper {
 // Discover fetches server's key configuration (SPEC 3.1) and returns the
 // public key; `Discovered()` is the same discovery as a KeySource for New.
 func Discover(ctx context.Context, server string, opts ...Option) ([]byte, error) {
-	t, err := newTransport(server, opts)
+	t, err := newClient(server, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +214,7 @@ func noRedirectClient(c *http.Client) *http.Client {
 // SessionRecoveryToken returns the token of the exchange in flight, or nil
 // (SPEC 6): nil before any request, after a bodyless one, and once an
 // exchange has ended.
-func (t *Transport) SessionRecoveryToken() *SessionRecoveryToken {
+func (t *Client) SessionRecoveryToken() *SessionRecoveryToken {
 	tok := t.session.Token()
 	if tok == nil {
 		return nil

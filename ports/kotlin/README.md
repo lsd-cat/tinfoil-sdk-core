@@ -50,10 +50,10 @@ directories and fails if the SHA-256 differs.
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import sh.tinfoil.ehbp.client.KeySource
-import sh.tinfoil.ehbp.client.Transport
+import sh.tinfoil.ehbp.client.Client
 
 // Fetches /.well-known/hpke-keys and pins requests to that origin.
-val transport = Transport("https://api.example.com", KeySource.Discover)
+val client = Client("https://api.example.com", KeySource.Discover)
 
 val request = Request.Builder()
     .url("https://api.example.com/v1/chat")
@@ -61,7 +61,7 @@ val request = Request.Builder()
     .post("""{"hello":"world"}""".toByteArray().toRequestBody())
     .build()
 
-transport.roundTrip(request).use { response ->   // body is the decrypted plaintext stream
+client.request(request).use { response ->   // body is the decrypted plaintext stream
     println(response.body!!.string())
 }
 ```
@@ -77,7 +77,7 @@ returns the public key, for callers that cache keys. `selfCheck()` runs the
 core's primitive vectors through this build's crypto bindings; an empty list
 means pass. The constructor and `discover` take an optional `OkHttpClient`
 (TLS pinning, timeouts, proxies, cookies). Like Go's `RoundTripper`,
-`roundTrip` performs one HTTP
+`request` performs one HTTP
 transaction with redirects disabled. An encrypted request that receives a 3xx
 fails with `UNEXPECTED_REDIRECT`. A bodyless request returns the redirect to the caller.
 Key discovery also rejects redirects, requests exactly `/.well-known/hpke-keys`

@@ -25,20 +25,20 @@ let nonce = Data(hexString: ins["nonce_hex"] as! String)!
 let policy = try! JSONSerialization.data(withJSONObject: ["repo": ins["repo"] as! String])
 let now = (ins["verification_time_unix"] as! NSNumber).int64Value
 
-func exchange(_ client: EHBPClient) async throws {
+func exchange(_ client: Client) async throws {
     let (data, response) = try await client.request(method: "POST", path: "/s/echo", body: body)
     guard response.statusCode == 200, data == body else { fatalError("echo failed: \(response.statusCode)") }
 }
 
 var times = [Double]()
-let warm = try await EHBPClient(server: base, keys: .discover)
+let warm = try await Client(server: base, keys: .discover)
 for _ in 0...rounds {
     let t0 = DispatchTime.now().uptimeNanoseconds
     switch mode {
     case "exchange": try await exchange(warm)
     case "full":
         _ = try verifyAttestation(document, nonce: nonce, trust: trust, policy: policy, now: now)
-        try await exchange(try await EHBPClient(server: base, keys: .discover))
+        try await exchange(try await Client(server: base, keys: .discover))
     default: fatalError("unknown mode \(mode)")
     }
     times.append(Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6)

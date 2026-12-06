@@ -2,12 +2,12 @@
 // golden-happy: SEV-SNP, two AMD RSA-PSS links and the CRL) for N rounds in one process
 // and prints the median as one JSON line. Two more modes need ORACLE_URL (the Go oracle):
 // --mode exchange times one encrypted 1 KiB POST to /s/echo and its decrypted reply on a warm
-// Transport; --mode full times the verifier then a new Transport (key discovery) and one
+// Client; --mode full times the verifier then a new Client (key discovery) and one
 // exchange, the client's connection-setup cost. The first round of each is discarded.
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Transport, verifyAttestation } from '../dist/esm/index.js';
+import { Client, verifyAttestation } from '../dist/esm/index.js';
 
 const arg = (name, dflt) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : dflt);
 const rounds = Number(arg('--rounds', 5));
@@ -25,8 +25,8 @@ const exchange = async (transport) => {
   const r = await transport.request(base + '/s/echo', { method: 'POST', body });
   if (r.status !== 200 || (await r.arrayBuffer()).byteLength !== body.length) throw new Error(`echo failed: ${r.status}`);
 };
-const warm = mode === 'verifier' ? null : await Transport.create(base, { discover: true });
-const step = { verifier: verify, exchange: () => exchange(warm), full: async () => { await verify(); await exchange(await Transport.create(base, { discover: true })); } }[mode];
+const warm = mode === 'verifier' ? null : await Client.create(base, { discover: true });
+const step = { verifier: verify, exchange: () => exchange(warm), full: async () => { await verify(); await exchange(await Client.create(base, { discover: true })); } }[mode];
 const times = [];
 for (let r = 0; r < rounds + (warm ? 1 : 0); r++) {
   const t0 = performance.now();

@@ -38,7 +38,7 @@ import sh.tinfoil.ehbp.VerifierError
 import sh.tinfoil.ehbp.verifierStage
 import sh.tinfoil.ehbp.verifyBundle
 import sh.tinfoil.ehbp.client.KeySource
-import sh.tinfoil.ehbp.client.Transport
+import sh.tinfoil.ehbp.client.Client
 import sh.tinfoil.ehbp.client.discover
 import sh.tinfoil.ehbp.client.selfCheck
 import sh.tinfoil.ehbp.identity.SessionRecoveryToken
@@ -182,10 +182,10 @@ fun run(fx: JsonObject, r: Result) {
     }
 }
 
-/** A Transport over the oracle, discovering its key through the library. */
-fun oracle(): Pair<String, Transport> {
+/** A Client over the oracle, discovering its key through the library. */
+fun oracle(): Pair<String, Client> {
     val base = System.getenv("ORACLE_URL")
-    return base to Transport(base, KeySource.Discover)
+    return base to Client(base, KeySource.Discover)
 }
 
 /** The token-only response path over the framed body, fed whole or split at the fixture's byte offsets; reports the plaintext delivered. */
@@ -228,7 +228,7 @@ fun exchange(fx: JsonObject, r: Result, body: String, hold: Boolean, early: Bool
         (request["headers"] as? JsonObject)?.forEach { (k, v) -> builder.header(k, v.jsonPrimitive.content) }
         val req = builder.build()
         var outcome: kotlin.Result<Response>? = null
-        val t = thread { outcome = runCatching { tr.roundTrip(req) } }
+        val t = thread { outcome = runCatching { tr.request(req) } }
         if (hold) {
             Thread.sleep(500) // the oracle holds 5 s
             r.tokenEarly = tr.sessionRecoveryToken() != null
@@ -271,7 +271,7 @@ fun hardening(fx: JsonObject, target: String) {
         val name = fx.strIn("header")
         req.header(name, if (name.equals("Host", true)) "attacker.invalid" else "0000000000000000000000000000000000000000000000000000000000000000")
     }
-    tr.roundTrip(req.build()).close()
+    tr.request(req.build()).close()
 }
 
 /** discoverTarget maps a fixture target to the oracle listener the harness exposes as ORACLE_<TARGET>_URL (the main oracle for anything else). */

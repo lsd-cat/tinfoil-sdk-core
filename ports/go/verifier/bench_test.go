@@ -12,10 +12,10 @@ import (
 
 // The two EHBP flows bench_ports.py times against the Go oracle (ORACLE_URL; skipped without it):
 // BenchmarkExchange is one encrypted 1 KiB POST to /s/echo and its decrypted reply on a warm
-// Transport; BenchmarkFullFlow is the verifier over golden-happy, then a new Transport (key
+// Client; BenchmarkFullFlow is the verifier over golden-happy, then a new Client (key
 // discovery) and one exchange, the client's connection-setup cost.
 
-func oracle(b *testing.B) (string, *client.Transport) {
+func oracle(b *testing.B) (string, *client.Client) {
 	b.Helper()
 	base := os.Getenv("ORACLE_URL")
 	if base == "" {
@@ -28,7 +28,7 @@ func oracle(b *testing.B) (string, *client.Transport) {
 	return base, tr
 }
 
-func exchange(b *testing.B, base string, tr *client.Transport) {
+func exchange(b *testing.B, base string, tr *client.Client) {
 	b.Helper()
 	body := bytes.Repeat([]byte("a"), 1024)
 	req, _ := http.NewRequest("POST", base+"/s/echo", bytes.NewReader(body))

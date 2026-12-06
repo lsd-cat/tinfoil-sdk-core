@@ -12,7 +12,7 @@ import type { SessionRecoveryToken } from './core.js';
 import { forwardedRequestInit } from './request-options.js';
 
 /** Native transport options. */
-export interface TransportOptions {
+export interface ClientOptions {
   /**
    * Fetch-compatible implementation for all network I/O, including key
    * discovery. Called with no `this`. Defaults to global fetch. See the
@@ -23,7 +23,7 @@ export interface TransportOptions {
   discoverInit?: RequestInit;
 }
 
-const fetchOf = (options: TransportOptions): typeof fetch => {
+const fetchOf = (options: ClientOptions): typeof fetch => {
   const send = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
   return (input, init) => send(input, init);
 };
@@ -53,11 +53,11 @@ export async function decryptWithToken(response: Response, token: SessionRecover
   return outcome(x, Event.create_ResponseHead(int(response.status), headerSeq(response.headers), false));
 }
 
-// constructor: a Transport over one server origin and the key a KeySource yields.
+// constructor: a Client over one server origin and the key a KeySource yields.
 
 /** The server's key, already resolved: an RFC 9458 key configuration or a 32-byte public key. */
 export type ResolvedKeys = { config: Uint8Array } | { publicKey: Uint8Array };
-/** `keys` for Transport.create: `discover` fetches `/.well-known/hpke-keys` (SPEC 3.1). */
+/** `keys` for Client.create: `discover` fetches `/.well-known/hpke-keys` (SPEC 3.1). */
 export type KeySource = ResolvedKeys | { discover: true };
 
 /** The parsed parts of a URL for MakeOrigin; a URL the platform cannot parse is InvalidInput. */
@@ -82,29 +82,29 @@ async function outcome(x: Http, first: Event): Promise<Response> {
 
 // discover: the same discovery the constructor runs; the 32-byte public key.
 
-/** The same discovery Transport.create runs (SPEC 3.1), for callers that cache keys: the server's 32-byte public key. */
-export async function discover(server: string, options: TransportOptions = {}): Promise<Uint8Array> {
+/** The same discovery Client.create runs (SPEC 3.1), for callers that cache keys: the server's 32-byte public key. */
+export async function discover(server: string, options: ClientOptions = {}): Promise<Uint8Array> {
   const x = new Http(ev.Initial(unwrap(originOf(server)), new _dafny.Bytes(EMPTY)), new Session(), fetchOf(options), { ...options.discoverInit }, null);
   const a = await x.feed(Event.create_DiscoverStart());
   return a!.dtor_publicKey.toBytes();
 }
 
-export class Transport {
+export class Client {
   private readonly fetchImpl: typeof fetch;
   private readonly origin;
   private readonly publicKey: Uint8Array;
   private readonly session = new Session();
 
   /** `server` is the http(s) origin every request must target (`https://example.com`); `keys` must already be resolved (see `create`). */
-  constructor(server: string, keys: ResolvedKeys, options: TransportOptions = {}) {
+  constructor(server: string, keys: ResolvedKeys, options: ClientOptions = {}) {
     this.fetchImpl = fetchOf(options);
     this.origin = unwrap(originOf(server));
     this.publicKey = 'config' in keys ? unwrap(core.ParseConfig(new _dafny.Bytes(keys.config))).toBytes() : unwrap(core.CheckPublicKey(new _dafny.Bytes(keys.publicKey))).toBytes();
   }
 
   /** The constructor path for every key source; `{ discover: true }` fetches the server's key configuration first. */
-  static async create(server: string, keys: KeySource, options: TransportOptions = {}): Promise<Transport> {
-    return new Transport(server, 'discover' in keys ? { publicKey: await discover(server, options) } : keys, options);
+  static async create(server: string, keys: KeySource, options: ClientOptions = {}): Promise<Client> {
+    return new Client(server, 'discover' in keys ? { publicKey: await discover(server, options) } : keys, options);
   }
 
   // token: the exchange in flight.

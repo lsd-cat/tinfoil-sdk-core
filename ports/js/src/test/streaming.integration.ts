@@ -7,7 +7,7 @@
  * Run with: npm run test:integration
  */
 
-import { Transport } from '../index.js';
+import { Client } from '../index.js';
 
 async function streamingIntegrationTest() {
   console.log('EHBP Streaming Integration Test');
@@ -17,8 +17,8 @@ async function streamingIntegrationTest() {
     // Create transport
     console.log('Creating transport...');
     const serverURL = 'http://localhost:8080';
-    const transport = await Transport.create(serverURL, { discover: true });
-    console.log('Transport created');
+    const transport = await Client.create(serverURL, { discover: true });
+    console.log('Client created');
 
     // Test 1: GET streaming (unencrypted - bodyless request)
     console.log('\n--- Test 1: GET Streaming (unencrypted) ---');

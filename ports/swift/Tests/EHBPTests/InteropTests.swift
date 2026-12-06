@@ -13,13 +13,13 @@ final class InteropTests: XCTestCase {
     }
 
     func testSelfCheckPasses() async {
-        let failures = await EHBPClient.selfCheck()
+        let failures = await Client.selfCheck()
         XCTAssertEqual(failures, [])
     }
 
     func testDeriveInteropVector() async throws {
         let v = try vector("derive.json")
-        let km = try await EHBPClient.core.deriveResponseKeys(
+        let km = try await Client.core.deriveResponseKeys(
             exportedSecret: Data(hexString: v["exportedSecret"]!)!,
             requestEnc: Data(hexString: v["requestEnc"]!)!,
             responseNonce: Data(hexString: v["responseNonce"]!)!)
@@ -30,7 +30,7 @@ final class InteropTests: XCTestCase {
     func testResponseDecryptionInteropVector() async throws {
         let v = try vector("response-decryption.json")
         let token = SessionRecoveryToken(exportedSecret: Data(hexString: v["exportedSecret"]!)!, requestEnc: Data(hexString: v["requestEnc"]!)!)
-        let stream = try await EHBPClient.core.decryptWithToken(
+        let stream = try await Client.core.decryptWithToken(
             token, responseNonce: Data(hexString: v["responseNonce"]!)!, chunks: [Data(hexString: v["encryptedResponse"]!)!])
         var plain = Data()
         for try await chunk in stream { plain.append(chunk) }

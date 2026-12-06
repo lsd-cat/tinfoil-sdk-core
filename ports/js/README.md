@@ -24,10 +24,10 @@ It also carries the Tinfoil attestation verifier of `verifier/SPEC.md`: `verifyA
 ## Quick Start
 
 ```javascript
-import { Transport } from 'ehbp';
+import { Client } from 'ehbp';
 
 // Create transport (fetches the server's key configuration from /.well-known/hpke-keys)
-const transport = await Transport.create('https://example.com', { discover: true });
+const transport = await Client.create('https://example.com', { discover: true });
 
 // Make encrypted requests - works like fetch()
 const response = await transport.post('/api/data', JSON.stringify({ message: 'hello' }), {
@@ -43,7 +43,7 @@ The surface is the five entry points every EHBP SDK exposes
 (`docs/ports.md` section 3), plus the error classes and
 `PROTOCOL` constants.
 
-### `Transport.create(server, keys, options?): Promise<Transport>`
+### `Client.create(server, keys, options?): Promise<Client>`
 
 `server` is the http(s) origin every request must target. `keys` is one of:
 
@@ -53,7 +53,7 @@ The surface is the five entry points every EHBP SDK exposes
 { publicKey: Uint8Array } // a 32-byte X25519 public key, e.g. attestation-verified
 ```
 
-`new Transport(server, keys, options?)` is the synchronous form for an already
+`new Client(server, keys, options?)` is the synchronous form for an already
 resolved `config` or `publicKey`. For attested services, construct it with the
 key your attestation layer verified.
 
@@ -78,7 +78,7 @@ The token of the exchange in flight (SPEC 6), or `undefined` when there is none.
 
 ### `discover(server, options?): Promise<Uint8Array>`
 
-The same discovery `Transport.create` runs, for callers that cache keys; the
+The same discovery `Client.create` runs, for callers that cache keys; the
 result is a public key to pass as `{ publicKey }`.
 
 ### `selfCheck(): Promise<string[]>`
@@ -98,7 +98,7 @@ bridge or relay without replacing global `fetch`; `options.discoverInit` is a
 `RequestInit` applied to the key discovery fetch only (e.g. credentials):
 
 ```typescript
-const transport = await Transport.create('https://enclave.example', { discover: true }, {
+const transport = await Client.create('https://enclave.example', { discover: true }, {
   fetch: nativeFetch,
   discoverInit: { credentials: 'include' },
 });
@@ -130,9 +130,9 @@ Omitting the option preserves the default global `fetch` behavior.
 
 ```html
 <script type="module">
-  import { Transport } from './dist/browser.js';
+  import { Client } from './dist/browser.js';
 
-  const transport = await Transport.create('https://example.com', { discover: true });
+  const transport = await Client.create('https://example.com', { discover: true });
   const response = await transport.post('/api', 'Hello!');
   console.log(await response.text());
 </script>

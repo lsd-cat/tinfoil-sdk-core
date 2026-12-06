@@ -4,7 +4,7 @@
 // the core's methods asynchronous), the Verified back to native values.
 // Every decision about the bundle, the root and the policy is the core's;
 // this file converts and throws.
-import { type Sigstore_Root, type Sigstore_SigFault, type Sigstore_Verified, type Str, Option, Sigstore, _dafny, jsonBytes, num } from './bundle.js';
+import { type Result, type Sigstore_Root, type Sigstore_SigFault, type Sigstore_Verified, type Str, Option, Sigstore, _dafny, jsonBytes, num } from './bundle.js';
 import { native } from './native/crypto.js';
 
 /** The policy of sigstore/SPEC.md 3.8: the fixture shape of conformance/schema/sigstore-fixture.schema.json, `now` in seconds. */
@@ -68,15 +68,19 @@ export async function loadTrustedRoot(trustedRootJson: Uint8Array): Promise<Trus
   return new TrustedRoot(r.dtor_value);
 }
 
+const artifactInput = (artifact: SigstoreArtifact) =>
+  Sigstore.ArtifactInput.create_ArtifactInput(opt('bytes' in artifact ? new _dafny.Bytes(artifact.bytes) : undefined), opt('digest' in artifact ? new _dafny.Bytes(artifact.digest) : undefined));
+const verified = (r: Result<Sigstore_Verified, Sigstore_SigFault>) => { if (r.is_Failure) throw fault(r.dtor_error); return result(r.dtor_value); };
+
 /**
- * Verifies a Sigstore bundle (exact JSON bytes) against a trusted root (exact JSON bytes, or one loaded by loadTrustedRoot)
- * under `policy` (an object of SPEC 3.8, or its JSON bytes) for `artifact`. Throws SigstoreError.
+ * Verifies a Sigstore bundle (exact JSON bytes) against a trusted root (exact JSON bytes) under `policy`
+ * (an object of SPEC 3.8, or its JSON bytes) for `artifact`. Throws SigstoreError.
  */
-export async function verifyBundle(bundleJson: Uint8Array, trustedRoot: Uint8Array | TrustedRoot, policy: SigstorePolicy | Uint8Array, artifact: SigstoreArtifact): Promise<SigstoreResult> {
-  const input = Sigstore.ArtifactInput.create_ArtifactInput(opt('bytes' in artifact ? new _dafny.Bytes(artifact.bytes) : undefined), opt('digest' in artifact ? new _dafny.Bytes(artifact.digest) : undefined));
-  const r = await (trustedRoot instanceof TrustedRoot
-    ? Sigstore.__default.VerifyJsonWithRoot(native, new _dafny.Bytes(bundleJson), trustedRoot.root, jsonBytes(policy), input)
-    : Sigstore.__default.VerifyJson(native, new _dafny.Bytes(bundleJson), new _dafny.Bytes(trustedRoot), jsonBytes(policy), input));
-  if (r.is_Failure) throw fault(r.dtor_error);
-  return result(r.dtor_value);
+export async function verifyBundle(bundleJson: Uint8Array, trustedRootJson: Uint8Array, policy: SigstorePolicy | Uint8Array, artifact: SigstoreArtifact): Promise<SigstoreResult> {
+  return verified(await Sigstore.__default.VerifyJson(native, new _dafny.Bytes(bundleJson), new _dafny.Bytes(trustedRootJson), jsonBytes(policy), artifactInput(artifact)));
+}
+
+/** verifyBundle over a root loaded once by loadTrustedRoot (the core's VerifyJsonWithRoot). */
+export async function verifyWithRoot(bundleJson: Uint8Array, root: TrustedRoot, policy: SigstorePolicy | Uint8Array, artifact: SigstoreArtifact): Promise<SigstoreResult> {
+  return verified(await Sigstore.__default.VerifyJsonWithRoot(native, new _dafny.Bytes(bundleJson), root.root, jsonBytes(policy), artifactInput(artifact)));
 }

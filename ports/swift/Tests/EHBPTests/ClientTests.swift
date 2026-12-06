@@ -7,10 +7,10 @@ import XCTest
 final class ClientTests: XCTestCase {
     private let publicKey = Data(repeating: 7, count: 32)
 
-    private func client() async throws -> EHBPClient {
+    private func client() async throws -> Client {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ScriptedURLProtocol.self]
-        return try await EHBPClient(server: "http://configured.example", keys: .publicKey(publicKey), session: URLSession(configuration: configuration))
+        return try await Client(server: "http://configured.example", keys: .publicKey(publicKey), session: URLSession(configuration: configuration))
     }
 
     override func tearDown() { ScriptedURLProtocol.script = nil }

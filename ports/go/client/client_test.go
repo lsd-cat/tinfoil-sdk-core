@@ -93,7 +93,7 @@ func TestStreamingResponseThroughHTTPClient(t *testing.T) {
 
 // A 101 hands the connection to another protocol; without a nonce it is not
 // an error to pass through, and its bytes must not reach the caller.
-func TestTransportRejectsNonceLessProtocolSwitch(t *testing.T) {
+func TestClientRejectsNonceLessProtocolSwitch(t *testing.T) {
 	id, err := identity.NewIdentity()
 	require.NoError(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +118,7 @@ func TestTransportRejectsNonceLessProtocolSwitch(t *testing.T) {
 
 // httputil.ReverseProxy drives a RoundTripper with an inbound request, whose
 // RequestURI http.Client.Do rejects; the transport must clear it before sending.
-func TestTransportClearsRequestURI(t *testing.T) {
+func TestClientClearsRequestURI(t *testing.T) {
 	id, srv := echoServer(t)
 	tr, err := New(srv.URL, PublicKey(id.MarshalPublicKey()))
 	require.NoError(t, err)
@@ -136,7 +136,7 @@ func TestTransportClearsRequestURI(t *testing.T) {
 // A buffering middlebox re-frames the encrypted reply with a Content-Length;
 // that header describes the ciphertext and must not survive onto the
 // decrypted response, or a reverse proxy announces more bytes than it writes.
-func TestTransportBehindReverseProxyNonStreaming(t *testing.T) {
+func TestClientBehindReverseProxyNonStreaming(t *testing.T) {
 	_, backend := echoServer(t)
 	buffering := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		req, _ := http.NewRequest(r.Method, backend.URL+r.URL.Path, r.Body)
@@ -183,7 +183,7 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 // req.Host is Go's own override of the wire Host; it must follow the validated URL.
-func TestTransportHostHeaderFollowsURL(t *testing.T) {
+func TestClientHostHeaderFollowsURL(t *testing.T) {
 	id, err := identity.NewIdentity()
 	require.NoError(t, err)
 	var wireHost string
@@ -220,7 +220,7 @@ func TestWithHTTPClient(t *testing.T) {
 }
 
 // A stale key is surfaced as identity.KeyConfigError, the Go error type callers rekey on.
-func TestTransportReturnsErrorOnKeyConfigMismatch(t *testing.T) {
+func TestClientReturnsErrorOnKeyConfigMismatch(t *testing.T) {
 	stale, err := identity.NewIdentity()
 	require.NoError(t, err)
 	current, err := identity.NewIdentity()
@@ -234,7 +234,7 @@ func TestTransportReturnsErrorOnKeyConfigMismatch(t *testing.T) {
 	assert.True(t, identity.IsKeyConfigError(err), "%v", err)
 }
 
-func TestTransportSessionRecoveryToken(t *testing.T) {
+func TestClientSessionRecoveryToken(t *testing.T) {
 	_, srv := echoServer(t)
 	tr, err := New(srv.URL, Discover)
 	require.NoError(t, err)
@@ -269,7 +269,7 @@ func TestTransportSessionRecoveryToken(t *testing.T) {
 	assert.Nil(t, tr.SessionRecoveryToken(), "a bodyless request clears the token")
 }
 
-// Two exchanges in flight on one Transport: the latest owns the token, and an
+// Two exchanges in flight on one Client: the latest owns the token, and an
 // older response completing and closing must not touch it.
 func TestConcurrentExchangesLatestOwnsRecoveryToken(t *testing.T) {
 	id, err := identity.NewIdentity()
@@ -439,7 +439,7 @@ func refusingH2CServer(t *testing.T) (string, func() [][]byte) {
 	}
 }
 
-func TestTransportDoesNotReplayPlaintextOnRefusedStream(t *testing.T) {
+func TestClientDoesNotReplayPlaintextOnRefusedStream(t *testing.T) {
 	id, err := identity.NewIdentity()
 	require.NoError(t, err)
 	serverURL, bodies := refusingH2CServer(t)
@@ -489,7 +489,7 @@ func (r *pausingReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-func TestTransportSendsTheWholeBodyAcrossEmptyReads(t *testing.T) {
+func TestClientSendsTheWholeBodyAcrossEmptyReads(t *testing.T) {
 	id, srv := echoServer(t)
 	tr, err := New(srv.URL, PublicKey(id.MarshalPublicKey()))
 	require.NoError(t, err)

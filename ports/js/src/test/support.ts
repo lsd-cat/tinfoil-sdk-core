@@ -18,7 +18,7 @@ export const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 export const buf = (b: Uint8Array): BufferSource => b as unknown as BufferSource;
 export const unhex = (h: string): Uint8Array => new Uint8Array(Buffer.from(h, 'hex'));
 
-/** A server key pair: the public key for the Transport, the private key for SetupRecipient. */
+/** A server key pair: the public key for the Client, the private key for SetupRecipient. */
 export async function serverKeys(): Promise<{ publicKey: Uint8Array; privateKey: Key }> {
   const { publicKey, privateKey } = await suite.GenerateKeyPair(true);
   return { publicKey: new Uint8Array(await suite.SerializePublicKey(publicKey)), privateKey };

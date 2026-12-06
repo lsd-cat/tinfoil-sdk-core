@@ -203,8 +203,8 @@ func noFollow(tr http.RoundTripper) *http.Client {
 	return &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
-// oracle is a Transport over the oracle, discovering its key through the library.
-func oracle() (string, *client.Transport, error) {
+// oracle is a Client over the oracle, discovering its key through the library.
+func oracle() (string, *client.Client, error) {
 	serverURL := os.Getenv("ORACLE_URL")
 	tr, err := client.New(serverURL, client.Discovered())
 	return serverURL, tr, err

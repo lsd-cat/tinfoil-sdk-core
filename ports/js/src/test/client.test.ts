@@ -1,21 +1,21 @@
-// Fetch- and stream-specific behaviour of the Transport: what the conformance
+// Fetch- and stream-specific behaviour of the Client: what the conformance
 // fixtures cannot see from outside (custom fetch, cancellation, redirect modes,
 // fetch option forwarding, browser upload spooling). Protocol decisions are the
 // core's and are pinned by conformance/vectors/conformance.
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert';
-import { Transport, InvalidInputError, UnexpectedRedirectError, PROTOCOL, Code, EhbpError, codeOf, core } from '../index.js';
+import { Client, InvalidInputError, UnexpectedRedirectError, PROTOCOL, Code, EhbpError, codeOf, core } from '../index.js';
 import { core as pure } from '../bundle.js';
 import { code, error } from '../errors.js';
 import { setSpoolThresholdForTests } from '../spool.js';
 import { type Key } from 'hpke';
 import { serverKeys, encryptedResponse, openFrames, hex, buf } from './support.js';
 
-describe('Transport', () => {
+describe('Client', () => {
   let publicKey: Uint8Array;
   let privateKey: Key;
   before(async () => ({ publicKey, privateKey } = await serverKeys()));
-  const transport = (fetch: typeof globalThis.fetch) => new Transport('https://server.test', { publicKey }, { fetch });
+  const transport = (fetch: typeof globalThis.fetch) => new Client('https://server.test', { publicKey }, { fetch });
 
   it('uses an isolated custom fetch for encrypted requests and streamed responses', async (t) => {
     t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected global fetch'); });
@@ -76,7 +76,7 @@ describe('Transport', () => {
   it('discovers keys through the same fetch, with discoverInit, never following redirects', async (t) => {
     t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected global fetch'); });
     const urls: string[] = [];
-    const tp = await Transport.create('https://server.test', { discover: true }, {
+    const tp = await Client.create('https://server.test', { discover: true }, {
       discoverInit: { credentials: 'include' },
       fetch: async function (this: unknown, input, init) {
         assert.strictEqual(this, undefined);
@@ -94,10 +94,10 @@ describe('Transport', () => {
 
   it('requires an http(s) origin and a resolved key', async () => {
     for (const server of ['server.test', 'server.test:80', 'ftp://server.test', 'https://user:pass@server.test']) {
-      assert.throws(() => new Transport(server, { publicKey }), InvalidInputError);
+      assert.throws(() => new Client(server, { publicKey }), InvalidInputError);
     }
-    assert.throws(() => new Transport('https://server.test', { publicKey: publicKey.slice(1) }));
-    const fromConfig = await Transport.create('https://server.test', { config: core.marshalConfig(publicKey) });
+    assert.throws(() => new Client('https://server.test', { publicKey: publicKey.slice(1) }));
+    const fromConfig = await Client.create('https://server.test', { config: core.marshalConfig(publicKey) });
     assert.strictEqual(await (await fromConfig.get('data:,plain')).text(), 'plain');
   });
 
@@ -212,7 +212,7 @@ describe('Transport', () => {
     const originalBody = Object.getOwnPropertyDescriptor(Request.prototype, 'body')!;
     Object.defineProperty(Request.prototype, 'body', { configurable: true, get: () => null });
     try {
-      const response = await new Transport('https://server.test', { publicKey }).post('https://server.test/secure', 'firefox body');
+      const response = await new Client('https://server.test', { publicKey }).post('https://server.test/secure', 'firefox body');
       assert.strictEqual(await response.text(), 'processed:firefox body');
     } finally {
       Object.defineProperty(Request.prototype, 'body', originalBody);
