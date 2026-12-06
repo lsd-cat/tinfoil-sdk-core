@@ -85,17 +85,29 @@ module Kit.Pattern {
     if |p| >= 0x1000_0000 || |s| >= 0x1_0000_0000 { return Run(p, Closure(p, Initial(p)), s, 0); }
     var n: uint32 := |p| as uint32;
     var m: uint32 := |s| as uint32;
+    // The tables as arrays, read once per input character and pattern position (a sequence read allocates on some backends).
+    var codes := new uint32[|p|];
+    var dbl := new bool[|p|];
+    var t: uint32 := 0;
+    while t < n
+      invariant t <= n && codes[..t] == c.codes[..t] && dbl[..t] == c.dbl[..t]
+    {
+      codes[t], dbl[t] := c.codes[t], c.dbl[t];
+      t := t + 1;
+    }
+    assert codes[..] == codes[..n] && c.codes[..n] == c.codes && dbl[..] == dbl[..n] && c.dbl[..n] == c.dbl;
     var cur := new bool[|p| + 1](i => i == 0);   // sized by a nat: the JavaScript backend mistranslates a uint32 sum here
     var nxt := new bool[|p| + 1](_ => false);
-    assert cur[..] == Initial(p);
-    Close(c, cur);
+    assert cur[..] == Initial(p) && codes[..] == c.codes && dbl[..] == c.dbl;
+    Close(c, codes, cur);
     ghost var g := cur[..];
     var k: uint32 := 0;
     while k < m
       invariant k <= m && fresh(cur) && fresh(nxt) && cur != nxt && cur.Length == n as nat + 1 && nxt.Length == n as nat + 1 && cur[..] == g
+      invariant codes[..] == c.codes && dbl[..] == c.dbl
       invariant Run(p, Closure(p, Initial(p)), s, 0) == Run(p, g, s, k as nat)
     {
-      Step(c, cur, nxt, s[k]);
+      Step(c, codes, dbl, cur, nxt, s[k]);
       g := nxt[..];
       cur, nxt := nxt, cur;
       k := k + 1;
@@ -103,13 +115,13 @@ module Kit.Pattern {
     return cur[n];
   }
 
-  /** One automaton step over the tables: nxt becomes Closure(Advance(cur, ch)). */
-  method Step(c: Compiled, cur: array<bool>, nxt: array<bool>, ch: char)
+  /** One automaton step over the tables (codes and dbl are c's as arrays): nxt becomes Closure(Advance(cur, ch)). */
+  method Step(c: Compiled, codes: array<uint32>, dbl: array<bool>, cur: array<bool>, nxt: array<bool>, ch: char)
     requires c == Compile(c.p) && |c.p| < 0x1000_0000 && cur != nxt && cur.Length == |c.p| + 1 && nxt.Length == |c.p| + 1
+    requires codes[..] == c.codes && dbl[..] == c.dbl
     modifies nxt
     ensures nxt[..] == Closure(c.p, Advance(c.p, cur[..], ch))
   {
-    var codes, dbl := c.codes, c.dbl;
     var n: uint32 := |c.p| as uint32;
     var x: uint32 := ch as uint32;
     ghost var adv := Advance(c.p, cur[..], ch);
@@ -121,17 +133,16 @@ module Kit.Pattern {
       i := i + 1;
     }
     assert nxt[..] == adv;
-    Close(c, nxt);
+    Close(c, codes, nxt);
   }
 
-  /** Closes a in place: a becomes Closure(c.p, a). */
-  method Close(c: Compiled, a: array<bool>)
-    requires c == Compile(c.p) && |c.p| < 0x1000_0000 && a.Length == |c.p| + 1
+  /** Closes a in place (codes is c's as an array): a becomes Closure(c.p, a). */
+  method Close(c: Compiled, codes: array<uint32>, a: array<bool>)
+    requires c == Compile(c.p) && |c.p| < 0x1000_0000 && a.Length == |c.p| + 1 && codes[..] == c.codes
     modifies a
     ensures a[..] == Closure(c.p, old(a[..]))
   {
     ghost var st := a[..];
-    var codes := c.codes;
     var n: uint32 := |c.p| as uint32;
     var i: uint32 := 0;
     while i <= n

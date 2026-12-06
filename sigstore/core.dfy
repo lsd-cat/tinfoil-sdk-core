@@ -1796,9 +1796,28 @@ module Sigstore {
     return x == 0x0A || x == 0x0D || x == 0x20 || x == 0x09;
   }
 
+  // Compiled as two index scans and one slice (an input of 4 GiB or more takes the recursive form).
   function TrimWs(s: string): string
   {
     if |s| > 0 && PemWs(s[0]) then TrimWs(s[1..]) else if |s| > 0 && PemWs(s[|s| - 1]) then TrimWs(s[..|s| - 1]) else s
+  }
+  by method {
+    if |s| >= 0x1_0000_0000 { return if |s| > 0 && PemWs(s[0]) then TrimWs(s[1..]) else if |s| > 0 && PemWs(s[|s| - 1]) then TrimWs(s[..|s| - 1]) else s; }
+    var lo: uint32, hi: uint32 := 0, |s| as uint32;
+    assert s[lo..hi] == s;
+    while lo < hi && PemWs(s[lo])
+      invariant lo <= hi && TrimWs(s) == TrimWs(s[lo..hi])
+    {
+      assert s[lo..hi][1..] == s[lo + 1..hi];
+      lo := lo + 1;
+    }
+    while lo < hi && PemWs(s[hi - 1])
+      invariant lo <= hi && TrimWs(s) == TrimWs(s[lo..hi]) && (lo < hi ==> !PemWs(s[lo]))
+    {
+      assert s[lo..hi][..hi - lo - 1] == s[lo..hi - 1];
+      hi := hi - 1;
+    }
+    return s[lo..hi];
   }
 
   // Compiled as one pass collecting the slices between newlines (an input of 4 GiB or more takes the recursive form).
@@ -1810,22 +1829,26 @@ module Sigstore {
   by method {
     if |s| >= 0x1_0000_0000 { return match IndexOf(s, '\n') { case None => [s] case Some(i) => [s[..i]] + Lines(s[i + 1..]) }; }
     var m: uint32 := |s| as uint32;
-    var ls: seq<string> := [];
+    var ls := new string[0](_ => "");
+    var n := 0;
     var start: uint32, k: uint32 := 0, 0;
+    assert ls[..0] == [];
     while k < m
-      invariant start <= k <= m && Lines(s) == ls + Lines(s[start..])
+      invariant start <= k <= m && fresh(ls) && n <= ls.Length && Lines(s) == ls[..n] + Lines(s[start..])
       invariant forall t :: start as nat <= t < k as nat ==> s[t] != '\n'
     {
       if s[k] as uint32 == 0x0A {
-        IndexOfFirst(s[start..], '\n', (k - start) as nat);
+        assert IndexOf(s[start..], '\n') == Some((k - start) as nat) by { IndexOfFirst(s[start..], '\n', (k - start) as nat); }
         assert s[start..][..k - start] == s[start..k] && s[start..][k - start + 1..] == s[k + 1..];
-        ls := ls + [s[start..k]];
-        start := k + 1;
+        ghost var pre := ls[..n];
+        ls := Append(ls, n, s[start..k]);
+        assert ls[..n + 1] == pre + [s[start..k]];
+        n, start := n + 1, k + 1;
       }
       k := k + 1;
     }
     IndexOfNone(s[start..], '\n');
-    return ls + [s[start..]];
+    return ls[..n] + [s[start..]];
   }
 
   // Proof helper for Lines: the first occurrence of c.

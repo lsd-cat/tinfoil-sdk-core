@@ -38,8 +38,18 @@ module Kit.Base64 {
     else if v == 62 then '+' else '/'
   }
   by method {
-    var x: uint32 := v as uint32;
-    return ((if x < 26 then 65 + x else if x < 52 then 71 + x else if x < 62 then x - 4 else if x == 62 then 43 else 47) as int) as char;  // shortcut: the Rust backend cannot cast a uint32 to char; the int form compiles, same value
+    return Digit8(v as uint8);
+  }
+
+  /** Digit over a byte: what the encoder's loop calls, a byte-to-char cast every backend compiles natively. */
+  function Digit8(v: uint8): (c: char)
+    requires v < 64
+    ensures c == Digit(v as nat)
+  {
+    Digit(v as nat)
+  }
+  by method {
+    return (if v < 26 then 65 + v else if v < 52 then 71 + v else if v < 62 then v - 4 else if v == 62 then 43 else 47) as char;
   }
 
   /** The six-bit value of a standard-alphabet digit as a byte, 64 for any other character; what the decoder's
@@ -150,7 +160,7 @@ module Kit.Base64 {
       EncodeBodyAppend(b[..i], b[i..i + 3]);
       assert b[..i] + b[i..i + 3] == b[..i + 3];
       var x, y, z := b[i], b[i + 1], b[i + 2];
-      out[j], out[j + 1], out[j + 2], out[j + 3] := Digit((x / 4) as nat), Digit((x % 4 * 16 + y / 16) as nat), Digit((y % 16 * 4 + z / 64) as nat), Digit((z % 64) as nat);
+      out[j], out[j + 1], out[j + 2], out[j + 3] := Digit8(x / 4), Digit8(x % 4 * 16 + y / 16), Digit8(y % 16 * 4 + z / 64), Digit8(z % 64);
       assert out[..j + 4] == out[..j] + EncodeBlock(x, y, z);
       i, j := i + 3, j + 4;
     }

@@ -2299,39 +2299,53 @@ module Verifier {
       else Blocks(ls[1..], true, body + Sigstore.StripWs(l), acc)
   }
   by method {
-    // The lines are scanned in place; a block's body is gathered as pieces and joined once (Concat) at its end.
-    var k, ins, out := 0, inside, acc;
-    var parts: seq<string> := [body];
+    // The lines are scanned in place; a block's body is gathered as pieces in an array and joined once (Concat) at
+    // its end; the blocks go into an array too.
+    var k, ins := 0, inside;
+    var out := new bytes[0](_ => []);
+    var on := 0;
+    var parts := new string[1](_ => body);
+    var pn := 1;
     ghost var b := body;
     assert Jcs.Concat([body]) == body by { assert [body][..0] == []; }
     assert Jcs.Concat([""]) == "" by { assert [""][..0] == []; }
+    assert parts[..1] == [body] && out[..0] == [] && acc + [] == acc;
     while k < |ls|
-      invariant k <= |ls| && b == Jcs.Concat(parts) && Blocks(ls, inside, body, acc) == Blocks(ls[k..], ins, b, out)
+      invariant k <= |ls| && fresh(parts) && fresh(out) && 1 <= pn <= parts.Length && on <= out.Length
+      invariant b == Jcs.Concat(parts[..pn]) && Blocks(ls, inside, body, acc) == Blocks(ls[k..], ins, b, acc + out[..on])
       decreases |ls| - k
     {
       var l := Sigstore.TrimWs(ls[k]);
       assert ls[k..][1..] == ls[k + 1..];
       if !ins {
-        if l == "" { parts, b := [""], ""; }
-        else if l == "-----BEGIN CERTIFICATE-----" { ins, parts, b := true, [""], ""; }
-        else { return None; }
+        if l != "" && l != "-----BEGIN CERTIFICATE-----" { return None; }
+        ins, pn, b := l != "", 1, "";
+        parts[0] := "";
+        assert parts[..1] == [""];
       } else if l == "-----END CERTIFICATE-----" {
-        var text := Jcs.Concat(parts);
+        var text := Jcs.Concat(parts[..pn]);
         if text == "" { return None; }
         var der := Base64.DecodeStrict(text);
         if der.None? { return None; }
-        out, ins, parts, b := out + [der.value], false, [""], "";
+        ghost var pre := acc + out[..on];
+        out := Append(out, on, der.value);
+        assert acc + out[..on + 1] == pre + [der.value];
+        on, ins, pn, b := on + 1, false, 1, "";
+        parts[0] := "";
+        assert parts[..1] == [""];
       } else if IndexOf(l, ':').Some? || StartsWith(l, "-----") {
         return None;
       } else {
         var piece := Sigstore.StripWs(l);
-        assert (parts + [piece])[..|parts|] == parts;
-        parts, b := parts + [piece], b + piece;
+        ghost var pre := parts[..pn];
+        parts := Append(parts, pn, piece);
+        assert parts[..pn + 1] == pre + [piece] && parts[..pn + 1][..pn] == pre;
+        pn, b := pn + 1, b + piece;
       }
       k := k + 1;
     }
     assert ls[k..] == [];
-    return if ins then None else Some(out);
+    return if ins then None else Some(acc + out[..on]);
   }
 
   // ---------------------------------------------------------------------------
@@ -5363,10 +5377,31 @@ module Verifier {
     }
   }
 
-  /** The non-blank lines of a PEM text, each trimmed. */
+  /** The non-blank lines of a PEM text, each trimmed; compiled as one pass into an array. */
   function PemLines(ls: seq<string>): seq<string>
   {
     if |ls| == 0 then [] else (var l := Sigstore.TrimWs(ls[0]); (if l == "" then [] else [l]) + PemLines(ls[1..]))
+  }
+  by method {
+    var out := new string[0](_ => "");
+    var n, k := 0, 0;
+    assert out[..0] == [];
+    while k < |ls|
+      invariant k <= |ls| && fresh(out) && n <= out.Length && PemLines(ls) == out[..n] + PemLines(ls[k..])
+      decreases |ls| - k
+    {
+      var l := Sigstore.TrimWs(ls[k]);
+      assert ls[k..][1..] == ls[k + 1..];
+      if l != "" {
+        ghost var pre := out[..n];
+        out := Append(out, n, l);
+        assert out[..n + 1] == pre + [l];
+        n := n + 1;
+      }
+      k := k + 1;
+    }
+    assert ls[k..] == [];
+    return out[..n];
   }
 
   /** 3.9.2: a `PUBLIC KEY` PEM block as its DER: the two labels around base64 lines, nothing else. */

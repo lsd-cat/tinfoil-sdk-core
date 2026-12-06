@@ -157,10 +157,10 @@ module Kit.Jcs {
     else [c]
   }
 
-  /** The quoted, escaped form of s; compiled as one pass over a preallocated array of six characters per
-      character of s, writing each character or its escape in place, proved equal to the Concat form (an input of
-      2^29 characters or more takes it). */
-  opaque function Quote(s: string): (q: string)
+  /** The quoted, escaped form of s; compiled as one pass over a preallocated array of one character per
+      character of s plus the quotes, grown once to six per character at the first escape, writing each character
+      or its escape in place, proved equal to the Concat form (an input of 2^29 characters or more takes it). */
+  opaque function {:isolate_assertions} Quote(s: string): (q: string)
     ensures |q| >= 2 && q[0] == '"'
   {
     "\"" + Concat(seq(|s|, i requires 0 <= i < |s| => EscChar(s[i]))) + "\""
@@ -169,11 +169,11 @@ module Kit.Jcs {
     reveal Quote();
     if |s| >= 0x2000_0000 { return "\"" + Concat(seq(|s|, i requires 0 <= i < |s| => EscChar(s[i]))) + "\""; }
     var m: uint32 := |s| as uint32;
-    var a := new char[6 * |s| + 2];
+    var a := new char[|s| + 2];
     a[0] := '"';
     var i: uint32, n: uint32 := 0, 1;
     while i < m
-      invariant i <= m && 1 <= n <= 1 + 6 * i && a.Length == 6 * m as int + 2
+      invariant i <= m && 1 <= n <= 1 + 6 * i && fresh(a) && a.Length <= 6 * m as int + 2 && n as int + (m - i) as int + 1 <= a.Length
       invariant a[..n] == "\"" + Concat(Escapes(s, i as nat))
     {
       var c := s[i];
@@ -185,6 +185,10 @@ module Kit.Jcs {
         n := n + 1;
       } else {
         var e := EscChar(c);
+        assert |e| <= 6;
+        if a.Length < 6 * m as int + 2 {
+          a := Grown(a, n, 6 * |s| + 2);
+        }
         var k: uint32 := 0;
         while k < |e| as uint32
           invariant k as nat <= |e| && a[..n + k] == pre + e[..k]
@@ -202,6 +206,22 @@ module Kit.Jcs {
     a[n] := '"';
     assert a[..n + 1] == a[..n] + "\"" && Escapes(s, m as nat) == seq(|s|, i requires 0 <= i < |s| => EscChar(s[i]));
     return a[..n + 1];
+  }
+
+  /** A fresh array of size holding a's first n characters, copied by a loop (an initializer lambda runs per element
+      with a boxed index on most backends). */
+  method Grown(a: array<char>, n: uint32, size: nat) returns (b: array<char>)
+    requires n as nat <= a.Length <= size
+    ensures fresh(b) && b.Length == size && b[..n] == a[..n]
+  {
+    b := new char[size];
+    var k: uint32 := 0;
+    while k < n
+      invariant k <= n && b[..k] == a[..k]
+    {
+      b[k] := a[k];
+      k := k + 1;
+    }
   }
 
   /** Proof helper for Quote: the escapes of the first i characters of s. */

@@ -104,7 +104,9 @@ module Kit.Utf8Strict {
       }
       assert SeqLen(b, i as nat) == w as nat && CodePoint(b, i as nat) == cp as int;
       ghost var pre := a[..n];
-      a[n] := (cp as int) as char;  // shortcut: the Rust backend emits `cp as char` for a uint32 (invalid Rust); the int form compiles, same value
+      // ASCII stores the byte as a char, a native cast on every backend; the int form is for the rest (the Rust
+      // backend emits `cp as char` for a uint32, invalid Rust, and every backend allocates an integer for the int form).
+      if w == 1 { a[n] := c as char; } else { a[n] := (cp as int) as char; }
       assert a[..n + 1] == pre + [(cp as int) as char];
       i, n := i + w, n + 1;
     }
@@ -131,20 +133,23 @@ module Kit.Utf8Strict {
     if i == |s| then [] else EncodeChar(s[i]) + EncodeFrom(s, i + 1)
   }
 
-  /** The UTF-8 of s; compiled as one pass over a preallocated array of four bytes per character, writing each
-      character's bytes in place, proved equal to EncodeFrom (an input of 2^30 characters or more takes the
-      recursive spec). */
+  /** The UTF-8 of s; compiled as one pass over a preallocated array of one byte per character, grown once to four
+      per character at the first character above ASCII, writing each character's bytes in place, proved equal to
+      EncodeFrom (an input of 2^30 characters or more takes the recursive spec). */
   function Encode(s: string): bytes { EncodeFrom(s, 0) }
   by method {
     if |s| >= 0x4000_0000 { return EncodeFrom(s, 0); }
     var m: uint32 := |s| as uint32;
-    var a := new uint8[4 * |s|];
+    var a := new uint8[|s|];
     var i: uint32, n: uint32 := 0, 0;
     while i < m
-      invariant i <= m && n <= 4 * i && a.Length == 4 * m as int
+      invariant i <= m && n <= 4 * i && fresh(a) && a.Length <= 4 * m as int && n as int + (m - i) as int <= a.Length
       invariant EncodeFrom(s, 0) == a[..n] + EncodeFrom(s, i as nat)
     {
       var cp := s[i] as uint32;
+      if cp >= 0x80 && a.Length < 4 * m as int {
+        a := Grown(a, n, 4 * |s|);
+      }
       ghost var pre := a[..n];
       ghost var e := EncodeChar(s[i]);
       if cp < 0x80 {
@@ -165,6 +170,22 @@ module Kit.Utf8Strict {
     }
     assert a[..n] + EncodeFrom(s, i as nat) == a[..n];
     return a[..n];
+  }
+
+  /** A fresh array of size holding a's first n elements, copied by a loop (an initializer lambda runs per element
+      with a boxed index on most backends). */
+  method Grown(a: array<uint8>, n: uint32, size: nat) returns (b: array<uint8>)
+    requires n as nat <= a.Length <= size
+    ensures fresh(b) && b.Length == size && b[..n] == a[..n]
+  {
+    b := new uint8[size];
+    var k: uint32 := 0;
+    while k < n
+      invariant k <= n && b[..k] == a[..k]
+    {
+      b[k] := a[k];
+      k := k + 1;
+    }
   }
 
   // ---------------------------------------------------------------------------

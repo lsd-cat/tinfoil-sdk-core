@@ -95,11 +95,24 @@ module Kit.Der {
     b[n.contentStart .. n.end]
   }
 
-  /** The big-endian value of b[i .. i + n]. */
+  /** The big-endian value of b[i .. i + n]; compiled as a loop over the octets. */
   function BE(b: bytes, i: nat, n: nat): nat
     requires i + n <= |b|
   {
     if n == 0 then 0 else BE(b, i, n - 1) * 256 + b[i + n - 1] as nat
+  }
+  by method {
+    if |b| >= 0x1_0000_0000 { return if n == 0 then 0 else BE(b, i, n - 1) * 256 + b[i + n - 1] as nat; }
+    var v: nat := 0;
+    var at: uint32, m: uint32 := i as uint32, n as uint32;
+    var k: uint32 := 0;
+    while k < m
+      invariant k <= m && v == BE(b, i, k as nat)
+    {
+      v := v * 256 + b[at + k] as nat;
+      k := k + 1;
+    }
+    return v;
   }
 
   /** Reads the TLV at offset i of b as a Node at depth; fails on a tag number above 30, an indefinite or
@@ -322,9 +335,75 @@ module Kit.Der {
     }
   }
 
-  /** The arcs of OID content; None if empty, above MaxOidBytes, or malformed. */
+  /** The arcs of OID content; None if empty, above MaxOidBytes, or malformed. Compiled as one loop over the
+      octets writing the arcs into an array (the subidentifier loop is ReadSub unrolled), proved equal to ArcsFrom. */
   function DecodeArcs(c: bytes): Option<seq<nat>> {
     if |c| == 0 || |c| > MaxOidBytes then None else ArcsFrom(c, 0, [])
+  }
+  by method {
+    if |c| == 0 || |c| > MaxOidBytes { return None; }
+    var m: uint32 := |c| as uint32;
+    // One arc per subidentifier end (a byte below 0x80), plus one for the split of the first: the array's size.
+    var ends: uint32 := 0;
+    var t: uint32 := 0;
+    while t < m
+      invariant t <= m && ends <= t && ends as nat == Ends(c, t as nat)
+    {
+      if c[t] < 0x80 { ends := ends + 1; }
+      t := t + 1;
+    }
+    var a := new nat[ends as nat + 1](_ => 0);
+    var i: uint32, k: uint32 := 0, 0;
+    assert a[..0] == [];
+    while i < m
+      invariant i <= m && k as nat <= Ends(c, i as nat) + 1 && (i == 0 ==> k == 0) && (i > 0 ==> k >= 2)
+      invariant a.Length == Ends(c, m as nat) + 1 <= |c| + 1 && k as nat <= a.Length
+      invariant ArcsFrom(c, 0, []) == ArcsFrom(c, i as nat, a[..k])
+    {
+      var j: uint32, acc: nat := i, 0;
+      while true
+        invariant i <= j <= m && ReadSub(c, i as nat, 0) == ReadSub(c, j as nat, acc) && Ends(c, j as nat) == Ends(c, i as nat)
+        decreases m - j
+      {
+        if j == m { return None; }
+        var x := c[j];
+        if acc == 0 && x == 0x80 { return None; }
+        acc := acc * 128 + (x % 128) as nat;
+        j := j + 1;
+        if x < 0x80 { break; }
+      }
+      assert ReadSub(c, i as nat, 0) == Some((acc, j as nat)) && Ends(c, j as nat) == Ends(c, i as nat) + 1;
+      EndsMono(c, j as nat, m as nat);
+      ghost var pre := a[..k];
+      if k == 0 {
+        var first: nat := if acc < 40 then 0 else if acc < 80 then 1 else 2;
+        a[0], a[1] := first, acc - 40 * first;
+        k := 2;
+        assert a[..2] == [first, acc - 40 * first];
+      } else {
+        a[k] := acc;
+        k := k + 1;
+        assert a[..k] == pre + [acc];
+      }
+      i := j;
+    }
+    return Some(a[..k]);
+  }
+
+  /** Proof helper for DecodeArcs: the subidentifier ends (bytes below 0x80) among the first i bytes of c. */
+  ghost function Ends(c: bytes, i: nat): nat
+    requires i <= |c|
+  {
+    if i == 0 then 0 else Ends(c, i - 1) + (if c[i - 1] < 0x80 then 1 else 0)
+  }
+
+  /** Proof helper for DecodeArcs. */
+  lemma EndsMono(c: bytes, i: nat, j: nat)
+    requires i <= j <= |c|
+    ensures Ends(c, i) <= Ends(c, j)
+    decreases j - i
+  {
+    if i < j { EndsMono(c, i, j - 1); }
   }
 
   /** The arcs of an OBJECT IDENTIFIER node. */
@@ -393,20 +472,85 @@ module Kit.Der {
     return a[..];
   }
 
-  /** The dotted form of arcs, "1.3.6.1.4.1.57264.1.8"; compiled as a loop over the arcs. */
+  /** The dotted form of arcs, "1.3.6.1.4.1.57264.1.8"; compiled as the digits of every arc, then one array
+      the digits and dots are copied into (a text of 2^32 characters or more takes a concatenation per arc). */
   function OidString(arcs: seq<nat>): string {
     if |arcs| == 0 then "" else OidString(arcs[..|arcs| - 1]) + (if |arcs| == 1 then "" else ".") + NatString(arcs[|arcs| - 1])
   }
   by method {
-    var r := "";
-    for k := 0 to |arcs|
-      invariant r == OidString(arcs[..k])
+    var ds := new string[|arcs|](k requires 0 <= k < |arcs| => NatString(arcs[k]));
+    var total: nat := 0;
+    var k := 0;
+    while k < |arcs|
+      invariant k <= |arcs| && total == |OidString(arcs[..k])|
+      invariant forall t :: 0 <= t < |arcs| ==> ds[t] == NatString(arcs[t])
     {
-      r := r + (if k == 0 then "" else ".") + NatString(arcs[k]);
       assert arcs[..k + 1][..k] == arcs[..k];
+      total := total + (if k == 0 then 0 else 1) + |ds[k]|;
+      k := k + 1;
     }
     assert arcs[..|arcs|] == arcs;
-    return r;
+    if total >= 0x1_0000_0000 {
+      var r := "";
+      for t := 0 to |arcs|
+        invariant r == OidString(arcs[..t])
+        invariant forall u :: 0 <= u < |arcs| ==> ds[u] == NatString(arcs[u])
+      {
+        r := r + (if t == 0 then "" else ".") + ds[t];
+        assert arcs[..t + 1][..t] == arcs[..t];
+      }
+      return r;
+    }
+    var a := new char[total];
+    var pos: uint32 := 0;
+    k := 0;
+    while k < |arcs|
+      invariant k <= |arcs| && a.Length == |OidString(arcs)| && pos as nat <= a.Length
+      invariant forall t :: 0 <= t < |arcs| ==> ds[t] == NatString(arcs[t])
+      invariant pos as nat == |OidString(arcs[..k])| && a[..pos] == OidString(arcs[..k])
+    {
+      OidPrefixLen(arcs, k + 1);
+      assert arcs[..k + 1][..k] == arcs[..k];
+      ghost var sep := if k == 0 then "" else ".";
+      var d := ds[k];
+      assert OidString(arcs[..k + 1]) == OidString(arcs[..k]) + sep + d;
+      assert pos as nat + |sep| + |d| <= a.Length;
+      if k > 0 {
+        ghost var before := a[..pos];
+        a[pos] := '.';
+        assert a[..pos + 1] == before + ['.'];
+        pos := pos + 1;
+      }
+      assert a[..pos] == OidString(arcs[..k]) + sep;
+      var n: uint32 := |d| as uint32;
+      var j: uint32 := 0;
+      while j < n
+        invariant j <= n && pos as nat + n as nat <= a.Length && a[..pos + j] == OidString(arcs[..k]) + sep + d[..j]
+        invariant forall t :: 0 <= t < |arcs| ==> ds[t] == NatString(arcs[t])
+      {
+        a[pos + j] := d[j];
+        assert d[..j + 1] == d[..j] + [d[j]];
+        j := j + 1;
+      }
+      assert d[..n] == d;
+      pos, k := pos + n, k + 1;
+    }
+    assert a[..] == a[..pos];
+    return a[..];
+  }
+
+  /** Proof helper for OidString: the text of a prefix of the arcs is no longer than the whole. */
+  lemma OidPrefixLen(arcs: seq<nat>, k: nat)
+    requires k <= |arcs|
+    ensures |OidString(arcs[..k])| <= |OidString(arcs)|
+    decreases |arcs| - k
+  {
+    if k < |arcs| {
+      assert arcs[..|arcs| - 1][..k] == arcs[..k];
+      OidPrefixLen(arcs[..|arcs| - 1], k);
+    } else {
+      assert arcs[..k] == arcs;
+    }
   }
 
   /** The content as a string when every byte is ASCII, else None; compiled as one loop over a preallocated
