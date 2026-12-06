@@ -225,9 +225,13 @@ module VerifierRules {
     ensures ProvenancePassed(c, doc, policy, trust, now, p) ==> (doc.config <==> policy.pin.project) && (p.Release? ==> !doc.config) && (p.ConfigProv? ==> doc.config)
   {}
 
-  /** 3.6.3 "Pinned registers: an expected measurement for one platform ... each a register" */
+  /** 3.6.3 "Pinned registers: an expected measurement for one platform with any subset of registers set: { launch? } for SEV-SNP or { mrtd?, rtmr0?, rtmr1?, rtmr2?, rtmr3? } for TDX, each a register. Malformed pins are INVALID_INPUT" */
   lemma Ver_3_6_3_PinnedRegisters(nonce: Option<bytes>, policy: Policy, trust: Trust)
     ensures CheckInputs(nonce, policy, trust).Ok? && policy.pinnedLaunch.Some? ==> |policy.pinnedLaunch.value| == 48
+    ensures CheckInputs(nonce, policy, trust).Ok? ==> |policy.pinnedTdx| == 5 && forall i :: 0 <= i < 5 && policy.pinnedTdx[i].Some? ==> |policy.pinnedTdx[i].value| == 48
+    ensures CheckInputs(nonce, policy, trust).Ok? ==> !(policy.pinnedLaunch.Some? && AnyPin(policy.pinnedTdx))
+    ensures (policy.pinnedLaunch.Some? && |policy.pinnedLaunch.value| != 48) || |policy.pinnedTdx| != 5 || (policy.pinnedLaunch.Some? && AnyPin(policy.pinnedTdx))
+            ==> CheckInputs(nonce, policy, trust).Err? && CheckInputs(nonce, policy, trust).fault.code == InvalidInput
   {}
 
   /** 3.6.4 "0 or absent selects 7 days (604800 s). Future skew is fixed at 5 minutes (300 s)" */
@@ -319,6 +323,8 @@ module VerifierRules {
               && OnlyMembers(ms, PolicyMembers) && PinMembers(ms) && p.pin.project == Has(ms, "project") && ParsePinOf(PinText(ms), Has(ms, "project")) == Ok(p.pin)
               && p.maxAge == (if Has(ms, "max_age") then OptIntIn(ms, "max_age", 0, MaxInt64, InvalidInput).value.value else 0)
               && (p.pinnedLaunch.Some? <==> Has(ms, "pinned_launch"))
+              && |p.pinnedTdx| == 5 && (forall i :: 0 <= i < 5 ==> (p.pinnedTdx[i].Some? <==> Has(ms, TdxPinMembers[i])))
+              && (p.pinnedLaunch.Some? && AnyPin(p.pinnedTdx) ==> CheckInputs(None, p, Trust([], [], [], DefaultKeys, DefaultKeys, DefaultKeys)).Err?)
               && |Arr(ms, "registry_ids", InvalidInput).value| == |p.registryIds| && forall i :: 0 <= i < |p.registryIds| ==> Arr(ms, "registry_ids", InvalidInput).value[i] == JString(p.registryIds[i])
     ensures forall ms, allowed, what :: Closed(ms, allowed, what, InvalidInput).Err? ==> !OnlyMembers(ms, allowed) && Closed(ms, allowed, what, InvalidInput).fault.message == what + ": unknown member " + Sigstore.Unknown(ms, allowed)
   {}
@@ -1335,14 +1341,14 @@ module VerifierRules {
   // 5.5 Policy assembly and validation
 
   /** 5.5.2.1 "The platform identity MUST be a key of the artifact's machines" */
-  lemma Ver_5_5_2_1_MachineLookup(e: Endorsements, q: Quote, code: CodeValues, pinned: Option<bytes>, rd: bytes)
-    ensures AssembleSev(e, q, code, pinned, rd).Ok? ==> Assoc(e.machines, Identity(q)).Some?
-    ensures Assoc(e.machines, Identity(q)).None? ==> AssembleSev(e, q, code, pinned, rd).Err? && AssembleSev(e, q, code, pinned, rd).fault.code == PolicyNotEndorsed
+  lemma Ver_5_5_2_1_MachineLookup(e: Endorsements, q: Quote, code: CodeValues, pinned: Option<bytes>, pinnedTdx: seq<Option<bytes>>, rd: bytes)
+    ensures AssembleSev(e, q, code, pinned, pinnedTdx, rd).Ok? ==> Assoc(e.machines, Identity(q)).Some?
+    ensures Assoc(e.machines, Identity(q)).None? ==> AssembleSev(e, q, code, pinned, pinnedTdx, rd).Err? && AssembleSev(e, q, code, pinned, pinnedTdx, rd).fault.code == PolicyNotEndorsed
   {}
 
   /** 5.5.2.2 "The named policy's platform MUST equal the quote's platform. The policy is that entry's sev_snp or tdx block" */
-  lemma Ver_5_5_2_2_PlatformMatches(e: Endorsements, q: Quote, code: CodeValues, pinned: Option<bytes>, rd: bytes)
-    ensures AssembleSev(e, q, code, pinned, rd).Ok? ==> Assoc(e.policies, Assoc(e.machines, Identity(q)).value) == Some(SevBlock(AssembleSev(e, q, code, pinned, rd).value.sev))
+  lemma Ver_5_5_2_2_PlatformMatches(e: Endorsements, q: Quote, code: CodeValues, pinned: Option<bytes>, pinnedTdx: seq<Option<bytes>>, rd: bytes)
+    ensures AssembleSev(e, q, code, pinned, pinnedTdx, rd).Ok? ==> Assoc(e.policies, Assoc(e.machines, Identity(q)).value) == Some(SevBlock(AssembleSev(e, q, code, pinned, pinnedTdx, rd).value.sev))
   {}
 
   /** 5.5.3 "For a Genoa quote the policy MUST have no fmc_spl in either TCB and iommu_write_safe false; for a Turin quote both fmc_spl MUST be present and iommu_write_safe MUST be true; in both TCBs every level other than ucode_spl MUST be at most 127" */
@@ -1354,30 +1360,42 @@ module VerifierRules {
   {}
 
   /** 5.5.5 "Code measurement. Release profile: 5.2.11 (SEV-SNP: launch) ... Each register string decodes to 48 bytes" */
-  lemma Ver_5_5_5_CodeMeasurement(e: Endorsements, q: Quote, code: CodeValues, pinned: Option<bytes>, rd: bytes, st: Statement)
-    ensures AssembleSev(e, q, code, pinned, rd).Ok? ==> AssembleSev(e, q, code, pinned, rd).value.launch == code.launch
+  lemma Ver_5_5_5_CodeMeasurement(e: Endorsements, q: Quote, code: CodeValues, pinned: Option<bytes>, pinnedTdx: seq<Option<bytes>>, rd: bytes, st: Statement)
+    ensures AssembleSev(e, q, code, pinned, pinnedTdx, rd).Ok? ==> AssembleSev(e, q, code, pinned, pinnedTdx, rd).value.launch == code.launch
     ensures ParseCodePredicate(st).Ok? ==> |ParseCodePredicate(st).value.launch| == 48
   {}
 
-  /** 5.5.6 "When pinned registers are given ... when the code measurement fixes it the two MUST be equal" */
-  lemma Ver_5_5_6_Pins(e: Endorsements, q: Quote, code: CodeValues, pinned: Option<bytes>, rd: bytes)
-    ensures AssembleSev(e, q, code, pinned, rd).Ok? && pinned.Some? ==> pinned.value == code.launch
+  /** 5.5.6 "When pinned registers are given their platform MUST equal the quote's (POLICY_PIN_CONFLICT); for each pinned register: when the code measurement fixes it the two MUST be equal (POLICY_PIN_CONFLICT)" */
+  lemma Ver_5_5_6_Pins(e: Endorsements, q: Quote, code: CodeValues, pinned: Option<bytes>, pinnedTdx: seq<Option<bytes>>, rd: bytes)
+    ensures AssembleSev(e, q, code, pinned, pinnedTdx, rd).Ok? && pinned.Some? ==> pinned.value == code.launch
+    ensures AssembleSev(e, q, code, pinned, pinnedTdx, rd).Ok? ==> !AnyPin(pinnedTdx)
+    ensures SevPolicyOf(e, q).Ok? && AnyPin(pinnedTdx) ==> AssembleSev(e, q, code, pinned, pinnedTdx, rd).Err? && AssembleSev(e, q, code, pinned, pinnedTdx, rd).fault.code == PolicyPinConflict
+    ensures SevPolicyOf(e, q).Ok? && !AnyPin(pinnedTdx) && pinned.Some? && pinned.value != code.launch ==> AssembleSev(e, q, code, pinned, pinnedTdx, rd).Err? && AssembleSev(e, q, code, pinned, pinnedTdx, rd).fault.code == PolicyPinConflict
+  {}
+
+  /** 5.5.6 (config profile) "when the code measurement fixes it the two MUST be equal": the runtime fixes every register */
+  lemma Ver_5_5_6_ConfigPins(e: Endorsements, q: Quote, launch: bytes, digest: bytes, pinned: Option<bytes>, pinnedTdx: seq<Option<bytes>>, rd: bytes, t: TdxAuth, regs: seq<bytes>)
+    requires |regs| == 5
+    ensures AssembleSevConfig(e, q, launch, digest, pinned, pinnedTdx, rd).Ok? ==> (pinned.Some? ==> pinned.value == launch) && !AnyPin(pinnedTdx)
+    ensures AssembleTdxConfig(e, t, regs, digest, pinned, pinnedTdx, rd).Ok? ==> pinned.None? && forall i :: 0 <= i < 5 ==> PinAgrees(pinnedTdx, i, regs[i])
+    ensures TdxPolicyOf(e, t, pinned).Ok? && !(forall i :: 0 <= i < 5 ==> PinAgrees(pinnedTdx, i, regs[i]))
+            ==> AssembleTdxConfig(e, t, regs, digest, pinned, pinnedTdx, rd).Err? && AssembleTdxConfig(e, t, regs, digest, pinned, pinnedTdx, rd).fault.code == PolicyPinConflict
   {}
 
   /** 5.5.8 "Release profile: the SEV-SNP expected HOST_DATA is the policy's host_data" */
-  lemma Ver_5_5_8_HostData(e: Endorsements, q: Quote, code: CodeValues, pinned: Option<bytes>, rd: bytes)
-    ensures AssembleSev(e, q, code, pinned, rd).Ok? ==> AssembleSev(e, q, code, pinned, rd).value.hostData == AssembleSev(e, q, code, pinned, rd).value.sev.hostData
+  lemma Ver_5_5_8_HostData(e: Endorsements, q: Quote, code: CodeValues, pinned: Option<bytes>, pinnedTdx: seq<Option<bytes>>, rd: bytes)
+    ensures AssembleSev(e, q, code, pinned, pinnedTdx, rd).Ok? ==> AssembleSev(e, q, code, pinned, pinnedTdx, rd).value.hostData == AssembleSev(e, q, code, pinned, pinnedTdx, rd).value.sev.hostData
   {}
 
   /** 5.5.9 "Every register of the platform (SEV-SNP: launch) MUST now be fixed; the result is the expected measurement" */
-  lemma Ver_5_5_9_Completeness(e: Endorsements, q: Quote, code: CodeValues, pinned: Option<bytes>, rd: bytes)
+  lemma Ver_5_5_9_Completeness(e: Endorsements, q: Quote, code: CodeValues, pinned: Option<bytes>, pinnedTdx: seq<Option<bytes>>, rd: bytes)
     requires |code.launch| == 48
-    ensures AssembleSev(e, q, code, pinned, rd).Ok? ==> |AssembleSev(e, q, code, pinned, rd).value.launch| == 48
+    ensures AssembleSev(e, q, code, pinned, pinnedTdx, rd).Ok? ==> |AssembleSev(e, q, code, pinned, pinnedTdx, rd).value.launch| == 48
   {}
 
   /** 5.5.10 "The expected REPORT_DATA is 5.1.5. Assembly uses the quote authenticated from this document's own cpu_evidence" */
-  lemma Ver_5_5_10_ExpectedReportData(e: Endorsements, q: Quote, code: CodeValues, pinned: Option<bytes>, rd: bytes)
-    ensures AssembleSev(e, q, code, pinned, rd).Ok? ==> AssembleSev(e, q, code, pinned, rd).value.reportData == rd
+  lemma Ver_5_5_10_ExpectedReportData(e: Endorsements, q: Quote, code: CodeValues, pinned: Option<bytes>, pinnedTdx: seq<Option<bytes>>, rd: bytes)
+    ensures AssembleSev(e, q, code, pinned, pinnedTdx, rd).Ok? ==> AssembleSev(e, q, code, pinned, pinnedTdx, rd).value.reportData == rd
   {}
 
   /** 5.5.12 "GUEST_SVN MUST be >= minimum_guest_svn" */
@@ -1454,63 +1472,69 @@ module VerifierRules {
   {}
 
   /** 5.5.2.1 (TDX) "The platform identity (5.4.9) MUST be a key of the artifact's machines" */
-  lemma Ver_5_5_2_1_TdxMachineLookup(e: Endorsements, t: TdxAuth, code: CodeValues, pinned: Option<bytes>, rd: bytes)
-    ensures AssembleTdx(e, t, code, pinned, rd).Ok? ==> Assoc(e.machines, t.identity).Some?
-    ensures Assoc(e.machines, t.identity).None? ==> AssembleTdx(e, t, code, pinned, rd).Err? && AssembleTdx(e, t, code, pinned, rd).fault.code == PolicyNotEndorsed
+  lemma Ver_5_5_2_1_TdxMachineLookup(e: Endorsements, t: TdxAuth, code: CodeValues, pinned: Option<bytes>, pinnedTdx: seq<Option<bytes>>, rd: bytes)
+    ensures AssembleTdx(e, t, code, pinned, pinnedTdx, rd).Ok? ==> Assoc(e.machines, t.identity).Some?
+    ensures Assoc(e.machines, t.identity).None? ==> AssembleTdx(e, t, code, pinned, pinnedTdx, rd).Err? && AssembleTdx(e, t, code, pinned, pinnedTdx, rd).fault.code == PolicyNotEndorsed
   {}
 
   /** 5.5.2.2 (TDX) "The named policy's platform MUST equal the quote's platform. The policy is that entry's tdx block" */
-  lemma Ver_5_5_2_2_TdxPlatformMatches(e: Endorsements, t: TdxAuth, code: CodeValues, pinned: Option<bytes>, rd: bytes)
-    ensures AssembleTdx(e, t, code, pinned, rd).Ok? ==> Assoc(e.policies, Assoc(e.machines, t.identity).value) == Some(TdxBlock(AssembleTdx(e, t, code, pinned, rd).value.tdx))
+  lemma Ver_5_5_2_2_TdxPlatformMatches(e: Endorsements, t: TdxAuth, code: CodeValues, pinned: Option<bytes>, pinnedTdx: seq<Option<bytes>>, rd: bytes)
+    ensures AssembleTdx(e, t, code, pinned, pinnedTdx, rd).Ok? ==> Assoc(e.policies, Assoc(e.machines, t.identity).value) == Some(TdxBlock(AssembleTdx(e, t, code, pinned, pinnedTdx, rd).value.tdx))
   {}
 
   /** 5.5.5 (TDX) "Release profile: 5.2.11 (TDX: rtmr1, rtmr2)" */
-  lemma Ver_5_5_5_TdxCodeMeasurement(e: Endorsements, t: TdxAuth, code: CodeValues, pinned: Option<bytes>, rd: bytes)
-    ensures AssembleTdx(e, t, code, pinned, rd).Ok? ==> AssembleTdx(e, t, code, pinned, rd).value.registers[2] == code.rtmr1 && AssembleTdx(e, t, code, pinned, rd).value.registers[3] == code.rtmr2
+  lemma Ver_5_5_5_TdxCodeMeasurement(e: Endorsements, t: TdxAuth, code: CodeValues, pinned: Option<bytes>, pinnedTdx: seq<Option<bytes>>, rd: bytes)
+    ensures AssembleTdx(e, t, code, pinned, pinnedTdx, rd).Ok? ==> AssembleTdx(e, t, code, pinned, pinnedTdx, rd).value.registers[2] == code.rtmr1 && AssembleTdx(e, t, code, pinned, pinnedTdx, rd).value.registers[3] == code.rtmr2
   {}
 
-  /** 5.5.6 (TDX) "When pinned registers are given their platform MUST equal the quote's" (only an SEV-SNP launch pin exists, so any pin conflicts with a TDX quote) */
-  lemma Ver_5_5_6_TdxPins(e: Endorsements, t: TdxAuth, code: CodeValues, pinned: Option<bytes>, rd: bytes)
-    ensures AssembleTdx(e, t, code, pinned, rd).Ok? ==> pinned.None?
+  /** 5.5.6 (TDX) "their platform MUST equal the quote's (POLICY_PIN_CONFLICT); for each pinned register: when the code measurement fixes it the two MUST be equal (POLICY_PIN_CONFLICT), otherwise the pin fixes it" */
+  lemma Ver_5_5_6_TdxPins(e: Endorsements, t: TdxAuth, code: CodeValues, pinned: Option<bytes>, pinnedTdx: seq<Option<bytes>>, rd: bytes)
+    ensures AssembleTdx(e, t, code, pinned, pinnedTdx, rd).Ok? ==> pinned.None? && PinAgrees(pinnedTdx, 2, code.rtmr1) && PinAgrees(pinnedTdx, 3, code.rtmr2)
+    ensures AssembleTdx(e, t, code, pinned, pinnedTdx, rd).Ok? ==> var r := AssembleTdx(e, t, code, pinned, pinnedTdx, rd).value.registers;
+                                                                     r[0] == Pinned(pinnedTdx, 0, t.quote.body.mrTd) && r[1] == Pinned(pinnedTdx, 1, t.quote.body.rtmrs[0]) && r[4] == Pinned(pinnedTdx, 4, Zeros(48))
+    ensures TdxPolicyOf(e, t, pinned).Ok? && !(PinAgrees(pinnedTdx, 2, code.rtmr1) && PinAgrees(pinnedTdx, 3, code.rtmr2))
+            ==> AssembleTdx(e, t, code, pinned, pinnedTdx, rd).Err? && AssembleTdx(e, t, code, pinned, pinnedTdx, rd).fault.code == PolicyPinConflict
   {}
 
   /** 5.5.7 "a measurement m is a candidate when m.shape satisfies shape ... There MUST be at least one candidate. The resolved measurement is the first candidate with m.mrtd == mrtd and m.rtmr0 == rtmr0; none is POLICY_UNRESOLVED. Then MRTD = m.mrtd and RTMR0 = m.rtmr0 ... and RTMR3 = zeros(48)" */
-  lemma Ver_5_5_7_PlatformRegisters(p: TdxPolicy, ms: seq<(string, Measurement)>, shape: Shape, mrtd: bytes, rtmr0: bytes, e: Endorsements, t: TdxAuth, code: CodeValues, pinned: Option<bytes>, rd: bytes, m: MShape)
+  lemma Ver_5_5_7_PlatformRegisters(p: TdxPolicy, ms: seq<(string, Measurement)>, shape: Shape, mrtd: bytes, rtmr0: bytes, e: Endorsements, t: TdxAuth, code: CodeValues, pinned: Option<bytes>, pinnedTdx: seq<Option<bytes>>, rd: bytes, m: MShape)
     ensures ShapeMatches(m, shape) <==> m.cpus == shape.cpus && m.memoryMb == shape.memoryMb && m.disks == shape.disks && (m.gpus.Some? ==> m.gpus.value == shape.gpus)
     ensures ResolvePlatform(p, ms, shape, mrtd, rtmr0).Ok? ==> ResolvePlatform(p, ms, shape, mrtd, rtmr0).value in Candidates(Named(p.platformMeasurements, ms), shape)
                                                                && ResolvePlatform(p, ms, shape, mrtd, rtmr0).value.mrtd == mrtd && ResolvePlatform(p, ms, shape, mrtd, rtmr0).value.rtmr0 == rtmr0
     ensures |Candidates(Named(p.platformMeasurements, ms), shape)| == 0 ==> ResolvePlatform(p, ms, shape, mrtd, rtmr0).Err? && ResolvePlatform(p, ms, shape, mrtd, rtmr0).fault.code == PolicyUnresolved
-    ensures AssembleTdx(e, t, code, pinned, rd).Ok? ==> var r := AssembleTdx(e, t, code, pinned, rd).value.registers; r[0] == t.quote.body.mrTd && r[1] == t.quote.body.rtmrs[0] && r[4] == Zeros(48)
+    ensures AssembleTdx(e, t, code, pinned, pinnedTdx, rd).Ok? ==> var r := AssembleTdx(e, t, code, pinned, pinnedTdx, rd).value.registers;
+                                                                     r[0] == Pinned(pinnedTdx, 0, t.quote.body.mrTd) && r[1] == Pinned(pinnedTdx, 1, t.quote.body.rtmrs[0]) && r[4] == Pinned(pinnedTdx, 4, Zeros(48))
+    ensures !AnyPin(pinnedTdx) && AssembleTdx(e, t, code, pinned, pinnedTdx, rd).Ok? ==> var r := AssembleTdx(e, t, code, pinned, pinnedTdx, rd).value.registers; r[0] == t.quote.body.mrTd && r[1] == t.quote.body.rtmrs[0] && r[4] == Zeros(48)
   {}
 
   /** 5.5.8 (TDX) "Release profile: the TDX expected MRCONFIGID is zeros(48)" */
-  lemma Ver_5_5_8_TdxMrConfigId(e: Endorsements, t: TdxAuth, code: CodeValues, pinned: Option<bytes>, rd: bytes)
-    ensures AssembleTdx(e, t, code, pinned, rd).Ok? ==> AssembleTdx(e, t, code, pinned, rd).value.mrConfigId == Zeros(48)
+  lemma Ver_5_5_8_TdxMrConfigId(e: Endorsements, t: TdxAuth, code: CodeValues, pinned: Option<bytes>, pinnedTdx: seq<Option<bytes>>, rd: bytes)
+    ensures AssembleTdx(e, t, code, pinned, pinnedTdx, rd).Ok? ==> AssembleTdx(e, t, code, pinned, pinnedTdx, rd).value.mrConfigId == Zeros(48)
   {}
 
   /** 5.5.5 "Config profile: SEV-SNP launch = snp_launch.measurement; TDX all five registers of tdx_launch (5.2.30)" */
-  lemma Ver_5_5_5_ConfigCodeMeasurement(e: Endorsements, q: Quote, launch: bytes, digest: bytes, pinned: Option<bytes>, rd: bytes, t: TdxAuth, regs: seq<bytes>, p: Prov)
+  lemma Ver_5_5_5_ConfigCodeMeasurement(e: Endorsements, q: Quote, launch: bytes, digest: bytes, pinned: Option<bytes>, pinnedTdx: seq<Option<bytes>>, rd: bytes, t: TdxAuth, regs: seq<bytes>, p: Prov)
     requires |regs| == 5
-    ensures AssembleSevConfig(e, q, launch, digest, pinned, rd).Ok? ==> AssembleSevConfig(e, q, launch, digest, pinned, rd).value.launch == launch
-    ensures AssembleTdxConfig(e, t, regs, digest, pinned, rd).Ok? ==> AssembleTdxConfig(e, t, regs, digest, pinned, rd).value.registers == regs
+    ensures AssembleSevConfig(e, q, launch, digest, pinned, pinnedTdx, rd).Ok? ==> AssembleSevConfig(e, q, launch, digest, pinned, pinnedTdx, rd).value.launch == launch
+    ensures AssembleTdxConfig(e, t, regs, digest, pinned, pinnedTdx, rd).Ok? ==> AssembleTdxConfig(e, t, regs, digest, pinned, pinnedTdx, rd).value.registers == regs
     ensures p.ConfigProv? ==> CodeRegsSev(p) == [p.runtime.launch] && CodeRegsTdx(p) == p.runtime.tdx
   {}
 
   /** 5.5.8 "Config profile: the SEV-SNP expected HOST_DATA is the config digest (5.2.36) and the TDX expected MRCONFIGID is the config digest followed by zeros(16)" */
-  lemma Ver_5_5_8_ConfigHostDataAndMrConfigId(e: Endorsements, q: Quote, launch: bytes, digest: bytes, pinned: Option<bytes>, rd: bytes, t: TdxAuth, regs: seq<bytes>)
+  lemma Ver_5_5_8_ConfigHostDataAndMrConfigId(e: Endorsements, q: Quote, launch: bytes, digest: bytes, pinned: Option<bytes>, pinnedTdx: seq<Option<bytes>>, rd: bytes, t: TdxAuth, regs: seq<bytes>)
     requires |regs| == 5
-    ensures AssembleSevConfig(e, q, launch, digest, pinned, rd).Ok? ==> AssembleSevConfig(e, q, launch, digest, pinned, rd).value.hostData == digest
-    ensures AssembleTdxConfig(e, t, regs, digest, pinned, rd).Ok? ==> AssembleTdxConfig(e, t, regs, digest, pinned, rd).value.mrConfigId == digest + Zeros(16)
+    ensures AssembleSevConfig(e, q, launch, digest, pinned, pinnedTdx, rd).Ok? ==> AssembleSevConfig(e, q, launch, digest, pinned, pinnedTdx, rd).value.hostData == digest
+    ensures AssembleTdxConfig(e, t, regs, digest, pinned, pinnedTdx, rd).Ok? ==> AssembleTdxConfig(e, t, regs, digest, pinned, pinnedTdx, rd).value.mrConfigId == digest + Zeros(16)
   {}
 
   /** 5.5.9 (TDX) "Every register of the platform (TDX: MRTD, RTMR0, RTMR1, RTMR2, RTMR3) MUST now be fixed" */
-  lemma Ver_5_5_9_TdxCompleteness(e: Endorsements, t: TdxAuth, code: CodeValues, pinned: Option<bytes>, rd: bytes)
-    ensures AssembleTdx(e, t, code, pinned, rd).Ok? ==> |AssembleTdx(e, t, code, pinned, rd).value.registers| == 5
+  lemma Ver_5_5_9_TdxCompleteness(e: Endorsements, t: TdxAuth, code: CodeValues, pinned: Option<bytes>, pinnedTdx: seq<Option<bytes>>, rd: bytes)
+    ensures AssembleTdx(e, t, code, pinned, pinnedTdx, rd).Ok? ==> |AssembleTdx(e, t, code, pinned, pinnedTdx, rd).value.registers| == 5
   {}
 
   /** 5.5.10 (TDX) "The expected REPORT_DATA is 5.1.5" */
-  lemma Ver_5_5_10_TdxExpectedReportData(e: Endorsements, t: TdxAuth, code: CodeValues, pinned: Option<bytes>, rd: bytes)
-    ensures AssembleTdx(e, t, code, pinned, rd).Ok? ==> AssembleTdx(e, t, code, pinned, rd).value.reportData == rd
+  lemma Ver_5_5_10_TdxExpectedReportData(e: Endorsements, t: TdxAuth, code: CodeValues, pinned: Option<bytes>, pinnedTdx: seq<Option<bytes>>, rd: bytes)
+    ensures AssembleTdx(e, t, code, pinned, pinnedTdx, rd).Ok? ==> AssembleTdx(e, t, code, pinned, pinnedTdx, rd).value.reportData == rd
   {}
 
   /** 5.5.25 "The rules 5.5.27 to 5.5.32 apply to a TDX quote, in this order" */
@@ -1625,8 +1649,21 @@ module VerifierRules {
   /** 5.8.3 "release profile: the code artifact { repo, tag, commit, subjectName, digest }; config profile: the config { name, digest, endorsement reference, signing key hint, registry id, approval time } and the runtime artifact" */
   lemma Ver_5_8_3_Identities(c: Crypto, document: bytes, nonce: bytes, trust: Trust, policy: Policy, now: int, out: Outcome)
     ensures Proves(c, document, nonce, trust, policy, now, out) ==> exists prov :: ProvenancePassed(c, ParseDocument(document).value, policy, trust, now, prov) && out.code == ArtifactOf(prov) && out.config == ConfigOf(prov)
+                                                                                   && out.platformArtifact == prov.platform.artifact
     ensures Proves(c, document, nonce, trust, policy, now, out) && !policy.pin.project ==> out.code.repo == policy.pin.repo && out.config.None?
     ensures Proves(c, document, nonce, trust, policy, now, out) && policy.pin.project ==> out.code.repo == CvmimageRepo && out.config.Some?
+  {}
+
+  /** 5.8.5 "the partial facts: what each layer before the failing one established, each fact present once its layer passed and absent otherwise ... Every partial fact equals what its layer returned" */
+  lemma Ver_5_8_5_PartialFacts(c: Crypto, document: bytes, nonce: bytes, trust: Trust, policy: Policy, now: int, p: Partial)
+    ensures PartialSound(c, document, nonce, trust, policy, now, NoFacts)
+    ensures PartialSound(c, document, nonce, trust, policy, now, p) && p.cpuFormat.Some? ==> p.cpuFormat.value == ParseDocument(document).value.cpuFormat
+    ensures PartialSound(c, document, nonce, trust, policy, now, p) && p.tlsKey.Some? ==> TlsKey(ParseDocument(document).value.items) == p.tlsKey
+    ensures PartialSound(c, document, nonce, trust, policy, now, p) && p.hpkeKeyFp.Some? ==> p.hpkeKeyFp.value == c.Sha256Of(HpkeKey(ParseDocument(document).value.items).value)
+    ensures PartialSound(c, document, nonce, trust, policy, now, p) && p.code.Some? ==> exists prov :: ProvenancePassed(c, ParseDocument(document).value, policy, trust, now, prov) && p.code.value == ArtifactOf(prov)
+                                                                                           && p.config == ConfigOf(prov) && p.platformArtifact == Some(prov.platform.artifact) && p.codeMeasurement == Some(CodeRegsOf(ParseDocument(document).value, prov))
+    ensures PartialSound(c, document, nonce, trust, policy, now, p) && p.enclaveMeasurement.Some? ==> (exists q :: SevProven(c, ParseDocument(document).value, trust, now, q) && p.enclaveMeasurement.value == [q.report.measurement])
+                                                                                                        || (exists t :: TdxProven(c, ParseDocument(document).value, trust, now, t) && p.enclaveMeasurement.value == Registers(t.quote))
   {}
 
   // ---------------------------------------------------------------------------

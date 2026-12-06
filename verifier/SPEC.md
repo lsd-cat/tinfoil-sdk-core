@@ -145,7 +145,8 @@ at which a document is rejected (5.0.3). Every error code of section 6
 belongs to exactly one layer.
 
 2.1.21 *Channel keys*: the TLS key fingerprint and the HPKE public key of
-5.6; they exist only in a successful result (5.8.1).
+5.6; they exist only in a successful result (5.8.1). A rejection carries at
+most their fingerprints, unverified (5.8.5).
 
 2.1.22 *VCEK TCB*: the TCB_VERSION composed from the VCEK's extension levels
 (5.3.12); *VCEK HWID*: the VCEK's hardware id extension bytes.
@@ -389,7 +390,8 @@ a policy failure is a usage error and no layer is reported.
 
 3.7.1 The caller supplies the verification time `now`, an instant. The
 verifier reads no clock. A port's convenience entry point MAY sample the
-system clock once and pass it as `now`.
+system clock once and pass it as `now`. Instants are whole seconds since the
+Unix epoch; a caller with a finer clock rounds down.
 
 3.7.2 `now` is the instant every certificate validity period, CRL window,
 collateral window and freshness window of 4.6 is judged at. The Sigstore core
@@ -469,11 +471,14 @@ empty block or an unterminated block is a violation of that rule.
 (`VerifyJson`) read under 3.1: `repo` or `project` (exactly one; the pin
 text of 3.6.1, its kind by the member); `tag` and `digest` (optional,
 appended to the pin text as `@tag` and `@sha256:digest`); `max_age` (3.6.4,
-optional, a non-negative integer); `pinned_launch` (3.6.3, optional, the
-register as hex); `registry_ids` (3.6.5, optional, a list of strings). A
-member outside this list, a required member missing, or a member of another
-type is `INVALID_INPUT` with the member named, so a misspelt member never
-drops a pin.
+optional, a non-negative integer); `pinned_launch` (3.6.3, the SEV-SNP
+register) and `pinned_mrtd`, `pinned_rtmr0`, `pinned_rtmr1`, `pinned_rtmr2`,
+`pinned_rtmr3` (3.6.3, the TDX registers), each optional, hex;
+`registry_ids` (3.6.5, optional, a list of strings). `pinned_launch` with a
+TDX register is `INVALID_INPUT` (3.6.3 pins one platform). A member outside
+this list, a required member missing, or a member of another type is
+`INVALID_INPUT` with the member named, so a misspelt member never drops a
+pin.
 
 3.9.2 The trust material MAY likewise be one JSON object, the `trust` member
 of `conformance/schema/verifier-fixture.schema.json` with every anchor
@@ -489,10 +494,17 @@ of 3.9.1 applies to every member.
 `platform`; `enclave_measurement`, `expected_measurement` and
 `code_measurement`, lists of registers as lowercase hex (an unfixed one
 empty); `items`, the `crypto_material` items as `{ id, format, data }`;
-`tls_key` and `hpke_key`, hex; `expiry` and `now`, seconds; `code`,
-`{ repo, tag, commit, subject_name, digest }`; `config`,
+`tls_key` and `hpke_key`, hex; `expiry` and `now`, seconds; `code` and
+`platform_artifact`, each `{ repo, tag, commit, subject_name, digest }`;
+`config`,
 `{ name, digest, endorsement_ref, signing_key_hint, registry_id, approval_time }`
 or `null`; `containers`, hex digests.
+
+3.9.4 The partial facts of a rejection (5.8.5) MAY be rendered as one JSON
+object (`PartialJson`): `cpu_format`; `code`, `config` and
+`platform_artifact` as in 3.9.3; `code_measurement`, `enclave_measurement`
+and `expected_measurement`, lists of registers as lowercase hex; `tls_key`
+and `hpke_key_fp`, hex; each member `null` while its layer has not passed.
 
 ## 4. Trusted material and windows
 
@@ -1712,10 +1724,27 @@ at or after it and verify again.
 (5.2.5); config profile: the config `{ name, digest, endorsement reference, signing key hint, registry id, approval time }`
 and the runtime artifact. The release profile's *code digest* and *code tag*
 are the code artifact's; the config profile's are the runtime artifact's.
+Both profiles: the *platform artifact*, the authenticated artifact of the
+platform bundle (5.2.12.3 or 5.2.33), in the same shape as the code
+artifact.
 
 5.8.4 Nothing in a result is derived from the document's unverified members:
 `repo` and `tag` hints of collateral entries, `challenge` values and
 `device_evidence` items are never reported as facts.
+
+5.8.5 On rejection the result is the code, the layer and the detail (5.0.3)
+with the *partial facts*: what each layer before the failing one
+established, each fact present once its layer passed and absent otherwise.
+After the envelope layer: `cpu_evidence.format`. After the provenance layer:
+the code or runtime artifact, the config identity and the platform artifact
+of 5.8.3, and the code measurement (5.5.5). After the quote layer: the
+enclave measurement. After policy assembly (5.5.1 to 5.5.9), whether or not
+validation passed: the expected measurement. With the envelope: the `data`
+of the `tls` item of 5.6.1 and the SHA-256 of the `data` of the `hpke` item
+of 5.6.2, when each item exists with its format; both unverified, and never
+the HPKE key itself (2.1.21). Every partial fact equals what its layer
+returned for the same document; a layer that did not run or failed
+contributes nothing.
 
 ## 6. Error classes
 

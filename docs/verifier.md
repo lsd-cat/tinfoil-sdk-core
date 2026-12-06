@@ -78,10 +78,15 @@ agree with it. NOTES section 5 names the native call per language.
 ## 2. What `Verify` proves
 
 `Verify(c, document, nonce, trust, policy, now)` returns `Result<Outcome,
-VerFault>` and is total; the ports call `VerifyJson`, the same over
+Rejection>` and is total; the ports call `VerifyJson`, the same over
 `ParsePolicyJson` and `ParseTrustJson` (SPEC 3.9), which ensures `Proves`
-for the parsed inputs and fails with the parser's fault otherwise. On
-`Success`, the ghost predicate `Proves` (`verifier/core.dfy`) holds:
+for the parsed inputs and fails with the parser's fault otherwise. A
+`Rejection` is the `VerFault` and the `Partial` facts of the layers that
+passed (5.8.5: the envelope's `cpu_evidence.format` and key fingerprints,
+the provenance's artifacts and code measurement, the quote's registers, the
+assembled expected measurement), under `PartialSound`: each fact equals what
+its layer returned, each `None` until its layer passed. On `Success`, the
+ghost predicate `Proves` (`verifier/core.dfy`) holds:
 
 - the inputs are well formed (`CheckInputs`: a 32-byte nonce, a repository
   pin) and the document parsed strictly (`ParseDocument`: 3.2 to 3.4);
@@ -124,8 +129,9 @@ for the parsed inputs and fails with the parser's fault otherwise. On
   is endorsed with a `tdx` policy, a platform measurement of the code shape
   carries the quote's MRTD and RTMR0, REPORTDATA equals the envelope's expected
   REPORT_DATA, the five registers equal the expected ones (RTMR1 and RTMR2 the
-  release's, RTMR3 zero), and every field, floor and fixed mask of 5.5.27 to
-  5.5.32 held;
+  release's, MRTD and RTMR0 the platform measurement's and RTMR3 zero unless
+  the policy pins them, 5.5.6), and every field, floor and fixed mask of
+  5.5.27 to 5.5.32 held;
 - or, for a config-profile document (`ConfigPassed`, under a project pin,
   3.6.2): the config approval passed the Sigstore core under a key-set policy
   at `now + 300 s` with the statement's digest (the config keys, or the
@@ -149,10 +155,10 @@ for the parsed inputs and fails with the parser's fault otherwise. On
 - the result carries the quote's registers as the enclave and expected
   measurement, the code measurement (its unfixed registers empty), the code
   artifact of the release (or the runtime artifact, with the config identity
-  and the verified container digests, 5.8.3), the items as sent, the TLS key
-  fingerprint and HPKE key the document's `crypto_material` endorsed
-  (`TlsKey`, `HpkeKey`), and the expiry `min(freshness deadline, collateral
-  deadline)`.
+  and the verified container digests, 5.8.3), the platform artifact of the
+  platform bundle, the items as sent, the TLS key fingerprint and HPKE key
+  the document's `crypto_material` endorsed (`TlsKey`, `HpkeKey`), and the
+  expiry `min(freshness deadline, collateral deadline)`.
 
 Not proven: the native primitives and the Dafny backends (as for EHBP and
 Sigstore). The Sigstore core's own `Proves` is what `Passed` names; what it
@@ -197,7 +203,7 @@ terms or state scope. `conformance/tools/check.py`
 | 2.1.18 | *Trusted root*: the Sigstore trusted root of 4.1. *AMD roots*: the | informative: `Trust` |
 | 2.1.19 | *Window*: a closed interval of instants; an instant equal to either | informative: `ChainWindows`, `CrlWindow` |
 | 2.1.20 | *Layer*: one of envelope, provenance, quote, policy, the stage | informative: `Layer` |
-| 2.1.21 | *Channel keys*: the TLS key fingerprint and the HPKE public key of | informative: `Outcome.tlsKey`, `Outcome.hpkeKey` |
+| 2.1.21 | *Channel keys*: the TLS key fingerprint and the HPKE public key of | informative: `Outcome.tlsKey`, `Outcome.hpkeKey`; a `Partial` carries `tlsKey` and `hpkeKeyFp` only |
 | 2.1.22 | *VCEK TCB*: the TCB_VERSION composed from the VCEK's extension levels | informative: `Quote.vcekTcb`, `Quote.hwid` |
 | 3.1.1 | The document, each endorsed section, each collateral entry's data | `Ver_3_1_1_StrictReaderUnderTheRulesCode` |
 | 3.1.2 | Unknown members. In the document (3.2), its endorsed sections (3.3), a | `Ver_3_1_2_UnknownMembersRejected` |
@@ -239,7 +245,7 @@ terms or state scope. `conformance/tools/check.py`
 | 3.6.4 | *Freshness maximum age* maxAge: a non-negative duration; 0 or absent | `Ver_3_6_4_MaxAgeAndSkew` |
 | 3.6.5 | *Registry ids* (config profile, optional): a non-empty list of distinct | `Ver_3_6_5_RegistryIds` |
 | 3.6.6 | *Trusted keys*. The *config keys*, *freshness keys* and *registry | `Ver_3_6_6_TrustedKeys` |
-| 3.6.7 | Every policy input is validated before the document is read (5.0.1) | informative: `VerifyChk` checks the inputs first |
+| 3.6.7 | Every policy input is validated before the document is read (5.0.1) | informative: `Verify` checks the inputs first |
 | 3.7.1 | The caller supplies the verification time now, an instant. The | informative: `Verify` takes `now` |
 | 3.7.2 | now is the instant every certificate validity period, CRL window | `Ver_3_7_2_WindowsJudgedAtNow` |
 | 3.8.1 | Digests: SHA-256 and SHA-384. Signatures: ECDSA P-256 over SHA-256 | informative: `XAlg` |
@@ -251,6 +257,7 @@ terms or state scope. `conformance/tools/check.py`
 | 3.9.1 | A port's entry point MAY take the policy as one JSON object | `Ver_API_PolicyMembers`; test: `ApiJsonPinsTheShape` |
 | 3.9.2 | The trust material MAY likewise be one JSON object | `Ver_API_TrustMembers`, `Ver_API_TrustKeys`; test: `ApiJsonPinsTheShape` |
 | 3.9.3 | The outcome of 5.8 MAY be rendered as one JSON object | informative: `OutcomeJson` |
+| 3.9.4 | The partial facts of a rejection (5.8.5) MAY be rendered as one JSON | informative: `PartialJson`; test: `ApiJsonPinsTheShape` |
 | 4.1.1 | The verifier embeds the Sigstore public-good trusted_root.json | informative: `Trust.sigstoreRoot`, parsed by the Sigstore core on every call |
 | 4.1.2 | Conformance builds MAY replace the root with a supplied one | informative: `Trust` is an input; a port embeds the production roots |
 | 4.1.3 | The root MUST list at least one tlog instance (the approval bundles | `Ver_4_1_3_RootListsATlog` |
@@ -271,10 +278,10 @@ terms or state scope. `conformance/tools/check.py`
 | 4.6.1 | Judged at now: the VCEK, pinned ASK and ARK validity periods and the | `Ver_4_6_1_WindowsAtNow`, `Ver_4_6_1_TdxWindowsAtNow` |
 | 4.6.2 | Judged by the Sigstore core at the bundle's observer times, not at | informative: the Sigstore core's |
 | 4.6.3 | The *collateral deadline* is the earliest of: the VCEK, pinned ASK and | `Ver_4_6_3_CollateralDeadline`, `Ver_4_6_3_TdxCollateralDeadline` (with the PCK CRL chain, as Go) |
-| 5.0.1 | The steps run in this order: policy inputs (3.5 to 3.7, usage errors) | informative: `VerifyChk` |
+| 5.0.1 | The steps run in this order: policy inputs (3.5 to 3.7, usage errors) | informative: `Verify` |
 | 5.0.2 | Verification succeeds only when every applicable rule holds. The result | informative: `Proves` |
 | 5.0.3 | Every code of section 6 belongs to one layer; a rejection reports the | informative: `VerFault`, `Layer` |
-| 5.0.4 | A failure inside a step that is not a rule of this document (a bug, an | informative: `VerifyChk` returns `Internal` for a platform it does not know (none today) |
+| 5.0.4 | A failure inside a step that is not a rule of this document (a bug, an | informative: `Verify` returns `Internal` for a platform it does not know (none today) |
 | 5.1.1 | Parse the document under 3.1 and 3.2 (3.2.1 to 3.2.10 in order), then | test: `RealFrozenEnvelope` |
 | 5.1.3 | challenge.nonce MUST equal the lowercase hex of the caller's nonce | `Ver_5_1_3_NonceEcho`; native: `e14`, `fr1-nonce-stale` |
 | 5.1.4 | cpu_evidence.endorsed.crypto_material_hash MUST equal the crypto | `Ver_5_1_4_HashesBound`; native: `e15`, `e16` |
@@ -416,7 +423,7 @@ terms or state scope. `conformance/tools/check.py`
 | 5.5.2.2 | The named policy's platform MUST equal the quote's platform | `Ver_5_5_2_2_PlatformMatches`, `Ver_5_5_2_2_TdxPlatformMatches` |
 | 5.5.3 | SEV-SNP product rules. For a Genoa quote the policy MUST have no | `Ver_5_5_3_ProductRules`; native: `pl-iommu-required` |
 | 5.5.5 | Code measurement. Release profile: 5.2.11 (SEV-SNP: launch; TDX | `Ver_5_5_5_CodeMeasurement`, `Ver_5_5_5_TdxCodeMeasurement`, `Ver_5_5_5_ConfigCodeMeasurement` |
-| 5.5.6 | Pins. When pinned registers (3.6.3) are given their platform MUST equal | `Ver_5_5_6_Pins`, `Ver_5_5_6_TdxPins` (TDX pinned registers are not an input yet: a launch pin under a TDX quote conflicts); test: `TdxGoldenVerify` |
+| 5.5.6 | Pins. When pinned registers (3.6.3) are given their platform MUST equal | `Ver_5_5_6_Pins`, `Ver_5_5_6_TdxPins`, `Ver_5_5_6_ConfigPins`; test: `TdxGoldenVerify`, `GoldenHappyVerify`; native: `tdx-golden-happy-rtmr1-differs`, `golden-happy-other-platform-pin`, `config-happy-key-signed-launch-differs` |
 | 5.5.7 | Release-profile TDX platform registers. Let shape be the code | `Ver_5_5_7_PlatformRegisters`; test: `TdxGoldenPolicyCases`; native: `st1-shape-filter`, `t14-mrtd`, `t17-rtmr0` |
 | 5.5.8 | HOST_DATA and MRCONFIGID. Release profile: the SEV-SNP expected | `Ver_5_5_8_HostData`, `Ver_5_5_8_TdxMrConfigId`, `Ver_5_5_8_ConfigHostDataAndMrConfigId` |
 | 5.5.9 | Completeness. Every register of the platform (SEV-SNP: launch; TDX | `Ver_5_5_9_Completeness`, `Ver_5_5_9_TdxCompleteness` |
@@ -462,6 +469,7 @@ terms or state scope. `conformance/tools/check.py`
 | 5.8.2 | The expiry is an instant; a caller MUST stop authorizing new requests | informative: caller obligation |
 | 5.8.3 | The identities: release profile: the code artifact repo, tag, commit, subjectName, d... | `Ver_5_8_3_Identities` |
 | 5.8.4 | Nothing in a result is derived from the document's unverified members | informative: `Outcome` is built from parsed and verified values only |
+| 5.8.5 | On rejection the result is the code, the layer and the detail (5.0.3) | `Ver_5_8_5_PartialFacts`; test: `GoldenHappyVerify`, `TdxGoldenVerify` |
 | 6.1.1 | Every failure of a rule in sections 3 to 5 is assigned exactly one of | `Ver_6_1_1_EveryCodeHasAName` |
 | 6.1.2 | The list is append-only once published: codes are never renamed or | `Ver_6_1_2_FortyFourCodesInOrder` |
 | 6.1.3 | Sigstore nesting. Choice: a failure of the Sigstore core is | `Ver_6_1_3_SigstoreNesting` |

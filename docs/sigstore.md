@@ -110,7 +110,7 @@ unsupported entries: `Sig_4_5_3_UnsupportedEntriesAreInert` shows an
 unsupported log, TSA or CA satisfies none of `EntryCounted`, `TimestampOk`,
 `Candidate`, `SctCounted`, so with a threshold above zero (or
 `requireObserverTime`) the witnesses of (d) and (e) must come from supported
-entries. `VerifyChk` also ensures the 5.0.1 order of the first three steps:
+entries. `Verify` also ensures the 5.0.1 order of the first three steps:
 a root that fails section 4 fails with its fault, then the policy, then the
 bundle.
 

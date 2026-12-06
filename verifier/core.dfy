@@ -407,8 +407,23 @@ module Verifier {
   /** The pin (2.1.6, 3.6.1): `owner/name[@tag][@sha256:digest]`; `project` marks a project reference (`org/project[@revision][@sha256:digest]`). */
   datatype Pin = Pin(repo: string, tag: Option<string>, digest: Option<bytes>, project: bool)
 
-  /** The policy inputs (3.6): the pin, the freshness maximum age in seconds (0 selects 7 days), the pinned SEV-SNP launch register and the registry ids (3.6.5; empty selects the public registry). */
-  datatype Policy = Policy(pin: Pin, maxAge: nat, pinnedLaunch: Option<bytes>, registryIds: seq<string>)
+  /** The policy inputs (3.6): the pin, the freshness maximum age in seconds (0 selects 7 days), the pinned SEV-SNP launch register, the pinned TDX registers (MRTD, RTMR0 to RTMR3, each optional; 3.6.3) and the registry ids (3.6.5; empty selects the public registry). */
+  datatype Policy = Policy(pin: Pin, maxAge: nat, pinnedLaunch: Option<bytes>, pinnedTdx: seq<Option<bytes>>, registryIds: seq<string>)
+
+  /** No TDX register pinned. */
+  const NoTdxPins: seq<Option<bytes>> := [None, None, None, None, None]
+
+  /** Holds when some register is pinned. */
+  predicate AnyPin(ps: seq<Option<bytes>>) { exists i :: 0 <= i < |ps| && ps[i].Some? }
+
+  /** The pin of register i, none past the end. */
+  function PinAt(ps: seq<Option<bytes>>, i: nat): Option<bytes> { if i < |ps| then ps[i] else None }
+
+  /** 5.5.6: register i as the pin fixes it, else v. */
+  function Pinned(ps: seq<Option<bytes>>, i: nat, v: bytes): bytes { match PinAt(ps, i) case Some(x) => x case None => v }
+
+  /** 5.5.6: a pin of a register the code fixes to v agrees with it. */
+  predicate PinAgrees(ps: seq<Option<bytes>>, i: nat, v: bytes) { PinAt(ps, i).None? || PinAt(ps, i).value == v }
 
   /** The trust material (section 4): the Sigstore trusted root bytes, the AMD KDS cert_chain PEM per product (ASK then ARK), the Intel root PEM and the Tinfoil key sets of 3.6.6 as SPKI DER (registry roots empty when the config keys are replaced). */
   datatype Trust = Trust(sigstoreRoot: bytes, amdChains: seq<bytes>, intelRootPem: bytes, configKeys: seq<bytes>, freshnessKeys: seq<bytes>, registryRoots: seq<bytes>)
@@ -546,11 +561,16 @@ module Verifier {
   function CheckInputs(nonce: Option<bytes>, policy: Policy, trust: Trust): (r: Chk<()>)
     ensures r.Err? ==> r.fault.code == InvalidInput
     ensures r.Ok? ==> (nonce.Some? ==> |nonce.value| == 32) && (policy.pinnedLaunch.Some? ==> |policy.pinnedLaunch.value| == 48) && CheckPin(policy.pin).Ok?
+                      && |policy.pinnedTdx| == 5 && (forall i :: 0 <= i < 5 && policy.pinnedTdx[i].Some? ==> |policy.pinnedTdx[i].value| == 48)
+                      && !(policy.pinnedLaunch.Some? && AnyPin(policy.pinnedTdx))
                       && Distinct(policy.registryIds) && (forall i :: 0 <= i < |policy.registryIds| ==> IsRegistryId(policy.registryIds[i]))
                       && CheckKeys(trust.configKeys, "config keys", false).Ok? && CheckKeys(trust.freshnessKeys, "freshness keys", false).Ok? && CheckKeys(trust.registryRoots, "registry roots", true).Ok?
   {
     if nonce.Some? && |nonce.value| != 32 then Fail(InvalidInput, "nonce: not 32 bytes")
     else if policy.pinnedLaunch.Some? && |policy.pinnedLaunch.value| != 48 then Fail(InvalidInput, "pinned launch: not 48 bytes")
+    else if |policy.pinnedTdx| != 5 then Fail(InvalidInput, "pinned TDX registers: not five")
+    else if exists i :: 0 <= i < 5 && policy.pinnedTdx[i].Some? && |policy.pinnedTdx[i].value| != 48 then Fail(InvalidInput, "pinned TDX register: not 48 bytes")
+    else if policy.pinnedLaunch.Some? && AnyPin(policy.pinnedTdx) then Fail(InvalidInput, "pinned registers: both platforms")
     else
       var _ :- CheckPin(policy.pin);
       if !Distinct(policy.registryIds) then Fail(InvalidInput, "registry ids: repeated")
@@ -3780,24 +3800,26 @@ module Verifier {
     }
   }
 
-  /** 5.5.2 to 5.5.9: the expected state of an SEV-SNP quote under the endorsements and the code release. */
-  function AssembleSev(e: Endorsements, q: Quote, code: CodeValues, pinnedLaunch: Option<bytes>, reportData: bytes): (r: Chk<Expected>)
+  /** 5.5.2 to 5.5.9: the expected state of an SEV-SNP quote under the endorsements and the code release; pinned TDX registers are a platform conflict (5.5.6). */
+  function AssembleSev(e: Endorsements, q: Quote, code: CodeValues, pinnedLaunch: Option<bytes>, pinnedTdx: seq<Option<bytes>>, reportData: bytes): (r: Chk<Expected>)
     ensures r.Err? ==> Layer(r.fault.code) == "policy"
-    ensures r.Ok? ==> r.value.launch == code.launch && r.value.reportData == reportData && Assoc(e.machines, Identity(q)).Some?
+    ensures r.Ok? ==> r.value.launch == code.launch && r.value.reportData == reportData && Assoc(e.machines, Identity(q)).Some? && !AnyPin(pinnedTdx)
                       && Assoc(e.policies, Assoc(e.machines, Identity(q)).value) == Some(SevBlock(r.value.sev)) && r.value.hostData == r.value.sev.hostData
   {
     var sev :- SevPolicyOf(e, q);
-    if pinnedLaunch.Some? && pinnedLaunch.value != code.launch then Fail(PolicyPinConflict, "the pinned launch differs from the code release's")
+    if AnyPin(pinnedTdx) then Fail(PolicyPinConflict, "pinned TDX registers under an SEV-SNP quote")
+    else if pinnedLaunch.Some? && pinnedLaunch.value != code.launch then Fail(PolicyPinConflict, "the pinned launch differs from the code release's")
     else Ok(Expected(sev, code.launch, sev.hostData, reportData))
   }
 
   /** 5.5.2 to 5.5.9 under the config profile: the launch is the runtime's and HOST_DATA the config digest (5.5.5, 5.5.8). */
-  function AssembleSevConfig(e: Endorsements, q: Quote, launch: bytes, digest: bytes, pinnedLaunch: Option<bytes>, reportData: bytes): (r: Chk<Expected>)
+  function AssembleSevConfig(e: Endorsements, q: Quote, launch: bytes, digest: bytes, pinnedLaunch: Option<bytes>, pinnedTdx: seq<Option<bytes>>, reportData: bytes): (r: Chk<Expected>)
     ensures r.Err? ==> Layer(r.fault.code) == "policy"
-    ensures r.Ok? ==> r.value.launch == launch && r.value.hostData == digest && r.value.reportData == reportData && SevPolicyOf(e, q) == Ok(r.value.sev)
+    ensures r.Ok? ==> r.value.launch == launch && r.value.hostData == digest && r.value.reportData == reportData && SevPolicyOf(e, q) == Ok(r.value.sev) && !AnyPin(pinnedTdx)
   {
     var sev :- SevPolicyOf(e, q);
-    if pinnedLaunch.Some? && pinnedLaunch.value != launch then Fail(PolicyPinConflict, "the pinned launch differs from the runtime's")
+    if AnyPin(pinnedTdx) then Fail(PolicyPinConflict, "pinned TDX registers under an SEV-SNP quote")
+    else if pinnedLaunch.Some? && pinnedLaunch.value != launch then Fail(PolicyPinConflict, "the pinned launch differs from the runtime's")
     else Ok(Expected(sev, launch, digest, reportData))
   }
 
@@ -3961,27 +3983,32 @@ module Verifier {
     }
   }
 
-  /** 5.5.2, 5.5.5 to 5.5.9 for TDX: the expected state under the endorsements and the code release; a pinned SEV-SNP launch is a platform conflict (5.5.6). */
-  function AssembleTdx(e: Endorsements, t: TdxAuth, code: CodeValues, pinnedLaunch: Option<bytes>, reportData: bytes): (r: Chk<ExpectedTdx>)
+  /** 5.5.2, 5.5.5 to 5.5.9 for TDX: the expected state under the endorsements and the code release; a pinned SEV-SNP launch is a platform conflict, a pinned RTMR1 or RTMR2 must equal the release's, a pinned MRTD, RTMR0 or RTMR3 fixes the register (5.5.6, 5.5.7). */
+  function AssembleTdx(e: Endorsements, t: TdxAuth, code: CodeValues, pinnedLaunch: Option<bytes>, pinnedTdx: seq<Option<bytes>>, reportData: bytes): (r: Chk<ExpectedTdx>)
     ensures r.Err? ==> Layer(r.fault.code) == "policy"
     ensures r.Ok? ==> Assoc(e.machines, t.identity).Some? && Assoc(e.policies, Assoc(e.machines, t.identity).value) == Some(TdxBlock(r.value.tdx)) && pinnedLaunch.None?
-                      && |r.value.registers| == 5 && r.value.registers[0] == t.quote.body.mrTd && |t.quote.body.rtmrs| == 4 && r.value.registers[1] == t.quote.body.rtmrs[0]
-                      && r.value.registers[2] == code.rtmr1 && r.value.registers[3] == code.rtmr2 && r.value.registers[4] == Zeros(48)
+                      && |r.value.registers| == 5 && r.value.registers[0] == Pinned(pinnedTdx, 0, t.quote.body.mrTd) && |t.quote.body.rtmrs| == 4 && r.value.registers[1] == Pinned(pinnedTdx, 1, t.quote.body.rtmrs[0])
+                      && r.value.registers[2] == code.rtmr1 && r.value.registers[3] == code.rtmr2 && r.value.registers[4] == Pinned(pinnedTdx, 4, Zeros(48))
+                      && PinAgrees(pinnedTdx, 2, code.rtmr1) && PinAgrees(pinnedTdx, 3, code.rtmr2)
                       && r.value.mrConfigId == Zeros(48) && r.value.reportData == reportData
   {
     var p :- TdxPolicyOf(e, t, pinnedLaunch);
-    var m :- ResolvePlatform(p, e.measurements, code.shape, t.quote.body.mrTd, t.quote.body.rtmrs[0]);
-    Ok(ExpectedTdx(p, [m.mrtd, m.rtmr0, code.rtmr1, code.rtmr2, Zeros(48)], Zeros(48), reportData))
+    if !PinAgrees(pinnedTdx, 2, code.rtmr1) || !PinAgrees(pinnedTdx, 3, code.rtmr2) then Fail(PolicyPinConflict, "a pinned RTMR1 or RTMR2 differs from the code release's")
+    else
+      var m :- ResolvePlatform(p, e.measurements, code.shape, t.quote.body.mrTd, t.quote.body.rtmrs[0]);
+      Ok(ExpectedTdx(p, [Pinned(pinnedTdx, 0, m.mrtd), Pinned(pinnedTdx, 1, m.rtmr0), code.rtmr1, code.rtmr2, Pinned(pinnedTdx, 4, Zeros(48))], Zeros(48), reportData))
   }
 
-  /** 5.5.2, 5.5.5, 5.5.8, 5.5.9 under the config profile: the five registers are the runtime's and MRCONFIGID the config digest then zeros. */
-  function AssembleTdxConfig(e: Endorsements, t: TdxAuth, regs: seq<bytes>, digest: bytes, pinnedLaunch: Option<bytes>, reportData: bytes): (r: Chk<ExpectedTdx>)
+  /** 5.5.2, 5.5.5, 5.5.6, 5.5.8, 5.5.9 under the config profile: the five registers are the runtime's, every pinned one must equal it, and MRCONFIGID is the config digest then zeros. */
+  function AssembleTdxConfig(e: Endorsements, t: TdxAuth, regs: seq<bytes>, digest: bytes, pinnedLaunch: Option<bytes>, pinnedTdx: seq<Option<bytes>>, reportData: bytes): (r: Chk<ExpectedTdx>)
     requires |regs| == 5
     ensures r.Err? ==> Layer(r.fault.code) == "policy"
     ensures r.Ok? ==> TdxPolicyOf(e, t, pinnedLaunch) == Ok(r.value.tdx) && r.value.registers == regs && r.value.mrConfigId == digest + Zeros(16) && r.value.reportData == reportData
+                      && forall i :: 0 <= i < 5 ==> PinAgrees(pinnedTdx, i, regs[i])
   {
     var p :- TdxPolicyOf(e, t, pinnedLaunch);
-    Ok(ExpectedTdx(p, regs, digest + Zeros(16), reportData))
+    if !(forall i :: 0 <= i < 5 ==> PinAgrees(pinnedTdx, i, regs[i])) then Fail(PolicyPinConflict, "a pinned TDX register differs from the runtime's")
+    else Ok(ExpectedTdx(p, regs, digest + Zeros(16), reportData))
   }
 
   /** 5.5.31: XFAM bits that may be set. */
@@ -5123,9 +5150,19 @@ module Verifier {
     }
   }
 
-  /** The result of a successful verification (5.8.1, 5.8.3); measurements are register lists (SEV-SNP: the launch; TDX: MRTD, RTMR0 to RTMR3), an unfixed code register is empty. */
+  /** The result of a successful verification (5.8.1, 5.8.3); measurements are register lists (SEV-SNP: the launch; TDX: MRTD, RTMR0 to RTMR3), an unfixed code register is empty; `platformArtifact` is the platform bundle's. */
   datatype Outcome = Outcome(platform: string, enclaveMeasurement: seq<bytes>, expectedMeasurement: seq<bytes>, codeMeasurement: seq<bytes>, items: seq<Item>,
-                             tlsKey: bytes, hpkeKey: bytes, expiry: int, now: int, code: Artifact, config: Option<ConfigId>, containers: seq<bytes>)
+                             tlsKey: bytes, hpkeKey: bytes, expiry: int, now: int, code: Artifact, config: Option<ConfigId>, containers: seq<bytes>, platformArtifact: Artifact)
+
+  /** 5.8.5: the facts the layers before a rejection established, each None until its layer passed; `hpkeKeyFp` is the SHA-256 of the hpke item's key, never the key (2.1.21). */
+  datatype Partial = Partial(cpuFormat: Option<string>, code: Option<Artifact>, config: Option<ConfigId>, platformArtifact: Option<Artifact>, codeMeasurement: Option<seq<bytes>>,
+                             enclaveMeasurement: Option<seq<bytes>>, expectedMeasurement: Option<seq<bytes>>, tlsKey: Option<bytes>, hpkeKeyFp: Option<bytes>)
+
+  /** No layer passed. */
+  const NoFacts: Partial := Partial(None, None, None, None, None, None, None, None, None)
+
+  /** A rejection (5.0.3, 5.8.5): the fault and the partial facts. */
+  datatype Rejection = Rejection(fault: VerFault, partial: Partial)
 
   /** 5.8.3: the artifact a result names: the code artifact (release) or the runtime artifact (config). */
   function ArtifactOf(p: Prov): Artifact { match p case Release(code, _, _) => code.artifact case ConfigProv(_, runtime, _, _, _) => runtime.artifact }
@@ -5137,20 +5174,20 @@ module Verifier {
   function ContainersOf(p: Prov): seq<bytes> { match p case Release(_, _, _) => [] case ConfigProv(_, _, containers, _, _) => containers }
 
   /** 5.5: the expected SEV-SNP state of a profile (AssembleSev or AssembleSevConfig). */
-  function ExpectedSevOf(p: Prov, q: Quote, pinnedLaunch: Option<bytes>, rd: bytes): Chk<Expected>
+  function ExpectedSevOf(p: Prov, q: Quote, policy: Policy, rd: bytes): Chk<Expected>
   {
     match p
-    case Release(code, platform, _) => AssembleSev(platform.endorsements, q, code.values, pinnedLaunch, rd)
-    case ConfigProv(cfg, runtime, _, platform, _) => AssembleSevConfig(platform.endorsements, q, runtime.launch, cfg.id.digest, pinnedLaunch, rd)
+    case Release(code, platform, _) => AssembleSev(platform.endorsements, q, code.values, policy.pinnedLaunch, policy.pinnedTdx, rd)
+    case ConfigProv(cfg, runtime, _, platform, _) => AssembleSevConfig(platform.endorsements, q, runtime.launch, cfg.id.digest, policy.pinnedLaunch, policy.pinnedTdx, rd)
   }
 
   /** 5.5: the expected TDX state of a profile (AssembleTdx or AssembleTdxConfig). */
-  function ExpectedTdxOf(p: Prov, t: TdxAuth, pinnedLaunch: Option<bytes>, rd: bytes): Chk<ExpectedTdx>
+  function ExpectedTdxOf(p: Prov, t: TdxAuth, policy: Policy, rd: bytes): Chk<ExpectedTdx>
     requires p.ConfigProv? ==> |p.runtime.tdx| == 5
   {
     match p
-    case Release(code, platform, _) => AssembleTdx(platform.endorsements, t, code.values, pinnedLaunch, rd)
-    case ConfigProv(cfg, runtime, _, platform, _) => AssembleTdxConfig(platform.endorsements, t, runtime.tdx, cfg.id.digest, pinnedLaunch, rd)
+    case Release(code, platform, _) => AssembleTdx(platform.endorsements, t, code.values, policy.pinnedLaunch, policy.pinnedTdx, rd)
+    case ConfigProv(cfg, runtime, _, platform, _) => AssembleTdxConfig(platform.endorsements, t, runtime.tdx, cfg.id.digest, policy.pinnedLaunch, policy.pinnedTdx, rd)
   }
 
   /** 5.5.5, 5.8.1: the SEV-SNP code measurement of a profile. */
@@ -5159,6 +5196,9 @@ module Verifier {
   /** 5.5.5, 5.8.1: the TDX code measurement of a profile, an unfixed register empty. */
   function CodeRegsTdx(p: Prov): seq<bytes> { match p case Release(code, _, _) => [[], [], code.values.rtmr1, code.values.rtmr2, []] case ConfigProv(_, runtime, _, _, _) => runtime.tdx }
 
+  /** 5.5.5: the code measurement of a profile on the document's platform. */
+  function CodeRegsOf(doc: Doc, p: Prov): seq<bytes> { if doc.cpuFormat == SevFormat then CodeRegsSev(p) else CodeRegsTdx(p) }
+
   /** The SEV-SNP case of Proves: the report under a VCEK chaining to the product's ARK, REPORT_DATA equal to the nonce binding, the measurement equal to the report's and the release's. */
   ghost predicate SevCase(c: Crypto, doc: Doc, trust: Trust, policy: Policy, now: int, rd: bytes, prov: Prov, out: Outcome)
     requires |prov.witnessed| > 0
@@ -5166,7 +5206,7 @@ module Verifier {
   {
     exists q, exp ::
       && SevProven(c, doc, trust, now, q)
-      && ExpectedSevOf(prov, q, policy.pinnedLaunch, rd) == Ok(exp)
+      && ExpectedSevOf(prov, q, policy, rd) == Ok(exp)
       && ValidateSev(q, exp).Ok?
       && q.report.reportData == rd
       && out.enclaveMeasurement == [q.report.measurement] && out.expectedMeasurement == [exp.launch] && out.codeMeasurement == CodeRegsSev(prov)
@@ -5180,7 +5220,7 @@ module Verifier {
   {
     exists t, exp ::
       && TdxProven(c, doc, trust, now, t)
-      && ExpectedTdxOf(prov, t, policy.pinnedLaunch, rd) == Ok(exp)
+      && ExpectedTdxOf(prov, t, policy, rd) == Ok(exp)
       && ValidateTdx(t, exp).Ok?
       && t.quote.body.reportData == rd
       && out.enclaveMeasurement == Registers(t.quote) && out.expectedMeasurement == exp.registers && out.codeMeasurement == CodeRegsTdx(prov)
@@ -5190,7 +5230,7 @@ module Verifier {
   /** The SEV-SNP case from its witnesses. */
   lemma SevCaseFrom(c: Crypto, doc: Doc, trust: Trust, policy: Policy, now: int, rd: bytes, prov: Prov, out: Outcome, q: Quote, exp: Expected)
     requires |prov.witnessed| > 0
-    requires SevProven(c, doc, trust, now, q) && ExpectedSevOf(prov, q, policy.pinnedLaunch, rd) == Ok(exp) && ValidateSev(q, exp).Ok? && q.report.reportData == rd
+    requires SevProven(c, doc, trust, now, q) && ExpectedSevOf(prov, q, policy, rd) == Ok(exp) && ValidateSev(q, exp).Ok? && q.report.reportData == rd
     requires out.enclaveMeasurement == [q.report.measurement] && out.expectedMeasurement == [exp.launch] && out.codeMeasurement == CodeRegsSev(prov)
     requires out.platform == "sev-snp" && out.expiry == Min(FreshnessDeadline(prov, MaxAgeOf(policy)), q.deadline)
     ensures SevCase(c, doc, trust, policy, now, rd, prov, out)
@@ -5199,7 +5239,7 @@ module Verifier {
   /** The TDX case from its witnesses. */
   lemma TdxCaseFrom(c: Crypto, doc: Doc, trust: Trust, policy: Policy, now: int, rd: bytes, prov: Prov, out: Outcome, t: TdxAuth, exp: ExpectedTdx)
     requires |prov.witnessed| > 0 && (prov.ConfigProv? ==> |prov.runtime.tdx| == 5)
-    requires TdxProven(c, doc, trust, now, t) && ExpectedTdxOf(prov, t, policy.pinnedLaunch, rd) == Ok(exp) && ValidateTdx(t, exp).Ok? && t.quote.body.reportData == rd
+    requires TdxProven(c, doc, trust, now, t) && ExpectedTdxOf(prov, t, policy, rd) == Ok(exp) && ValidateTdx(t, exp).Ok? && t.quote.body.reportData == rd
     requires out.enclaveMeasurement == Registers(t.quote) && out.expectedMeasurement == exp.registers && out.codeMeasurement == CodeRegsTdx(prov)
     requires out.platform == "tdx" && out.expiry == Min(FreshnessDeadline(prov, MaxAgeOf(policy)), t.deadline)
     ensures TdxCase(c, doc, trust, policy, now, rd, prov, out)
@@ -5216,79 +5256,142 @@ module Verifier {
           && EnvelopeBound(c, doc, Some(nonce), env) && env.reportData.Some?
           && ProvenancePassed(c, doc, policy, trust, now, prov)
           && |prov.witnessed| > 0 && (prov.ConfigProv? ==> |prov.runtime.tdx| == 5)
-          && out.code == ArtifactOf(prov) && out.config == ConfigOf(prov) && out.containers == ContainersOf(prov)
+          && out.code == ArtifactOf(prov) && out.config == ConfigOf(prov) && out.containers == ContainersOf(prov) && out.platformArtifact == prov.platform.artifact
           && (SevCase(c, doc, trust, policy, now, env.reportData.value, prov, out) || TdxCase(c, doc, trust, policy, now, env.reportData.value, prov, out)))
     && out.enclaveMeasurement == out.expectedMeasurement
     && TlsKey(doc.items) == Some(out.tlsKey) && HpkeKey(doc.items) == Some(out.hpkeKey)
     && out.items == doc.items && out.now == now
   }
 
-  /** 5.0.1: the whole procedure, usage errors first, then the four layers, the binding and the result. */
-  method {:isolate_assertions} Verify(c: Crypto, document: bytes, nonce: bytes, trust: Trust, policy: Policy, now: int) returns (r: Result<Outcome, VerFault>)
-    ensures r.Success? ==> Proves(c, document, nonce, trust, policy, now, r.value)
+  /** 5.8.5: every partial fact equals what its layer returned for the document (the envelope's format and key fingerprints, the provenance's artifacts and code measurement, the quote's registers, the assembled expected measurement). */
+  ghost predicate PartialSound(c: Crypto, document: bytes, nonce: bytes, trust: Trust, policy: Policy, now: int, p: Partial)
+    reads c
   {
-    var out := VerifyChk(c, document, nonce, trust, policy, now);
-    match out {
-      case Ok(v) => return Success(v);
-      case Err(f) => return Failure(f);
-    }
+    && (p.cpuFormat.Some? ==> ParseDocument(document).Ok? && p.cpuFormat.value == ParseDocument(document).value.cpuFormat)
+    && (p.tlsKey.Some? ==> ParseDocument(document).Ok? && TlsKey(ParseDocument(document).value.items) == p.tlsKey)
+    && (p.hpkeKeyFp.Some? ==> ParseDocument(document).Ok? && HpkeKey(ParseDocument(document).value.items).Some? && p.hpkeKeyFp.value == c.Sha256Of(HpkeKey(ParseDocument(document).value.items).value))
+    && (p.code.Some? ==> ParseDocument(document).Ok? && var doc := ParseDocument(document).value;
+          exists prov :: ProvenancePassed(c, doc, policy, trust, now, prov) && p.code.value == ArtifactOf(prov) && p.config == ConfigOf(prov)
+                         && p.platformArtifact == Some(prov.platform.artifact) && p.codeMeasurement == Some(CodeRegsOf(doc, prov)))
+    && (p.enclaveMeasurement.Some? ==> ParseDocument(document).Ok? && var doc := ParseDocument(document).value;
+          (exists q :: SevProven(c, doc, trust, now, q) && p.enclaveMeasurement.value == [q.report.measurement])
+          || (exists t :: TdxProven(c, doc, trust, now, t) && p.enclaveMeasurement.value == Registers(t.quote)))
+    && (p.expectedMeasurement.Some? ==> ParseDocument(document).Ok? && var doc := ParseDocument(document).value;
+          ExpectedSevWitness(c, doc, nonce, trust, policy, now, p.expectedMeasurement.value) || ExpectedTdxWitness(c, doc, nonce, trust, policy, now, p.expectedMeasurement.value))
   }
 
-  /** Verify over the failure-compatible result. */
-  method {:isolate_assertions} VerifyChk(c: Crypto, document: bytes, nonce: bytes, trust: Trust, policy: Policy, now: int) returns (r: Chk<Outcome>)
-    ensures r.Ok? ==> Proves(c, document, nonce, trust, policy, now, r.value)
+  /** 5.8.5: `regs` is the SEV-SNP expected measurement assembled (5.5) from the bound envelope, a passed provenance and an authenticated report. */
+  opaque ghost predicate ExpectedSevWitness(c: Crypto, doc: Doc, nonce: bytes, trust: Trust, policy: Policy, now: int, regs: seq<bytes>)
+    reads c
+  {
+    exists env, prov, q, exp :: EnvelopeBound(c, doc, Some(nonce), env) && env.reportData.Some? && ProvenancePassed(c, doc, policy, trust, now, prov)
+                                && SevProven(c, doc, trust, now, q) && ExpectedSevOf(prov, q, policy, env.reportData.value) == Ok(exp) && regs == [exp.launch]
+  }
+
+  /** The config profile's runtime carries the five TDX registers (5.2.30). */
+  ghost predicate RuntimeRegs(p: Prov) { p.ConfigProv? ==> |p.runtime.tdx| == 5 }
+
+  /** 5.8.5: `regs` is the TDX expected measurement assembled (5.5) from the bound envelope, a passed provenance and an authenticated quote. */
+  opaque ghost predicate ExpectedTdxWitness(c: Crypto, doc: Doc, nonce: bytes, trust: Trust, policy: Policy, now: int, regs: seq<bytes>)
+    reads c
+  {
+    exists env, prov, t, exp :: EnvelopeBound(c, doc, Some(nonce), env) && env.reportData.Some? && ProvenancePassed(c, doc, policy, trust, now, prov)
+                                && TdxProven(c, doc, trust, now, t) && RuntimeRegs(prov)
+                                && ExpectedTdxOf(prov, t, policy, env.reportData.value) == Ok(exp) && regs == exp.registers
+  }
+
+  /** The SEV-SNP witness from its parts. */
+  lemma ExpectedSevWitnessFrom(c: Crypto, doc: Doc, nonce: bytes, trust: Trust, policy: Policy, now: int, env: Env, prov: Prov, q: Quote, exp: Expected)
+    requires EnvelopeBound(c, doc, Some(nonce), env) && env.reportData.Some? && ProvenancePassed(c, doc, policy, trust, now, prov)
+    requires SevProven(c, doc, trust, now, q) && ExpectedSevOf(prov, q, policy, env.reportData.value) == Ok(exp)
+    ensures ExpectedSevWitness(c, doc, nonce, trust, policy, now, [exp.launch])
+  {
+    reveal ExpectedSevWitness();
+  }
+
+  /** The TDX witness from its parts. */
+  lemma ExpectedTdxWitnessFrom(c: Crypto, doc: Doc, nonce: bytes, trust: Trust, policy: Policy, now: int, env: Env, prov: Prov, t: TdxAuth, exp: ExpectedTdx)
+    requires EnvelopeBound(c, doc, Some(nonce), env) && env.reportData.Some? && ProvenancePassed(c, doc, policy, trust, now, prov)
+    requires TdxProven(c, doc, trust, now, t) && RuntimeRegs(prov) && ExpectedTdxOf(prov, t, policy, env.reportData.value) == Ok(exp)
+    ensures ExpectedTdxWitness(c, doc, nonce, trust, policy, now, exp.registers)
+  {
+    reveal ExpectedTdxWitness();
+    assert EnvelopeBound(c, doc, Some(nonce), env) && env.reportData.Some? && ProvenancePassed(c, doc, policy, trust, now, prov)
+           && TdxProven(c, doc, trust, now, t) && RuntimeRegs(prov) && ExpectedTdxOf(prov, t, policy, env.reportData.value) == Ok(exp) && exp.registers == exp.registers;
+  }
+
+  /** 5.0.1: the whole procedure, usage errors first, then the four layers, the binding and the result; a rejection carries the facts of the layers that passed (5.8.5). */
+  method {:isolate_assertions} Verify(c: Crypto, document: bytes, nonce: bytes, trust: Trust, policy: Policy, now: int) returns (r: Result<Outcome, Rejection>)
+    ensures r.Success? ==> Proves(c, document, nonce, trust, policy, now, r.value)
+    ensures r.Failure? ==> PartialSound(c, document, nonce, trust, policy, now, r.error.partial)
   {
     var inputs := CheckInputs(Some(nonce), policy, trust);
-    if inputs.Err? { return Err(inputs.fault); }
+    if inputs.Err? { return Failure(Rejection(inputs.fault, NoFacts)); }
     // 5.1
     var envR := CheckEnvelope(c, document, Some(nonce));
-    if envR.Err? { return Err(envR.fault); }
+    if envR.Err? { return Failure(Rejection(envR.fault, NoFacts)); }
     var env := envR.value;
     var doc := env.doc;
+    var tls, hpkeFp := TlsKey(doc.items), None;
+    if HpkeKey(doc.items).Some? { var h := c.Sha256(HpkeKey(doc.items).value); hpkeFp := Some(h); }
+    var p := NoFacts.(cpuFormat := Some(doc.cpuFormat), tlsKey := tls, hpkeKeyFp := hpkeFp);
+    assert PartialSound(c, document, nonce, trust, policy, now, p);
     // 5.2 with 5.7
     var provR := AuthenticateProvenance(c, doc, policy, trust, now);
-    if provR.Err? { return Err(provR.fault); }
+    if provR.Err? { return Failure(Rejection(provR.fault, p)); }
     var prov := provR.value;
+    p := p.(code := Some(ArtifactOf(prov)), config := ConfigOf(prov), platformArtifact := Some(prov.platform.artifact), codeMeasurement := Some(CodeRegsOf(doc, prov)));
+    assert PartialSound(c, document, nonce, trust, policy, now, p);
     // 5.3 or 5.4, then 5.5
-    var enclave: seq<bytes>, expected: seq<bytes>, codeM: seq<bytes>, platform: string, deadline: int;
+    var enclave: seq<bytes>, expected: seq<bytes>, platform: string, deadline: int;
     ghost var qg: Option<Quote> := None;
     ghost var sevExp: Option<Expected> := None;
     ghost var tg: Option<TdxAuth> := None;
     ghost var tdxExp: Option<ExpectedTdx> := None;
     if doc.cpuFormat == SevFormat {
       var qR := AuthenticateSev(c, doc, trust, now);
-      if qR.Err? { return Err(qR.fault); }
+      if qR.Err? { return Failure(Rejection(qR.fault, p)); }
       var q := qR.value;
-      var expR := ExpectedSevOf(prov, q, policy.pinnedLaunch, env.reportData.value);
-      if expR.Err? { return Err(expR.fault); }
+      p := p.(enclaveMeasurement := Some([q.report.measurement]));
+      assert PartialSound(c, document, nonce, trust, policy, now, p);
+      var expR := ExpectedSevOf(prov, q, policy, env.reportData.value);
+      if expR.Err? { return Failure(Rejection(expR.fault, p)); }
+      p := p.(expectedMeasurement := Some([expR.value.launch]));
+      ExpectedSevWitnessFrom(c, doc, nonce, trust, policy, now, env, prov, q, expR.value);
+      assert PartialSound(c, document, nonce, trust, policy, now, p);
       var valR := ValidateSev(q, expR.value);
-      if valR.Err? { return Err(valR.fault); }
-      enclave, expected, codeM, platform, deadline := [q.report.measurement], [expR.value.launch], CodeRegsSev(prov), "sev-snp", q.deadline;
+      if valR.Err? { return Failure(Rejection(valR.fault, p)); }
+      enclave, expected, platform, deadline := [q.report.measurement], [expR.value.launch], "sev-snp", q.deadline;
       qg, sevExp := Some(q), Some(expR.value);
     } else {
-      if doc.cpuFormat != TdxFormat { return Fail(Internal, "cpu_evidence.format: not a known platform"); }
+      if doc.cpuFormat != TdxFormat { return Failure(Rejection(VerFault(Internal, "cpu_evidence.format: not a known platform", None), p)); }
       var tR := AuthenticateTdx(c, doc, trust, now);
-      if tR.Err? { return Err(tR.fault); }
+      if tR.Err? { return Failure(Rejection(tR.fault, p)); }
       var t := tR.value;
-      var expR := ExpectedTdxOf(prov, t, policy.pinnedLaunch, env.reportData.value);
-      if expR.Err? { return Err(expR.fault); }
+      p := p.(enclaveMeasurement := Some(Registers(t.quote)));
+      assert PartialSound(c, document, nonce, trust, policy, now, p);
+      var expR := ExpectedTdxOf(prov, t, policy, env.reportData.value);
+      if expR.Err? { return Failure(Rejection(expR.fault, p)); }
+      p := p.(expectedMeasurement := Some(expR.value.registers));
+      ExpectedTdxWitnessFrom(c, doc, nonce, trust, policy, now, env, prov, t, expR.value);
+      assert PartialSound(c, document, nonce, trust, policy, now, p);
       var valR := ValidateTdx(t, expR.value);
-      if valR.Err? { return Err(valR.fault); }
-      enclave, expected, codeM, platform, deadline := Registers(t.quote), expR.value.registers, CodeRegsTdx(prov), "tdx", t.deadline;
+      if valR.Err? { return Failure(Rejection(valR.fault, p)); }
+      enclave, expected, platform, deadline := Registers(t.quote), expR.value.registers, "tdx", t.deadline;
       tg, tdxExp := Some(t), Some(expR.value);
     }
     // 5.6
     var keysR := BindChannel(doc.items);
-    if keysR.Err? { return Err(keysR.fault); }
-    var (tls, hpke) := keysR.value;
+    if keysR.Err? { return Failure(Rejection(keysR.fault, p)); }
+    var (tlsKey, hpkeKey) := keysR.value;
     // 5.7.5, 5.8
     var expiry := Min(FreshnessDeadline(prov, MaxAgeOf(policy)), deadline);
-    var out := Outcome(platform, enclave, expected, codeM, doc.items, tls, hpke, expiry, now, ArtifactOf(prov), ConfigOf(prov), ContainersOf(prov));
+    var out := Outcome(platform, enclave, expected, CodeRegsOf(doc, prov), doc.items, tlsKey, hpkeKey, expiry, now, ArtifactOf(prov), ConfigOf(prov), ContainersOf(prov), prov.platform.artifact);
     if doc.cpuFormat == SevFormat { SevCaseFrom(c, doc, trust, policy, now, env.reportData.value, prov, out, qg.value, sevExp.value); }
     else { TdxCaseFrom(c, doc, trust, policy, now, env.reportData.value, prov, out, tg.value, tdxExp.value); }
     assert SevCase(c, doc, trust, policy, now, env.reportData.value, prov, out) || TdxCase(c, doc, trust, policy, now, env.reportData.value, prov, out);
     assert Proves(c, document, nonce, trust, policy, now, out);
-    return Ok(out);
+    return Success(out);
   }
 
   // ---------------------------------------------------------------------------
@@ -5298,7 +5401,9 @@ module Verifier {
   // with the strict reader (a member outside the shape is INVALID_INPUT
   // naming it); the outcome as JSON; the conformance stage runner.
 
-  const PolicyMembers := ["repo", "project", "tag", "digest", "max_age", "pinned_launch", "registry_ids"]
+  /** 3.9.1: the TDX pin members, in register order (3.6.3). */
+  const TdxPinMembers := ["pinned_mrtd", "pinned_rtmr0", "pinned_rtmr1", "pinned_rtmr2", "pinned_rtmr3"]
+  const PolicyMembers := ["repo", "project", "tag", "digest", "max_age", "pinned_launch", "registry_ids"] + TdxPinMembers
   const TrustMembers := ["amd", "intel", "sigstore", "tinfoil"]
   const TinfoilMembers := ["config_keys_pem", "freshness_keys_pem", "registry_roots_pem"]
 
@@ -5338,6 +5443,8 @@ module Verifier {
                       && r.value.maxAge == (if Has(ms, "max_age") then OptIntIn(ms, "max_age", 0, MaxInt64, InvalidInput).value.value else 0)
                       && (r.value.pinnedLaunch.Some? <==> Has(ms, "pinned_launch"))
                       && (r.value.pinnedLaunch.Some? ==> Sigstore.HexOf(ms, "pinned_launch", Sigstore.InvalidPolicy).Ok? && Sigstore.HexOf(ms, "pinned_launch", Sigstore.InvalidPolicy).value == r.value.pinnedLaunch)
+                      && |r.value.pinnedTdx| == 5
+                      && (forall i :: 0 <= i < 5 ==> Sigstore.HexOf(ms, TdxPinMembers[i], Sigstore.InvalidPolicy) == Sigstore.Ok(r.value.pinnedTdx[i]) && (r.value.pinnedTdx[i].Some? <==> Has(ms, TdxPinMembers[i])))
                       && (|r.value.registryIds| > 0 ==> Has(ms, "registry_ids"))
                       && Arr(ms, "registry_ids", InvalidInput).Ok? && |Arr(ms, "registry_ids", InvalidInput).value| == |r.value.registryIds|
                       && forall i :: 0 <= i < |r.value.registryIds| ==> Arr(ms, "registry_ids", InvalidInput).value[i] == JString(r.value.registryIds[i])
@@ -5350,13 +5457,14 @@ module Verifier {
     var digest :- OptStr(ms, "digest", InvalidInput);
     var maxAge :- OptIntIn(ms, "max_age", 0, MaxInt64, InvalidInput);
     var launch :- Lift(Sigstore.HexOf(ms, "pinned_launch", Sigstore.InvalidPolicy), InvalidInput);
+    var tdx :- Collect(seq(5, i requires 0 <= i < 5 => Lift(Sigstore.HexOf(ms, TdxPinMembers[i], Sigstore.InvalidPolicy), InvalidInput)));
     var idsV :- Arr(ms, "registry_ids", InvalidInput);
     var ids :- Collect(seq(|idsV|, i requires 0 <= i < |idsV| => StrOf(idsV[i], "registry_ids")));
     if repo.Some? == project.Some? then Fail(InvalidInput, "policy: exactly one of repo and project")
     else
       assert PinMembers(ms);
       var pin :- ParsePinOf(PinText(ms), project.Some?);
-      Ok(Policy(pin, if maxAge.Some? then maxAge.value else 0, launch, ids))
+      Ok(Policy(pin, if maxAge.Some? then maxAge.value else 0, launch, tdx, ids))
   }
 
   const MaxInt64: int := 0x7FFF_FFFF_FFFF_FFFF
@@ -5472,16 +5580,18 @@ module Verifier {
   }
 
   /** 3.9.1, 3.9.2: Verify with the policy and the trust material as JSON; the policy is read first (3.6.7). */
-  method VerifyJson(c: Crypto, document: bytes, nonce: bytes, trustJson: bytes, policyJson: bytes, now: int) returns (r: Result<Outcome, VerFault>)
+  method VerifyJson(c: Crypto, document: bytes, nonce: bytes, trustJson: bytes, policyJson: bytes, now: int) returns (r: Result<Outcome, Rejection>)
     ensures r.Success? ==> ParsePolicyJson(policyJson).Ok? && ParseTrustJson(trustJson).Ok?
                            && Proves(c, document, nonce, ParseTrustJson(trustJson).value, ParsePolicyJson(policyJson).value, now, r.value)
-    ensures ParsePolicyJson(policyJson).Err? ==> r.Failure? && r.error == ParsePolicyJson(policyJson).fault
-    ensures ParsePolicyJson(policyJson).Ok? && ParseTrustJson(trustJson).Err? ==> r.Failure? && r.error == ParseTrustJson(trustJson).fault
+    ensures r.Failure? && ParsePolicyJson(policyJson).Ok? && ParseTrustJson(trustJson).Ok?
+            ==> PartialSound(c, document, nonce, ParseTrustJson(trustJson).value, ParsePolicyJson(policyJson).value, now, r.error.partial)
+    ensures ParsePolicyJson(policyJson).Err? ==> r.Failure? && r.error == Rejection(ParsePolicyJson(policyJson).fault, NoFacts)
+    ensures ParsePolicyJson(policyJson).Ok? && ParseTrustJson(trustJson).Err? ==> r.Failure? && r.error == Rejection(ParseTrustJson(trustJson).fault, NoFacts)
   {
     var p := ParsePolicyJson(policyJson);
-    if p.Err? { return Failure(p.fault); }
+    if p.Err? { return Failure(Rejection(p.fault, NoFacts)); }
     var t := ParseTrustJson(trustJson);
-    if t.Err? { return Failure(t.fault); }
+    if t.Err? { return Failure(Rejection(t.fault, NoFacts)); }
     r := Verify(c, document, nonce, t.value, p.value, now);
   }
 
@@ -5497,7 +5607,12 @@ module Verifier {
     + ",\"signing_key_hint\":" + Jcs.Quote(c.signingKeyHint) + ",\"registry_id\":" + Jcs.Quote(c.registryId) + ",\"approval_time\":" + Sigstore.IntText(c.approvalTime) + "}"
   }
 
-  /** 3.9.3: `{ platform, enclave_measurement, expected_measurement, code_measurement, items, tls_key, hpke_key, expiry, now, code, config, containers }`. */
+  function ArtifactJson(a: Artifact): string
+  {
+    "{\"repo\":" + Jcs.Quote(a.repo) + ",\"tag\":" + Jcs.Quote(a.tag) + ",\"commit\":" + Jcs.Quote(a.commit) + ",\"subject_name\":" + Jcs.Quote(a.subjectName) + ",\"digest\":" + Jcs.Quote(EncodeHex(a.digest)) + "}"
+  }
+
+  /** 3.9.3: `{ platform, enclave_measurement, expected_measurement, code_measurement, items, tls_key, hpke_key, expiry, now, code, config, containers, platform_artifact }`. */
   function OutcomeJson(o: Outcome): string
   {
     "{\"platform\":" + Jcs.Quote(o.platform)
@@ -5505,9 +5620,22 @@ module Verifier {
     + ",\"items\":[" + Jcs.Join(seq(|o.items|, i requires 0 <= i < |o.items| => ItemJson(o.items[i])), ",") + "]"
     + ",\"tls_key\":" + Jcs.Quote(EncodeHex(o.tlsKey)) + ",\"hpke_key\":" + Jcs.Quote(EncodeHex(o.hpkeKey))
     + ",\"expiry\":" + Sigstore.IntText(o.expiry) + ",\"now\":" + Sigstore.IntText(o.now)
-    + ",\"code\":{\"repo\":" + Jcs.Quote(o.code.repo) + ",\"tag\":" + Jcs.Quote(o.code.tag) + ",\"commit\":" + Jcs.Quote(o.code.commit) + ",\"subject_name\":" + Jcs.Quote(o.code.subjectName) + ",\"digest\":" + Jcs.Quote(EncodeHex(o.code.digest)) + "}"
+    + ",\"code\":" + ArtifactJson(o.code)
     + ",\"config\":" + (if o.config.Some? then ConfigJson(o.config.value) else "null")
-    + ",\"containers\":" + Hexes(o.containers) + "}"
+    + ",\"containers\":" + Hexes(o.containers)
+    + ",\"platform_artifact\":" + ArtifactJson(o.platformArtifact) + "}"
+  }
+
+  /** A value's JSON, or `null`. */
+  function OrNull<T>(o: Option<T>, json: T -> string): string { match o case Some(v) => json(v) case None => "null" }
+
+  /** 3.9.4: `{ cpu_format, code, config, platform_artifact, code_measurement, enclave_measurement, expected_measurement, tls_key, hpke_key_fp }`, each `null` until its layer passed. */
+  function PartialJson(p: Partial): string
+  {
+    "{\"cpu_format\":" + OrNull(p.cpuFormat, Jcs.Quote)
+    + ",\"code\":" + OrNull(p.code, ArtifactJson) + ",\"config\":" + OrNull(p.config, ConfigJson) + ",\"platform_artifact\":" + OrNull(p.platformArtifact, ArtifactJson)
+    + ",\"code_measurement\":" + OrNull(p.codeMeasurement, Hexes) + ",\"enclave_measurement\":" + OrNull(p.enclaveMeasurement, Hexes) + ",\"expected_measurement\":" + OrNull(p.expectedMeasurement, Hexes)
+    + ",\"tls_key\":" + OrNull(p.tlsKey, (b: bytes) => Jcs.Quote(EncodeHex(b))) + ",\"hpke_key_fp\":" + OrNull(p.hpkeKeyFp, (b: bytes) => Jcs.Quote(EncodeHex(b))) + "}"
   }
 
   // ---------------------------------------------------------------------------
@@ -5539,7 +5667,7 @@ module Verifier {
       var v := Verify(c, document, nonce.value, trust, policy, now);
       match v {
         case Success(o) => return Success(Facts(o));
-        case Failure(f) => return Failure(f);
+        case Failure(rj) => return Failure(rj.fault);
       }
     }
     if nonce.Some? && |nonce.value| != 32 { return Failure(VerFault(InvalidInput, "nonce: not 32 bytes", None)); }

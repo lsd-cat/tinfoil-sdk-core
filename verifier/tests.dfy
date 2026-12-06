@@ -1233,7 +1233,7 @@ module VerifierTests {
   const NeedsClockNow: int := 1768435200
   const GoldenNonce := Hx("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
   const GoldenNow: int := 1735689601
-  const GoldenPolicy := Policy(Pin("tinfoilsh/confidential-inference-proxy", None, None, false), 0, None, [])
+  const GoldenPolicy := Policy(Pin("tinfoilsh/confidential-inference-proxy", None, None, false), 0, None, NoTdxPins, [])
 
   function CodeOf<T>(r: Chk<T>): string { match r case Ok(_) => "ok" case Err(f) => CodeString(f.code) }
 
@@ -1358,13 +1358,27 @@ module VerifierTests {
     expect o.tlsKey == Hx("d1a3788930750184f2fe268a222b5c65bab974069573c4afbf656454f066b6e3");
     expect o.hpkeKey == Hx("58c9b3756d738466ace1e27f83a7fe21b3356ec362694aef1506c5f35c766a01");
     expect o.expiry == 1736294401 && |o.items| == 2;
+    expect o.platformArtifact.repo == CvmimageRepo && o.platformArtifact.digest != o.code.digest;  // 5.8.3
     // 5.1.3, 5.7.2.2, 3.5.1: the wrong nonce, a stale clock and a short nonce
     var bad := Verify(c, GoldenDoc, GoldenNonce[..31] + [0], trust, GoldenPolicy, GoldenNow);
-    expect bad.Failure? && CodeString(bad.error.code) == "ENVELOPE_NONCE_MISMATCH";
+    expect bad.Failure? && CodeString(bad.error.fault.code) == "ENVELOPE_NONCE_MISMATCH" && bad.error.partial == NoFacts;
     var stale := Verify(c, GoldenDoc, GoldenNonce, trust, GoldenPolicy, GoldenNow + 604801);
-    expect stale.Failure? && CodeString(stale.error.code) == "FRESHNESS_STALE";
+    expect stale.Failure? && CodeString(stale.error.fault.code) == "FRESHNESS_STALE";
+    // 5.8.5: the envelope's facts, nothing of the layers after it
+    var hpkeFp := c.Sha256(o.hpkeKey);
+    expect stale.error.partial.cpuFormat == Some(SevFormat) && stale.error.partial.tlsKey == Some(o.tlsKey) && stale.error.partial.hpkeKeyFp == Some(hpkeFp);
+    expect stale.error.partial.code.None? && stale.error.partial.enclaveMeasurement.None? && stale.error.partial.expectedMeasurement.None?;
     var short := Verify(c, GoldenDoc, [1, 2, 3], trust, GoldenPolicy, GoldenNow);
-    expect short.Failure? && CodeString(short.error.code) == "INVALID_INPUT";
+    expect short.Failure? && CodeString(short.error.fault.code) == "INVALID_INPUT";
+    // 5.5.6, 5.8.5: a pin conflict rejects at assembly with the provenance's and the quote's facts
+    var pinned := Verify(c, GoldenDoc, GoldenNonce, trust, GoldenPolicy.(pinnedLaunch := Some(Zeros(48))), GoldenNow);
+    expect pinned.Failure? && CodeString(pinned.error.fault.code) == "POLICY_PIN_CONFLICT";
+    expect pinned.error.partial.code == Some(o.code) && pinned.error.partial.platformArtifact == Some(o.platformArtifact) && pinned.error.partial.codeMeasurement == Some(o.codeMeasurement);
+    expect pinned.error.partial.enclaveMeasurement == Some(o.enclaveMeasurement) && pinned.error.partial.expectedMeasurement.None?;
+    var tdxPins := Verify(c, GoldenDoc, GoldenNonce, trust, GoldenPolicy.(pinnedTdx := [None, None, None, None, Some(Zeros(48))]), GoldenNow);
+    expect tdxPins.Failure? && CodeString(tdxPins.error.fault.code) == "POLICY_PIN_CONFLICT";
+    var agreed := Verify(c, GoldenDoc, GoldenNonce, trust, GoldenPolicy.(pinnedLaunch := Some(o.enclaveMeasurement[0])), GoldenNow);
+    expect agreed.Success?;
   }
 
   /** The golden document's assembled state: the quote, the expected state, the endorsements, the code values and the report data. */
@@ -1385,7 +1399,7 @@ module VerifierTests {
     ends := p.platform.endorsements;
     code := p.code.values;
     rd := env.value.reportData.value;
-    var exp := AssembleSev(ends, q, code, None, rd);
+    var exp := AssembleSev(ends, q, code, None, NoTdxPins, rd);
     expect exp.Ok? && ValidateSev(q, exp.value).Ok?;
     e := exp.value;
   }
@@ -1417,9 +1431,9 @@ module VerifierTests {
   /** 5.5.2, 5.5.3, 5.5.6, 5.6, 5.2.35: the golden policy cases on the machines, the pins, the channel keys and the deadline. */
   method {:test} {:isolate_assertions} {:timeLimit 300} GoldenAssemblyCases() {
     var q, e, ends, code, rd, p, doc := GoldenState();
-    expect CodeOf(AssembleSev(ends.(machines := []), q, code, None, rd)) == "POLICY_NOT_ENDORSED";                                      // i5
-    expect CodeOf(AssembleSev(ends, q, code, Some(Zeros(48)), rd)) == "POLICY_PIN_CONFLICT";                                            // 5.5.6
-    expect CodeOf(AssembleSev(ends, q.(product := Turin), code, None, rd)) == "POLICY_UNRESOLVED";                                      // 5.5.3
+    expect CodeOf(AssembleSev(ends.(machines := []), q, code, None, NoTdxPins, rd)) == "POLICY_NOT_ENDORSED";                                      // i5
+    expect CodeOf(AssembleSev(ends, q, code, Some(Zeros(48)), NoTdxPins, rd)) == "POLICY_PIN_CONFLICT";                                            // 5.5.6
+    expect CodeOf(AssembleSev(ends, q.(product := Turin), code, None, NoTdxPins, rd)) == "POLICY_UNRESOLVED";                                      // 5.5.3
   }
 
   /** 5.6, 5.2.35: the golden channel keys and the freshness deadline. */
@@ -1561,7 +1575,22 @@ module VerifierTests {
     expect o.hpkeKey == Hx("58c9b3756d738466ace1e27f83a7fe21b3356ec362694aef1506c5f35c766a01");
     expect o.expiry == 1736294401 && |o.items| == 2;
     var pinned := Verify(c, TdxGoldenDoc, GoldenNonce, trust, GoldenPolicy.(pinnedLaunch := Some(Zeros(48))), GoldenNow);
-    expect pinned.Failure? && CodeString(pinned.error.code) == "POLICY_PIN_CONFLICT";
+    expect pinned.Failure? && CodeString(pinned.error.fault.code) == "POLICY_PIN_CONFLICT";
+    // 3.6.3, 5.5.6, 5.5.7: TDX pins fix the open registers and must agree with the fixed ones
+    var m := o.enclaveMeasurement;
+    var fixed := Verify(c, TdxGoldenDoc, GoldenNonce, trust, GoldenPolicy.(pinnedTdx := [Some(m[0]), Some(m[1]), None, None, Some(Zeros(48))]), GoldenNow);
+    expect fixed.Success? && fixed.value == o;
+    var otherMrtd := Verify(c, TdxGoldenDoc, GoldenNonce, trust, GoldenPolicy.(pinnedTdx := [Some(Zeros(48)), None, None, None, None]), GoldenNow);
+    expect otherMrtd.Failure? && CodeString(otherMrtd.error.fault.code) == "POLICY_MEASUREMENT_MISMATCH";
+    expect otherMrtd.error.partial.expectedMeasurement == Some([Zeros(48)] + m[1..]) && otherMrtd.error.partial.enclaveMeasurement == Some(m);
+    var otherRtmr1 := Verify(c, TdxGoldenDoc, GoldenNonce, trust, GoldenPolicy.(pinnedTdx := [None, None, Some(Zeros(48)), None, None]), GoldenNow);
+    expect otherRtmr1.Failure? && CodeString(otherRtmr1.error.fault.code) == "POLICY_PIN_CONFLICT" && otherRtmr1.error.partial.expectedMeasurement.None?;
+    var both := Verify(c, TdxGoldenDoc, GoldenNonce, trust, GoldenPolicy.(pinnedLaunch := Some(Zeros(48)), pinnedTdx := [Some(m[0]), None, None, None, None]), GoldenNow);
+    expect both.Failure? && CodeString(both.error.fault.code) == "INVALID_INPUT";
+    var short := Verify(c, TdxGoldenDoc, GoldenNonce, trust, GoldenPolicy.(pinnedTdx := [Some(Zeros(47)), None, None, None, None]), GoldenNow);
+    expect short.Failure? && CodeString(short.error.fault.code) == "INVALID_INPUT";
+    var four := Verify(c, TdxGoldenDoc, GoldenNonce, trust, GoldenPolicy.(pinnedTdx := [None, None, None, None]), GoldenNow);
+    expect four.Failure? && CodeString(four.error.fault.code) == "INVALID_INPUT";
   }
 
   /** 5.5.7, 5.5.27 to 5.5.32: the golden TDX policy cases, one rule per mutation. */
@@ -1578,15 +1607,15 @@ module VerifierTests {
     expect tR.Ok?;
     var t := tR.value;
     var ends, code, rd := prov.value.platform.endorsements, prov.value.code.values, env.value.reportData.value;
-    var expR := AssembleTdx(ends, t, code, None, rd);
+    var expR := AssembleTdx(ends, t, code, None, NoTdxPins, rd);
     expect expR.Ok?;
     var e := expR.value;
     expect ValidateTdx(t, e).Ok? && e.registers == Registers(t.quote);
     var b := t.quote.body;
-    expect CodeOf(AssembleTdx(ends.(machines := []), t, code, None, rd)) == "POLICY_NOT_ENDORSED";
-    expect CodeOf(AssembleTdx(ends, t.(quote := t.quote.(body := b.(mrTd := Zeros(48)))), code, None, rd)) == "POLICY_UNRESOLVED";                    // t14
-    expect CodeOf(AssembleTdx(ends, t.(quote := t.quote.(body := b.(rtmrs := [Zeros(48)] + b.rtmrs[1..]))), code, None, rd)) == "POLICY_UNRESOLVED";  // t17
-    expect CodeOf(AssembleTdx(ends, t, code.(shape := code.shape.(cpus := code.shape.cpus + 1)), None, rd)) == "POLICY_UNRESOLVED";                   // st1
+    expect CodeOf(AssembleTdx(ends.(machines := []), t, code, None, NoTdxPins, rd)) == "POLICY_NOT_ENDORSED";
+    expect CodeOf(AssembleTdx(ends, t.(quote := t.quote.(body := b.(mrTd := Zeros(48)))), code, None, NoTdxPins, rd)) == "POLICY_UNRESOLVED";                    // t14
+    expect CodeOf(AssembleTdx(ends, t.(quote := t.quote.(body := b.(rtmrs := [Zeros(48)] + b.rtmrs[1..]))), code, None, NoTdxPins, rd)) == "POLICY_UNRESOLVED";  // t17
+    expect CodeOf(AssembleTdx(ends, t, code.(shape := code.shape.(cpus := code.shape.cpus + 1)), None, NoTdxPins, rd)) == "POLICY_UNRESOLVED";                   // st1
     expect CodeOf(ValidateTdx(t.(quote := t.quote.(qeVendorId := Zeros(16))), e)) == "POLICY_FIELD_MISMATCH";                                          // t4
     expect CodeOf(ValidateTdx(t.(quote := t.quote.(body := b.(mrSeam := Zeros(48)))), e)) == "POLICY_FIELD_MISMATCH";                                   // t7
     expect CodeOf(ValidateTdx(t.(quote := t.quote.(body := b.(tdAttributes := [1] + b.tdAttributes[1..]))), e.(tdx := e.tdx.(tdAttributes := [1] + b.tdAttributes[1..])))) == "POLICY_FIELD_MISMATCH"; // DEBUG refused whatever the policy (Go)
@@ -2044,7 +2073,7 @@ module VerifierTests {
     expect |GoldenNonce| == 32;
     var trust := Trust(ConfigRoot, [ConfigChain], [], [ConfigKey], [ConfigKey], [ConfigKey]);
     var pin := Pin("acme/app", None, None, true);
-    var policy := Policy(pin, 0, None, []);
+    var policy := Policy(pin, 0, None, NoTdxPins, []);
     var r := Verify(c, ConfigDoc, GoldenNonce, trust, policy, ConfigNow);
     expect r.Success?;
     var o := r.value;
@@ -2055,19 +2084,19 @@ module VerifierTests {
     expect o.codeMeasurement == [seq(48, _ => 0x11 as uint8)] && o.enclaveMeasurement == o.codeMeasurement && o.expectedMeasurement == o.codeMeasurement;
     expect o.containers == [Hx("161066bbec13a8a649a43e0c950d0d93e2994b571a1b7034d3d65dd6b00779f5")] && o.expiry == ConfigNow + 604800;
     // 3.6.2: a repository pin with the config profile
-    var repoPin := Verify(c, ConfigDoc, GoldenNonce, trust, Policy(Pin("acme/app", None, None, false), 0, None, []), ConfigNow);
-    expect repoPin.Failure? && CodeString(repoPin.error.code) == "PROVENANCE_PIN_MISMATCH";
+    var repoPin := Verify(c, ConfigDoc, GoldenNonce, trust, Policy(Pin("acme/app", None, None, false), 0, None, NoTdxPins, []), ConfigNow);
+    expect repoPin.Failure? && CodeString(repoPin.error.fault.code) == "PROVENANCE_PIN_MISMATCH";
     // 5.2.26.2, 5.2.29.1, 5.7.3.2, 3.6.6
-    var revision := Verify(c, ConfigDoc, GoldenNonce, trust, Policy(Pin("acme/app", Some("r8"), None, true), 0, None, []), ConfigNow);
-    expect revision.Failure? && CodeString(revision.error.code) == "PROVENANCE_PIN_MISMATCH";
-    var registry := Verify(c, ConfigDoc, GoldenNonce, trust, Policy(pin, 0, None, [RegistryIdPrefix + seq(32, _ => 'a')]), ConfigNow);
-    expect registry.Failure? && CodeString(registry.error.code) == "PROVENANCE_APPROVAL";
+    var revision := Verify(c, ConfigDoc, GoldenNonce, trust, Policy(Pin("acme/app", Some("r8"), None, true), 0, None, NoTdxPins, []), ConfigNow);
+    expect revision.Failure? && CodeString(revision.error.fault.code) == "PROVENANCE_PIN_MISMATCH";
+    var registry := Verify(c, ConfigDoc, GoldenNonce, trust, Policy(pin, 0, None, NoTdxPins, [RegistryIdPrefix + seq(32, _ => 'a')]), ConfigNow);
+    expect registry.Failure? && CodeString(registry.error.fault.code) == "PROVENANCE_APPROVAL";
     var stale := Verify(c, ConfigDoc, GoldenNonce, trust, policy, ConfigNow + 604801);
-    expect stale.Failure? && CodeString(stale.error.code) == "FRESHNESS_STALE";
+    expect stale.Failure? && CodeString(stale.error.fault.code) == "FRESHNESS_STALE";
     var noKeys := Verify(c, ConfigDoc, GoldenNonce, trust.(configKeys := []), policy, ConfigNow);
-    expect noKeys.Failure? && CodeString(noKeys.error.code) == "INVALID_INPUT";
+    expect noKeys.Failure? && CodeString(noKeys.error.fault.code) == "INVALID_INPUT";
     var otherKey := Verify(c, ConfigDoc, GoldenNonce, trust.(configKeys := DefaultKeys), policy, ConfigNow);
-    expect otherKey.Failure? && CodeString(otherKey.error.code) == "PROVENANCE_BUNDLE" && otherKey.error.cause == Some(Sigstore.KeyNotTrusted);
+    expect otherKey.Failure? && CodeString(otherKey.error.fault.code) == "PROVENANCE_BUNDLE" && otherKey.error.fault.cause == Some(Sigstore.KeyNotTrusted);
     // 4.4.1: the embedded signing key is a P-256 SPKI with the hint of its PEM
     var h := c.Sha256(TinfoilSigningKey);
     expect IsP256Spki(TinfoilSigningKey) && Base64.Encode(h) == "J4/dwixneOvUPEEizF3WGcRiLOpQvzk5Kd8ThACLK60=";
@@ -2081,9 +2110,12 @@ module VerifierTests {
     var pem := "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEcadRPBdmNf1LPWYcY9AZ2Crrqxsy\nnqzLE7k3kahjPxIM42bgZbze0GnT/EmGqe1w6So5AhmXci8By8Azt8gAhw==\n-----END PUBLIC KEY-----\n";
     expect PemKey(pem) == Some(TinfoilSigningKey);  // 4.4.1
     var p := ParsePolicyJson(AsciiBytes("{\"project\":\"org/app\",\"tag\":\"r1\",\"max_age\":60,\"registry_ids\":[\"https://registry.tinfoil.sh/scopes/public\"]}"));
-    expect p.Ok? && p.value == Policy(Pin("org/app", Some("r1"), None, true), 60, None, ["https://registry.tinfoil.sh/scopes/public"]);
+    expect p.Ok? && p.value == Policy(Pin("org/app", Some("r1"), None, true), 60, None, NoTdxPins, ["https://registry.tinfoil.sh/scopes/public"]);
     var q := ParsePolicyJson(AsciiBytes("{\"repo\":\"o/n@v1\",\"digest\":\"" + EncodeHex(seq(32, _ => 1 as uint8)) + "\",\"pinned_launch\":\"00\"}"));
-    expect q.Ok? && q.value == Policy(Pin("o/n", Some("v1"), Some(seq(32, _ => 1 as uint8)), false), 0, Some([0]), []);
+    expect q.Ok? && q.value == Policy(Pin("o/n", Some("v1"), Some(seq(32, _ => 1 as uint8)), false), 0, Some([0]), NoTdxPins, []);
+    var w := ParsePolicyJson(AsciiBytes("{\"repo\":\"o/n\",\"pinned_rtmr3\":\"00\",\"pinned_mrtd\":\"0102\"}"));
+    expect w.Ok? && w.value.pinnedTdx == [Some([1, 2]), None, None, None, Some([0])] && w.value.pinnedLaunch.None?;
+    expect ParsePolicyJson(AsciiBytes("{\"repo\":\"o/n\",\"pinned_rtmr4\":\"00\"}")) == Fail(InvalidInput, "policy: unknown member pinned_rtmr4");
     expect ParsePolicyJson(AsciiBytes("{\"repo\":\"o/n\",\"registry_id\":[]}")) == Fail(InvalidInput, "policy: unknown member registry_id");
     expect ParsePolicyJson(AsciiBytes("{\"tag\":\"v1\"}")) == Fail(InvalidInput, "policy: exactly one of repo and project");
     expect ParsePolicyJson(AsciiBytes("{\"repo\":\"o/n\",\"max_age\":-1}")).Err?;
