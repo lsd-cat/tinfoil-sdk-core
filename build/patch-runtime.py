@@ -53,6 +53,21 @@ Running it twice is a no-op.
       ImmutableArray (GoByteArray) instead; slices share it, a concatenation
       of byte arrays flattens to bytes, ToByteArray copies leaf by leaf, and
       the places that assumed the boxed array accept any ImmutableArray.
+      ArrayRangeToSeq (the cores' `a[..n]` of a uint8 or char array: every
+      decoder's output) builds a GoByteArray or a GoCodePointArray from the
+      array's elements instead of boxing each one twice (the anySlice copy,
+      then SeqOf's); equality of a pair that is not both native compares
+      element by element.
+  rs: inside a nested module (every Kit.* module) the Rust backend emits a
+      newtype literal as `truncate!(int!(34), u32)`, a length taken as a
+      newtype as `truncate!(s.cardinality(), u32)` and a sequence read at a
+      native index as `s.get(&int!((&i).clone()))`: a heap integer (Arc<BigInt>)
+      allocated and dropped per literal, per length and per read, so a uint32
+      loop in the kit paid five allocations per character. They become the
+      native forms (`34u32`, `s.cardinality_usize() as u32`,
+      `s.get_usize(i as usize)`), the same values: the literal fits the
+      newtype (verified), the length is below the newtype's range (guarded),
+      and a native index converts to usize exactly as the integer did.
   all: the generated printer (Go String, JS toString, Python __dafnystr__ and
       __repr__, Rust DafnyPrint and Debug, Java toString) of every constructor
       in SECRET_TYPES is replaced by "<Module>.<Datatype>.<Ctor>(<redacted>)",
@@ -354,7 +369,9 @@ GO = [
 	if lok && rok {
 		return slices.Equal(lb.contents[:index], rb.contents[:index])
 	}
-	if lok || rok {
+	_, lnative := left.ToArray().(GoNativeArray)
+	_, rnative := right.ToArray().(GoNativeArray)
+	if !lnative || !rnative {
 		for i := uint32(0); i < index; i++ {
 			if !AreEqual(left.Select(i), right.Select(i)) {
 				return false
@@ -406,6 +423,29 @@ func (array GoByteArray) Bytes() []byte {
 
 func (array GoByteArray) String() string {
 	return "dafny.GoByteArray"
+}
+
+// A GoCodePointArray is an ImmutableArray over code points: a string the cores
+// build in a char array (every decoder's text) stays four bytes per character,
+// nothing for the GC to scan; an ASCII element boxes without allocating.
+type GoCodePointArray struct {
+	contents []CodePoint
+}
+
+func (array GoCodePointArray) Length() uint32 {
+	return uint32(len(array.contents))
+}
+
+func (array GoCodePointArray) Select(i uint32) interface{} {
+	return array.contents[i]
+}
+
+func (array GoCodePointArray) Subarray(lo uint32, hi uint32) ImmutableArray {
+	return GoCodePointArray{contents: array.contents[lo:hi]}
+}
+
+func (array GoCodePointArray) String() string {
+	return "dafny.GoCodePointArray"
 }
 
 // ConcatBytes flattens a sequence whose leaves are all byte arrays into one
@@ -496,6 +536,38 @@ func appendBytes(out []byte, s Sequence) []byte {
     ),
 ]
 
+GO.append(
+    (
+        """	anySlice := array.anySlice(lo, hi)
+	seq := SeqOf(anySlice...)
+	seq.IsString_set_(isString)
+	return seq
+}""",
+        """	iLo, iHi := 0, array.dimensionLength(0)
+	if !lo.IsNilInt() {
+		iLo = lo.Int()
+	}
+	if !hi.IsNilInt() {
+		iHi = hi.Int()
+	}
+	if bytes, ok := array.(*arrayForByte); ok {
+		seq := New_ArraySequence_()
+		seq.Ctor__(GoByteArray{contents: slices.Clone(bytes.contents[iLo:iHi])}, false)
+		return seq
+	}
+	if chars, ok := array.(*arrayForCodePoint); ok {
+		seq := New_ArraySequence_()
+		seq.Ctor__(GoCodePointArray{contents: slices.Clone(chars.contents[iLo:iHi])}, true)
+		return seq
+	}
+	anySlice := array.anySlice(lo, hi)
+	seq := SeqOf(anySlice...)
+	seq.IsString_set_(isString)
+	return seq
+}""",
+    ),
+)
+
 GO_FROM_DAFNY = [
     (
         """func (_this *ConcatSequence) ToArray() ImmutableArray {
@@ -542,6 +614,31 @@ def unspread(path: Path) -> None:
     if "Seq.of(..." in text:
         sys.exit(f"{path}: a spread into Seq.of remains; update build/patch-runtime.py")
     path.write_text(text)
+
+
+# The Rust rewrites, each (pattern, replacement); see the docstring. Applied everywhere in the bundle: the forms are
+# the backend's for a native-typed operand and only ever appear with one.
+RS_NATIVE = [
+    (r"truncate!\(int!\((\d+)\), (u8|u16|u32|u64|usize)\)", r"\1\2"),
+    (r"truncate!\(([\w.]+)\.cardinality\(\), (u8|u16|u32|u64|usize)\)", r"(\1.cardinality_usize() as \2)"),
+    (r"\.get\(&int!\((\d+)\)\)", r".get_usize(\1)"),
+    (r"\.get\(&int!\(\(&(\w+)\)\.clone\(\)\)\)", r".get_usize(\1 as usize)"),
+    (r"\.get\(&int!\(\(&(\([^()]*\))\)\.clone\(\)\)\)", r".get_usize(\1 as usize)"),
+]
+
+
+def native_ints(path: Path) -> None:
+    if not path.exists():  # generate.sh runs before the Rust bundle exists
+        return
+    text = path.read_text()
+    counts = []
+    for pattern, replacement in RS_NATIVE:
+        text, n = re.subn(pattern, replacement, text)
+        counts.append(n)
+    if not any(counts) and "cardinality_usize() as" not in text:
+        sys.exit(f"{path}: no bigint wrapper of a native operand found; the Dafny backend changed, update build/patch-runtime.py")
+    path.write_text(text)
+    print(f"native_ints: {sum(counts)} Rust bigint wrappers rewritten ({', '.join(map(str, counts))})")
 
 
 # The modules whose static members may await, and the trait methods they reach
@@ -655,4 +752,5 @@ if __name__ == "__main__":
     patch(here / "python/generated/_dafny/__init__.py", PY)
     patch(here / "go/generated/dafny/dafny.go", GO)
     patch(here / "go/generated/dafny/dafnyFromDafny.go", GO_FROM_DAFNY)
+    native_ints(here / "rust/generated/src/ehbp_events.rs")
     redact_all(here)

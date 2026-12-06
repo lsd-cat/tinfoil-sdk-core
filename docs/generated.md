@@ -105,9 +105,14 @@ Every bundle carries the Sigstore and verifier cores (Swift links the Rust
 crate through `ports/rust/ffi`). Two things the Rust backend needed: the
 runtime's `small-int` feature is off (`DafnyInt` is a big integer; the
 Sigstore core's curve-point check and the verifier's DER integers exceed 64
-bits), and `Kit.Utf8Strict` casts its code point through `int` before `char`
-(`shared/kit/Utf8Strict.dfy`, marked `shortcut:`): the backend emits `cp as
-char` for a `uint32`, which is not Rust. The crate builds in about 45 s
+bits), and no `uint32` is cast to `char` (`Kit.Utf8Strict` stores an ASCII
+byte as its char and casts the other code points through `int`,
+`Kit.Base64.Digit8` casts a byte): the backend emits `cp as char` for a
+`uint32`, which is not Rust. A third is patched after translation: inside a
+nested module (every `Kit.*` module) the backend wraps a newtype literal, a
+length and a sequence index in a heap integer (`truncate!(int!(1), u32)`,
+`s.get(&int!((&i).clone()))`); `native_ints` in `build/patch-runtime.py`
+rewrites them to the native forms. The crate builds in about 45 s
 (debug, with the runtime) to a 65 MB debug rlib, 12 MB in release.
 
 Both scripts then run `build/patch-runtime.py`. It patches whichever bundles exist.
@@ -145,7 +150,7 @@ After a checkout run `./build/generate.sh && ./build/generate-events.sh`. Then e
 | Kotlin | `cd ports/kotlin && ./gradlew -PnoAndroid assemble` |
 | Swift | `./ports/swift/build-core.sh && swift build` |
 
-Besides the three performance patches and `asyncify`, `build/patch-runtime.py` redacts the printers of every secret-bearing constructor.
+Besides the four performance patches and `asyncify`, `build/patch-runtime.py` redacts the printers of every secret-bearing constructor.
 Every backend generates a string rendering for each datatype.
 
 | Backend | Printer |

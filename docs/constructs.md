@@ -19,8 +19,9 @@ every size says why.
 shim, the `Bytes` sequence and the unspread conversions for JS, the
 `bytes`-backed sequence for Python, the `GoByteArray` for Go. In that
 configuration the input sequence is also built from native bytes, as a port
-builds it (`INPUT` in the runner). Rust and Java have no performance patch:
-one column each. A checksum per kernel is compared across every cell, so a
+builds it (`INPUT` in the runner). Rust and Java have no runtime patch: one
+column each (the Rust column predates `native_ints`, the rewrite of the
+backend's heap-integer wrappers in a nested module; `docs/generated.md`). A checksum per kernel is compared across every cell, so a
 patch that computed something else would show.
 
 ## 2. The table
@@ -89,7 +90,7 @@ Per backend:
 | Go | The `GoByteArray` patch changes nothing in these kernels (ratios 0.8x to 1.4x, noise): the sequences here are built by Dafny code, which boxes each byte, and the patch only unboxes what the port hands in. Reads cost 5 ns per element boxed, 2 ns from an array. The two codecs run at 50 ns per byte (UTF-8) and 16 ns per character (base64); the UTF-8 loop pays the boxed read plus a `char` array write. |
 | JS | Stock Dafny JS is as slow as Python: every integer is a bignumber.js object, a loop step with an `int` index is 1.4 µs, an indexed read 120 ns. The number shim and the `Bytes` sequence are 5x to 47x on indexed reads (20x), slices (12x), unbounded loops (47x), the small loop (8x), `Option` and datatype matches (8x and 6x) and recursion (4x); they do not help a string compare, a member lookup, an array build or the conversions (0.7x to 1.7x). The `unspread` patch is what makes a million-element sequence possible at all. Patched, the codecs are 144 ns per byte and 56 ns per character: still 3 to 4 times Go. |
 | Python | The stock and patched columns are equal (0.7x to 1.5x, noise): the `bytes`-backed sequence helps a slice (1.5x) and nothing else, so Python's costs are intrinsic to the interpreter and only fewer operations help. An indexed read is 150 ns, a loop step 75 ns, an `Option` or a datatype per element 1.6 to 2 µs, a string member lookup 14 µs, the codecs 1 µs per byte and 0.5 µs per character. |
-| Rust | No patch. The fastest reads (an array read vectorises to 0.13 ns, a bounded loop step 0.24 ns), but a sequence read is 10 ns and a string compare 211 ns: `Sequence` is an `Rc` tree and `get` clones. `base64Decode` at 103 ns per character against Go's 16 is the anomaly of the table: its loop reads four characters with `s.get(&int!(i))`, each a `DafnyInt` allocation and an `Rc` clone, where the UTF-8 loop reads one byte per step (55 ns). A `concatPerStep` of one million elements overflows the stack when the lazy tree is flattened. |
+| Rust | No runtime patch (the column predates `native_ints`). The fastest reads (an array read vectorises to 0.13 ns, a bounded loop step 0.24 ns), but a sequence read is 10 ns and a string compare 211 ns: `Sequence` is an `Rc` tree and `get` clones. `base64Decode` at 103 ns per character against Go's 16 is the anomaly of the table: its loop reads four characters with `s.get(&int!(i))`, each a `DafnyInt` allocation and an `Rc` clone, where the UTF-8 loop reads one byte per step (55 ns). A `concatPerStep` of one million elements overflows the stack when the lazy tree is flattened. |
 | Java | No patch. The JIT makes most kernels the fastest of the table (a sequence read 0.7 ns, a string compare 9 ns, the codecs 6 and 11 ns): a `seq<uint8>` is a byte array and `string` compare is `Arrays.equals`. The `int` loop step (48 ns, `BigInteger`) and recursion (76 ns) are the costs that remain. The 10,000-step kernels (`loop`, `recursion`) are the least precise cells here: the process is short and the JIT warm-up is in it. |
 
 What this says about the patches: Go's and Python's byte-backed sequences
