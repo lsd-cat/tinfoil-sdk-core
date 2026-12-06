@@ -15,7 +15,8 @@ import (
 // refuses is answered with its status (400, 422 problem document or 500)
 // before the handler runs; a frame that fails after the handler started
 // fails its read and, once the handler returns, is answered with a 400 or,
-// if the response has started, aborts it (SPEC 5.2).
+// if the response has started, aborts it (SPEC 5.2). The handler may write
+// before its read ends (SPEC 5.2): the body stays readable.
 func (i *Identity) Middleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -30,6 +31,8 @@ func (i *Identity) Middleware() func(http.Handler) http.Handler {
 				// The handler reads the core's plaintext stream in place of the wire body.
 				r.Body, r.ContentLength = &native.Body{X: x}, -1
 				r.Header.Del("Content-Length")
+				// net/http would otherwise drain and close the body at the first write.
+				_ = http.NewResponseController(w).EnableFullDuplex()
 				next.ServeHTTP(&responseWriter{ResponseWriter: w, x: x}, r)
 			}
 			x.Start(r.Header, r.Body != nil && r.Body != http.NoBody)

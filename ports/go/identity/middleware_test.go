@@ -2,6 +2,7 @@ package identity_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdh"
 	"crypto/hpke"
 	"encoding/binary"
@@ -14,6 +15,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/client"
 	"github.com/lsd-cat/tinfoil-sdk-core/ports/go/identity"
@@ -328,4 +330,47 @@ func TestMiddlewareLateDecryptFailureAfterResponseStartedAbortsConnection(t *tes
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	_, err = io.ReadAll(resp.Body)
 	assert.Error(t, err, "the response must not end as a complete message")
+}
+
+// A handler may answer while the request body is still being read (SPEC
+// 5.2); the core's client streams a 1 MiB body and decrypts the whole reply.
+func TestMiddlewareHandlerWritesWhileReading(t *testing.T) {
+	serverIdentity, err := identity.NewIdentity()
+	require.NoError(t, err)
+	want := make([]byte, 1<<20)
+	for i := range want {
+		want[i] = byte(i)
+	}
+	for name, handler := range map[string]http.HandlerFunc{
+		"copy": func(w http.ResponseWriter, r *http.Request) { _, _ = io.Copy(w, r.Body) },
+		"write first": func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write(want[:2])
+			_, _ = io.Copy(w, r.Body)
+		},
+		"write at half": func(w http.ResponseWriter, r *http.Request) {
+			half := make([]byte, len(want)/2)
+			_, _ = io.ReadFull(r.Body, half)
+			_, _ = w.Write(half)
+			_, _ = io.Copy(w, r.Body)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(serverIdentity.Middleware()(handler))
+			defer srv.Close()
+			tr, err := client.New(srv.URL, client.PublicKey(serverIdentity.MarshalPublicKey()))
+			require.NoError(t, err)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, bytes.NewReader(want))
+			resp, err := (&http.Client{Transport: tr}).Do(req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			got, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			if name == "write first" {
+				got = got[2:]
+			}
+			assert.True(t, bytes.Equal(want, got), "got %d of %d bytes", len(got), len(want))
+		})
+	}
 }
