@@ -989,11 +989,15 @@ module Verifier {
     exists keys :: Sigstore.Proves(c, bundle, root, policy, DigestInput(digest), keys, digest, v)
   }
 
-  /** 5.2.1: one bundle through the Sigstore core; a failure is PROVENANCE_BUNDLE with the core's code nested (6.1.3). */
-  method VerifyBundle(c: Crypto, kind: Kind, bundle: bytes, root: bytes, policy: Sigstore.Policy, digest: bytes) returns (r: Chk<Sigstore.Verified>)
+  /** 5.2.1: one bundle through the Sigstore core; a failure is PROVENANCE_BUNDLE with the core's code nested (6.1.3).
+      `rt` is the root LoadRoot returned for `root` when the caller loaded it once (the release profile verifies four
+      bundles against one root); None loads it here. */
+  method VerifyBundle(c: Crypto, kind: Kind, bundle: bytes, root: bytes, rt: Option<Sigstore.Root>, policy: Sigstore.Policy, digest: bytes) returns (r: Chk<Sigstore.Verified>)
+    requires rt.Some? ==> Sigstore.Loaded(c, root, rt.value)
     ensures r.Ok? ==> Passed(c, bundle, root, policy, digest, r.value)
     ensures r.Err? ==> r.fault.code == ProvenanceBundle
   {
+    if rt.Some? { r := VerifyBundleWith(c, kind, bundle, rt.value, root, policy, digest); return; }
     var out := Sigstore.Verify(c, bundle, root, policy, DigestInput(digest));
     match out {
       case Success(v) => return Ok(v);
@@ -1204,14 +1208,15 @@ module Verifier {
   }
 
   /** 5.2.7 to 5.2.11: the code bundle of the release profile. */
-  method AuthenticateCode(c: Crypto, doc: Doc, pin: Pin, root: bytes) returns (r: Chk<CodeOut>)
+  method AuthenticateCode(c: Crypto, doc: Doc, pin: Pin, root: bytes, rt: Option<Sigstore.Root>) returns (r: Chk<CodeOut>)
+    requires rt.Some? ==> Sigstore.Loaded(c, root, rt.value)
     ensures r.Ok? ==> CodePassed(c, doc, pin, root, r.value)
     ensures r.Err? ==> Layer(r.fault.code) == "provenance"
   {
     var inputs := CodeInputs(doc, pin);
     if inputs.Err? { return Err(inputs.fault); }
     var (e, tag, digest) := inputs.value;
-    var vR := VerifyBundle(c, CodeKind, BundleBytes(e), root, PolicyOf(CodeKind, pin.repo), digest);
+    var vR := VerifyBundle(c, CodeKind, BundleBytes(e), root, rt, PolicyOf(CodeKind, pin.repo), digest);
     if vR.Err? { return Err(vR.fault); }
     var v := vR.value;
     var stR := ParseStatement(v.statement);
@@ -1567,14 +1572,15 @@ module Verifier {
   }
 
   /** 5.2.12.2 to 5.2.16: one platform entry's bundle and artifact under the profile's format. */
-  method AuthenticatePlatformEntry(c: Crypto, e: Entry, root: bytes, v2: bool) returns (r: Chk<PlatformOut>)
+  method AuthenticatePlatformEntry(c: Crypto, e: Entry, root: bytes, rt: Option<Sigstore.Root>, v2: bool) returns (r: Chk<PlatformOut>)
+    requires rt.Some? ==> Sigstore.Loaded(c, root, rt.value)
     ensures r.Ok? ==> PlatformEntryPassed(c, e, root, v2, r.value)
     ensures r.Err? ==> Layer(r.fault.code) == "provenance"
   {
     var inputs := PlatformEntryInputs(e);
     if inputs.Err? { return Err(inputs.fault); }
     var digest := inputs.value;
-    var vR := VerifyBundle(c, PlatformKind, BundleBytes(e), root, PolicyOf(PlatformKind, ""), digest);
+    var vR := VerifyBundle(c, PlatformKind, BundleBytes(e), root, rt, PolicyOf(PlatformKind, ""), digest);
     if vR.Err? { return Err(vR.fault); }
     var v := vR.value;
     var stR := ParseStatement(v.statement);
@@ -1596,13 +1602,14 @@ module Verifier {
   }
 
   /** 5.2.12 to 5.2.16: the release profile's platform bundle and its artifact. */
-  method AuthenticatePlatform(c: Crypto, doc: Doc, root: bytes) returns (r: Chk<PlatformOut>)
+  method AuthenticatePlatform(c: Crypto, doc: Doc, root: bytes, rt: Option<Sigstore.Root>) returns (r: Chk<PlatformOut>)
+    requires rt.Some? ==> Sigstore.Loaded(c, root, rt.value)
     ensures r.Ok? ==> PlatformPassed(c, doc, root, r.value)
     ensures r.Err? ==> Layer(r.fault.code) == "provenance"
   {
     var inputs := PlatformInputs(doc);
     if inputs.Err? { return Err(inputs.fault); }
-    r := AuthenticatePlatformEntry(c, inputs.value.0, root, false);
+    r := AuthenticatePlatformEntry(c, inputs.value.0, root, rt, false);
   }
 
   // --- 5.2.17 to 5.2.19, 5.7.2: the freshness witnesses ------------------------
@@ -1701,14 +1708,15 @@ module Verifier {
   }
 
   /** 5.2.17 to 5.2.19 with 5.7.2: one freshness witness; returns its log time. */
-  method VerifyWitness(c: Crypto, doc: Doc, id: string, a: Artifact, root: bytes, now: int, maxAge: nat) returns (r: Chk<int>)
+  method VerifyWitness(c: Crypto, doc: Doc, id: string, a: Artifact, root: bytes, rt: Option<Sigstore.Root>, now: int, maxAge: nat) returns (r: Chk<int>)
+    requires rt.Some? ==> Sigstore.Loaded(c, root, rt.value)
     ensures r.Ok? ==> WitnessPassed(c, doc, id, a, root, now, maxAge, r.value)
     ensures r.Err? ==> Layer(r.fault.code) == "provenance"
   {
     var eR := WitnessEntry(doc, id);
     if eR.Err? { return Err(eR.fault); }
     var bundle := BundleBytes(eR.value);
-    var vR := VerifyBundle(c, WitnessKind, bundle, root, PolicyOf(WitnessKind, ""), a.digest);
+    var vR := VerifyBundle(c, WitnessKind, bundle, root, rt, PolicyOf(WitnessKind, ""), a.digest);
     if vR.Err? { return Err(vR.fault); }
     var stR := ParseStatement(vR.value.statement);
     if stR.Err? { return Err(stR.fault); }
@@ -1762,14 +1770,17 @@ module Verifier {
     if doc.config != policy.pin.project { return Fail(ProvenancePinMismatch, if doc.config then "a repository pin with the config profile" else "a project pin with the release profile"); }
     if doc.config { r := AuthenticateConfig(c, doc, trust, policy, now); return; }
     var root := trust.sigstoreRoot;
-    var codeR := AuthenticateCode(c, doc, policy.pin, root);
+    // The root is loaded once for the four bundles; a root that fails to load is reported by the first bundle, as before.
+    var rtR := Sigstore.LoadRoot(c, root);
+    var rt := if rtR.Ok? then Some(rtR.value) else None;
+    var codeR := AuthenticateCode(c, doc, policy.pin, root, rt);
     if codeR.Err? { return Err(codeR.fault); }
-    var platR := AuthenticatePlatform(c, doc, root);
+    var platR := AuthenticatePlatform(c, doc, root, rt);
     if platR.Err? { return Err(platR.fault); }
     var maxAge := MaxAgeOf(policy);
-    var t1 := VerifyWitness(c, doc, "code-freshness", codeR.value.artifact, root, now, maxAge);
+    var t1 := VerifyWitness(c, doc, "code-freshness", codeR.value.artifact, root, rt, now, maxAge);
     if t1.Err? { return Err(t1.fault); }
-    var t2 := VerifyWitness(c, doc, "platform-freshness", platR.value.artifact, root, now, maxAge);
+    var t2 := VerifyWitness(c, doc, "platform-freshness", platR.value.artifact, root, rt, now, maxAge);
     if t2.Err? { return Err(t2.fault); }
     return Ok(Release(codeR.value, platR.value, [t1.value, t2.value]));
   }
@@ -4624,7 +4635,8 @@ module Verifier {
   }
 
   /** 5.2.30, 5.2.31: the runtime entry, its manifest and its bundle. */
-  method VerifyRuntime(c: Crypto, doc: Doc, root: bytes, expected: RuntimeRef) returns (r: Chk<RuntimeOut>)
+  method VerifyRuntime(c: Crypto, doc: Doc, root: bytes, rt: Sigstore.Root, expected: RuntimeRef) returns (r: Chk<RuntimeOut>)
+    requires Sigstore.Loaded(c, root, rt)
     ensures r.Ok? ==> RuntimePassed(c, doc, root, expected, r.value)
     ensures r.Err? ==> Layer(r.fault.code) == "provenance"
   {
@@ -4635,7 +4647,7 @@ module Verifier {
     if h != expected.digest { return Fail(ProvenanceArtifactMismatch, "runtime manifest does not hash to the expected digest"); }
     var mR := ParseManifest(m, expected.tag);
     if mR.Err? { return Err(mR.fault); }
-    var vR := VerifyBundle(c, RuntimeKind, BundleBytes(e), root, RuntimePolicy(expected.tag), expected.digest);
+    var vR := VerifyBundle(c, RuntimeKind, BundleBytes(e), root, Some(rt), RuntimePolicy(expected.tag), expected.digest);
     if vR.Err? { return Err(vR.fault); }
     var stR := ParseStatement(vR.value.statement);
     if stR.Err? { return Err(stR.fault); }
@@ -4747,13 +4759,14 @@ module Verifier {
   }
 
   /** 5.2.32.2 to 5.2.32.4: one container build. */
-  method VerifyContainer(c: Crypto, doc: Doc, root: bytes, q: ContainerReq) returns (r: Chk<()>)
+  method VerifyContainer(c: Crypto, doc: Doc, root: bytes, rt: Sigstore.Root, q: ContainerReq) returns (r: Chk<()>)
+    requires Sigstore.Loaded(c, root, rt)
     ensures r.Ok? ==> ContainerPassed(c, doc, root, q)
     ensures r.Err? ==> Layer(r.fault.code) == "provenance"
   {
     var eR := ContainerEntry(doc.entries, q.digest);
     if eR.Err? { return Err(eR.fault); }
-    var vR := VerifyBundle(c, ContainerKind, BundleBytes(eR.value), root, ContainerPolicy(q), q.digest);
+    var vR := VerifyBundle(c, ContainerKind, BundleBytes(eR.value), root, Some(rt), ContainerPolicy(q), q.digest);
     if vR.Err? { return Err(vR.fault); }
     var stR := ParseStatement(vR.value.statement);
     if stR.Err? { return Err(stR.fault); }
@@ -4763,7 +4776,8 @@ module Verifier {
   }
 
   /** 5.2.32: every container build the config requires; returns their digests. */
-  method VerifyContainers(c: Crypto, doc: Doc, root: bytes, config: bytes) returns (r: Chk<seq<bytes>>)
+  method VerifyContainers(c: Crypto, doc: Doc, root: bytes, rt: Sigstore.Root, config: bytes) returns (r: Chk<seq<bytes>>)
+    requires Sigstore.Loaded(c, root, rt)
     ensures r.Ok? ==> ContainersPassed(c, doc, root, config, r.value)
     ensures r.Err? ==> Layer(r.fault.code) == "provenance"
   {
@@ -4774,7 +4788,7 @@ module Verifier {
     for k := 0 to |qs|
       invariant |digests| == k && forall i :: 0 <= i < k ==> digests[i] == qs[i].digest && ContainerPassed(c, doc, root, qs[i])
     {
-      var one := VerifyContainer(c, doc, root, qs[k]);
+      var one := VerifyContainer(c, doc, root, rt, qs[k]);
       if one.Err? { return Err(one.fault); }
       digests := digests + [qs[k].digest];
     }
@@ -4808,13 +4822,14 @@ module Verifier {
   }
 
   /** 5.2.33: the config profile's platform endorsements. */
-  method {:isolate_assertions} VerifyConfigPlatform(c: Crypto, doc: Doc, root: bytes) returns (r: Chk<PlatformOut>)
+  method {:isolate_assertions} VerifyConfigPlatform(c: Crypto, doc: Doc, root: bytes, rt: Sigstore.Root) returns (r: Chk<PlatformOut>)
+    requires Sigstore.Loaded(c, root, rt)
     ensures r.Ok? ==> ConfigPlatformPassed(c, doc, root, r.value)
     ensures r.Err? ==> Layer(r.fault.code) == "provenance"
   {
     var eR := PlatformEntryOf(doc);
     if eR.Err? { return Err(eR.fault); }
-    var pR := AuthenticatePlatformEntry(c, eR.value, root, true);
+    var pR := AuthenticatePlatformEntry(c, eR.value, root, Some(rt), true);
     if pR.Err? { return Err(pR.fault); }
     if pR.value.artifact.subjectName != PlatformName { return Fail(ProvenanceArtifactMismatch, "platform artifact is not " + PlatformName); }
     return Ok(pR.value);
@@ -5041,17 +5056,17 @@ module Verifier {
     if cfgR.Err? { return Err(cfgR.fault); }
     var cfg := cfgR.value;
     // 5.2.30, 5.2.31
-    var runR := VerifyRuntime(c, doc, root, cfg.runtime);
+    var runR := VerifyRuntime(c, doc, root, rt, cfg.runtime);
     if runR.Err? { return Err(runR.fault); }
     // 5.2.32
     var containers: seq<bytes> := [];
     if cfg.config.Some? {
-      var cR := VerifyContainers(c, doc, root, cfg.config.value);
+      var cR := VerifyContainers(c, doc, root, rt, cfg.config.value);
       if cR.Err? { return Err(cR.fault); }
       containers := cR.value;
     }
     // 5.2.33
-    var platR := VerifyConfigPlatform(c, doc, root);
+    var platR := VerifyConfigPlatform(c, doc, root, rt);
     if platR.Err? { return Err(platR.fault); }
     // 5.2.34
     var t1 := VerifyFreshness(c, doc, rt, root, trust, "runtime-freshness", "runtime", runR.value.artifact, now, maxAge);
@@ -5498,13 +5513,13 @@ module Verifier {
     var doc := envR.value.doc;
     if stage == "v3-check-envelope" { return Success("cpu_evidence_format=" + doc.cpuFormat); }
     if stage == "v3-authenticate-provenance" {
-      var out := AuthenticateCode(c, doc, policy.pin, trust.sigstoreRoot);
+      var out := AuthenticateCode(c, doc, policy.pin, trust.sigstoreRoot, None);
       if out.Err? { return Failure(out.fault); }
       var v := out.value.values;
       return Success("code_digest=" + EncodeHex(out.value.artifact.digest) + ";code_measurement=" + Regs([v.launch, v.rtmr1, v.rtmr2]));
     }
     if stage == "v3-assemble-policy" {
-      var out := AuthenticatePlatform(c, doc, trust.sigstoreRoot);
+      var out := AuthenticatePlatform(c, doc, trust.sigstoreRoot, None);
       if out.Err? { return Failure(out.fault); }
       return Success("");
     }
