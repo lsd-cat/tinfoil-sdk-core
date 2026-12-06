@@ -162,7 +162,7 @@ parsed vectors; they verify with `{:isolate_assertions}` and a 300 s
 | 3.1.1 | one strict reader, the document's code | `Sig_3_1_1_OneReaderPerDocument`; native: `upstream-bundle-malformed-json-fail`, `tinfoil-020-trust-root-invalid-json` |
 | 3.1.2 | duplicate members rejected | `Sig_3_1_2_DuplicateMembersRejected`; test: `JsonReaderIsStrict` |
 | 3.1.3 | unknown members ignored in the bundle and root, rejected in bodies and statements | `Sig_3_1_3_UnknownMembersIgnoredOrRejected`; native: `tinfoil-074-in-toto-statement-extra-field` |
-| 3.1.4 | lowerCamelCase names only | not yet proved: TODO `Sig_3_1_4_LowerCamelNamesOnly` (a `snake_case` member never satisfies a required `lowerCamelCase` one); obstacle: `Member` over a literal list does not evaluate in the lemma |
+| 3.1.4 | lowerCamelCase names only | `Sig_3_1_4_LowerCamelNamesOnly` |
 | 3.1.5 | null members rejected | `Sig_3_1_5_NullMembersRejected`; test: `JsonReaderIsStrict` |
 | 3.1.6 | bytes are canonical base64 | `Sig_3_1_6_BytesAreCanonicalBase64`; native: `upstream-rekor2-timestamp-with-incorrect-time-fail` |
 | 3.1.7 | int64 as plain decimal, number or string, in range | `Sig_3_1_7_Int64Forms`; test: `JsonReaderIsStrict` |
@@ -191,7 +191,7 @@ parsed vectors; they verify with `{:isolate_assertions}` and a 300 s
 | 3.5.9 | pinned certificate entry: a strict certificate with a signing key, nothing else checked | `Sig_3_5_9_PinnedCertificateEntry`; test: `PinnedCertificate`; native: `synthetic-pinned-certificate-accepts` |
 | 3.5.6 | thresholds, 0 disables | `Sig_3_5_6_ThresholdsAreMet`; test: `FailurePathsPinTheOrder` |
 | 3.5.7 | subject selector | `Sig_3_5_7_SelectorShape`; test: `FailurePathsPinTheOrder` |
-| 3.5.8 | `requireObserverTime` needs `now`; key material only | not yet proved: TODO `Sig_3_5_8_ObserverTimeSwitch` (`requireObserverTime` false needs `now`; a key's window is then checked at `now`, a certificate still needs an observer time); obstacle: the `FindTrusted(...).value` guard under the opaque `Proves`; test: `FailurePathsPinTheOrder` |
+| 3.5.8 | `requireObserverTime` needs `now`; key material only | `Sig_3_5_8_ObserverTimeSwitch`; test: `FailurePathsPinTheOrder` |
 | 3.6.1 | no clock | informative: `Verify` takes no clock |
 | 3.6.2 | `now` as an upper bound | `Sig_3_6_2_NowBoundsObserverTimes`; native: `tinfoil-064-rekor-integrated-time-outside-cert-validity` |
 | 3.7.1 | signing algorithms | `Sig_3_7_1_SigningAlgorithms` |
@@ -230,7 +230,7 @@ parsed vectors; they verify with `{:isolate_assertions}` and a 300 s
 | 5.1.3 | DSSE `keyid` names the hint | `Sig_5_1_3_KeyidNamesTheHint` |
 | 5.1.4 | the signed message and its digest | `Sig_5_1_4_SignedMessage` |
 | 5.1.5 | signer material matches the policy's kind | `Sig_5_1_5_MaterialMatchesPolicyKind`; test: `FailurePathsPinTheOrder`; native: `upstream-managed-key-no-key-fail` |
-| 5.2.1 | strict leaf, then its algorithms | not yet proved: TODO `Sig_5_2_1_LeafStrict` (a leaf parses strictly, then its key and algorithm are of 3.7.2 and 3.7.3); obstacle: the serial indexing under `ParseCertStrict`'s postcondition; the facts are `ParseLeaf`'s and `ParseCertStrict`'s postconditions in `sigstore/core.dfy`; native: `upstream-bundle-with-sct-with-extensions` |
+| 5.2.1 | strict leaf, then its algorithms | `Sig_5_2_1_LeafStrict`; native: `upstream-bundle-with-sct-with-extensions` |
 | 5.2.2 | the leaf is not a CA | `Sig_5_2_2_LeafNotCa` |
 | 5.2.3 | key usage and code signing | `Sig_5_2_3_LeafUsage` |
 | 5.2.4 | critical extensions of the leaf | `Sig_5_2_4_LeafCriticalExtensions` |
@@ -245,7 +245,7 @@ parsed vectors; they verify with `{:isolate_assertions}` and a 300 s
 | 5.3.4 | three kinds | `Sig_5_3_4_ThreeKinds` |
 | 5.3.5 | the body is its own JCS | `Sig_5_3_5_BodyIsCanonical`; test: `HappyPathPieces` |
 | 5.3.6 | P-256 signer; the body describes the bundle | `Sig_5_3_6_BodyDescribesTheBundle`; native: `upstream-wrong-hashedrekord-artifact-fail`, `upstream-dsse-mismatch-sig-fail`, `upstream-rekor2-dsse-mismatch-envelope-fail`, `tinfoil-098-rekor-v2-pae-digest-mismatch` |
-| 5.3.7 | the checkpoint | not yet proved: TODO `Sig_5_3_7_Checkpoint` (origin, the log's lines present and verified, size and root equal to the proof's); obstacle: `CheckCheckpointPure`'s `ckid` precondition in the lemma statement; the facts are `ParseCheckpoint`'s and `ParseSigLine`'s postconditions and `VerifyCheckpoint`'s; test: `HappyPathPieces`; native: `upstream-rekor2-checkpoint-missing-origin-fail`, `upstream-rekor2-checkpoint-no-matching-signature-fail`, `upstream-rekor2-checkpoint-two-sigs-from-origin`, `tinfoil-033-rekor-root-hash-mismatch`, `tinfoil-093-rekor-checkpoint-signature-tampered` |
+| 5.3.7 | the checkpoint | `Sig_5_3_7_Checkpoint`; test: `HappyPathPieces`; native: `upstream-rekor2-checkpoint-missing-origin-fail`, `upstream-rekor2-checkpoint-no-matching-signature-fail`, `upstream-rekor2-checkpoint-two-sigs-from-origin`, `tinfoil-033-rekor-root-hash-mismatch`, `tinfoil-093-rekor-checkpoint-signature-tampered` |
 | 5.3.8 | the inclusion proof | `Sig_5_3_8_InclusionProof`; test: `HappyPathPieces`; native: `tinfoil-034-rekor-inclusion-hashes-corrupted` |
 | 5.3.9 | v2 entries | `Sig_5_3_9_V2Entries`; native: `upstream-rekor2-happy-path` |
 | 5.3.10 | the signed entry timestamp | `Sig_5_3_10_SignedEntryTimestamp`; test: `ReferencePrimitives`; native: `tinfoil-100-rekor-v1-set-tampered`, `upstream-trust-root-tlog-validity-end-inclusive` |
@@ -256,18 +256,18 @@ parsed vectors; they verify with `{:isolate_assertions}` and a 300 s
 | 5.4.3 | CMS SignedData over TSTInfo, one SignerInfo | `Sig_5_4_3_SignedDataShape`; test: `TimestampOnTheStagingRoot` |
 | 5.4.4 | TSTInfo: version, imprint, genTime | `Sig_5_4_4_TstInfo`; native: `upstream-rekor2-timestamp-payload-mismatch-fail` |
 | 5.4.5 | signed attributes | `Sig_5_4_5_SignedAttributes`; test: `TimestampOnTheStagingRoot` |
-| 5.4.6 | the sid binds the TSA; unsupported TSAs ignored | not yet proved: TODO `Sig_5_4_6_SidBindsTheTsa` (`TimestampOk` implies a supported TSA whose signing certificate the sid identifies; `TimestampIgnored` implies no supported one does); obstacle: `chain[0]` indexing under the opaque predicates; native: `upstream-rekor2-timestamp-with-embedded-cert`, `upstream-rekor2-timestamp-untrusted-tsa-with-embedded-cert-fail`, `tinfoil-096-rekor-v2-tsa-untrusted` |
-| 5.4.7 | the SignerInfo signature | not yet proved: TODO `Sig_5_4_7_SignerInfoSignature` (`TimestampOk` implies the SignerInfo signature verified over the re-tagged signedAttrs with the digest algorithm's hash); obstacle: `chain[0]` indexing under the opaque `TimestampOk`; test: `TimestampOnTheStagingRoot` |
+| 5.4.6 | the sid binds the TSA; unsupported TSAs ignored | `Sig_5_4_6_SidBindsTheTsa`; native: `upstream-rekor2-timestamp-with-embedded-cert`, `upstream-rekor2-timestamp-untrusted-tsa-with-embedded-cert-fail`, `tinfoil-096-rekor-v2-tsa-untrusted` |
+| 5.4.7 | the SignerInfo signature | `Sig_5_4_7_SignerInfoSignature`; test: `TimestampOnTheStagingRoot` |
 | 5.4.8 | TSA key usage | `Sig_5_4_8_TsaUsage` |
 | 5.4.9 | genTime inside the windows | `Sig_5_4_9_GenTimeInWindows`; native: `upstream-rekor2-timestamp-outside-trust-root-tsa-validity-fail`, `upstream-rekor2-timestamp-outside-tsa-cert-validity-fail`, `upstream-rekor2-timestamp-with-expired-cert-chain` |
 | 5.5.1 | the observer times | test: `HappyPathMessageSignature`, `TimestampOnTheStagingRoot` |
 | 5.5.2 | at least one observer time | `Sig_5_5_2_AtLeastOneObserverTime`; native: `upstream-rekor2-no-timestamp-fail`, `tinfoil-095-rekor-v2-no-timestamp` |
 | 5.5.3 | none after `now` | `Sig_5_5_3_NotAfterNow`; test: `FailurePathsPinTheOrder`; native: `tinfoil-099-rekor-v2-timestamp-outside-cert-validity` |
-| 5.6.1 | the trusted key's window | not yet proved: TODO `Sig_5_6_1_TrustedKeyWindow` (every instant of `T` lies in the trusted key's window); obstacle: the `FindTrusted(...).value` guard under the opaque `Proves`; native: `upstream-managed-key-and-trusted-root` |
+| 5.6.1 | the trusted key's window | `Sig_5_6_1_TrustedKeyWindow`; native: `upstream-managed-key-and-trusted-root` |
 | 5.6.2 | the chain is the leaf and the CA's chain | `Sig_5_6_2_ChainIsLeafThenCertChain` |
 | 5.6.3 | candidates | `Sig_5_6_3_Candidates`; native: `tinfoil-091-fulcio-cert-untrusted-root` |
 | 5.6.5 | every observer time inside the chain and the CA window | `Sig_5_6_5_TimesInsideTheChain` |
-| 5.6.6 | the first candidate that holds every time | not yet proved: TODO `Sig_5_6_6_AChainHoldsEveryObserverTime` (some candidate CA holds every observer time); obstacle: `ParseLeaf(...).value` and `ParseRoot(...).value` guards under the opaque `Proves`; native: `upstream-integrated-time-in-future-fail` |
+| 5.6.6 | the first candidate that holds every time | `Sig_5_6_6_AChainHoldsEveryObserverTime`; native: `upstream-integrated-time-in-future-fail` |
 | 5.7.1 | SCTs for certificates; key material with a threshold is `SCT_MISSING` | `Sig_5_7_1_SctsForCertificatesOnly`; test: `FailurePathsPinTheOrder` |
 | 5.7.2 | the SCT list extension | `Sig_5_7_2_SctList`; native: `tinfoil-065-cert-no-scts` |
 | 5.7.3 | SCT framing | `Sig_5_7_3_SctFraming`; test: `HappyPathPieces` |

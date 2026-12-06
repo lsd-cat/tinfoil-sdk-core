@@ -79,6 +79,21 @@ module SigstoreRules {
     ensures MemberFrom(ms + [extra], n, name) == MemberFrom(ms, n, name)
   {}
 
+  /** 3.1.4 "Member names are the lowerCamelCase names of the proto3 JSON mapping only (mediaType, verificationMaterial, tlogEntries, ...). The snake_case original field names are unknown members (3.1.3) and never satisfy a 'required'." */
+  ghost predicate LowerCamel(s: string) { |s| > 0 && 'a' <= s[0] <= 'z' && '_' !in s }
+
+  lemma MemberFromNone(ms: Members, n: nat, name: string)
+    requires n <= |ms| && forall i :: 0 <= i < n ==> ms[i].0 != name
+    ensures MemberFrom(ms, n, name).None?
+  {}
+
+  lemma Sig_3_1_4_LowerCamelNamesOnly(ms: Members, name: string, code: SigCode)
+    requires LowerCamel(name) && forall i :: 0 <= i < |ms| ==> '_' in ms[i].0
+    ensures Member(ms, name).None? && Str(ms, name, code).Err? && Obj(ms, name, code).Err? && ReqArr(ms, name, code).Err? && BytesOf(ms, name, code).Err?
+    ensures LowerCamel("mediaType") && LowerCamel("verificationMaterial") && LowerCamel("tlogEntries")
+    ensures !LowerCamel("media_type") && !LowerCamel("verification_material") && !LowerCamel("tlog_entries")
+  { MemberFromNone(ms, |ms|, name); }
+
   /** 3.1.5 "A member whose value is JSON null is invalid, listed or not." */
   lemma Sig_3_1_5_NullMembersRejected(s: string, i: nat, depth: nat, acc: seq<(string, Value)>, seen: set<string>, first: bool)
     requires i <= |s| && forall k :: 0 <= k < |acc| ==> !acc[k].1.JNull?
@@ -342,6 +357,18 @@ module SigstoreRules {
     ensures p.selector.Any? || p.selector.First? || p.selector.Named?
   {}
 
+  /** 3.5.8 "requireObserverTime (boolean, default true). When false and the signer material is a trusted key (a public-key hint, or a pinned certificate under 5.2.9), 5.5.2 is waived and the trusted key's window is checked at now instead of at the observer times (5.6.1); now (3.6.2) MUST then be supplied (INVALID_POLICY). The switch has no effect on certificate signer material under a certificate identity." */
+  lemma Sig_3_5_8_ObserverTimeSwitch(c: Crypto, bundle: bytes, root: bytes, policy: Policy, artifact: ArtifactInput, keys: seq<Trusted>, digest: bytes, v: Verified)
+    requires Proves(c, bundle, root, policy, artifact, keys, digest, v)
+    ensures !policy.requireObserverTime ==> policy.now.Some?
+    ensures forall p: Policy, a: ArtifactInput :: !p.requireObserverTime && p.now.None? ==> CheckPolicyPure(p, a).Err? && CheckPolicyPure(p, a).fault.code == InvalidPolicy
+    ensures ParseBundle(bundle).Ok? && var k := TrustedOf(policy, keys, ParseBundle(bundle).value);
+            k.Some? && !policy.requireObserverTime ==> policy.now.Some? && (k.value.validFor.None? || InWindow(k.value.validFor.value, policy.now.value))
+    ensures ParseBundle(bundle).Ok? && var k := TrustedOf(policy, keys, ParseBundle(bundle).value);
+            k.Some? && policy.requireObserverTime ==> |v.observerTimes| >= 1 && forall t <- v.observerTimes :: k.value.validFor.None? || InWindow(k.value.validFor.value, t)
+    ensures ParseBundle(bundle).Ok? && ParseBundle(bundle).value.material.CertMat? && policy.kind.CertIdentity? ==> TrustedOf(policy, keys, ParseBundle(bundle).value).None? && |v.observerTimes| >= 1
+  { reveal Proves(); }
+
   /** 3.6.2 "The caller MAY supply a bound now (an instant); 5.5.3 and 5.6.1 use it." */
   lemma Sig_3_6_2_NowBoundsObserverTimes(c: Crypto, bundle: bytes, root: bytes, policy: Policy, artifact: ArtifactInput, keys: seq<Trusted>, digest: bytes, v: Verified)
     requires Proves(c, bundle, root, policy, artifact, keys, digest, v) && policy.now.Some?
@@ -594,6 +621,20 @@ module SigstoreRules {
     ensures ParseBundle(bundle).value.material.CertMat? ==> policy.kind.CertIdentity? || (policy.kind.KeySet? && FindPinned(keys, ParseBundle(bundle).value.material.raw).Some?)
   { reveal Proves(); }
 
+  /** 5.2.1 "Certificate signer material: rawBytes MUST parse as a strict DER X.509 Certificate (RFC 5280) of version 3 with a positive serialNumber, a signatureAlgorithm equal to tbsCertificate.signature, validity times ..., a structurally valid SPKI and no duplicate extension OIDs (CERTIFICATE_INVALID); then its SPKI MUST be a signing key of 3.7.2 and its signatureAlgorithm one of 3.7.3 (UNSUPPORTED_ALGORITHM). This is the leaf." */
+  ghost predicate PositiveSerial(s: bytes) { |s| > 0 && s[0] < 0x80 && !(|s| == 1 && s[0] == 0) }
+
+  lemma Sig_5_2_1_LeafStrict(raw: bytes)
+    ensures ParseCertStrict(raw).Ok? ==> var c := ParseCertStrict(raw).value; PositiveSerial(c.serial) && NoDuplicateOids(c.exts) && c.der == raw
+    ensures ParseLeaf(raw).Ok? ==>
+              var l := ParseLeaf(raw).value;
+              |raw| <= MaxCertificate && ParseCertStrict(raw) == Ok(l.cert) && PositiveSerial(l.cert.serial) && NoDuplicateOids(l.cert.exts)
+              && SigningKey(l.cert.spki.kind) && l.cert.sigAlg != OtherSig
+    ensures |raw| > MaxCertificate || ParseCertStrict(raw).Err? ==> ParseLeaf(raw).Err? && ParseLeaf(raw).fault.code == CertificateInvalid
+    ensures |raw| <= MaxCertificate && ParseCertStrict(raw).Ok? && !SigningKey(ParseCertStrict(raw).value.spki.kind) ==> ParseLeaf(raw).Err? && ParseLeaf(raw).fault.code == UnsupportedAlgorithm
+    ensures |raw| <= MaxCertificate && ParseCertStrict(raw).Ok? && SigningKey(ParseCertStrict(raw).value.spki.kind) && ParseCertStrict(raw).value.sigAlg == OtherSig ==> ParseLeaf(raw).Err? && ParseLeaf(raw).fault.code == UnsupportedAlgorithm
+  { reveal ParseLeaf(); }
+
   /** 5.2.2 "The leaf MUST NOT be a CA: basicConstraints absent, or present with cA FALSE (CERTIFICATE_INVALID)." */
   lemma Sig_5_2_2_LeafNotCa(raw: bytes)
     ensures ParseLeaf(raw).Ok? ==> var bc := BasicConstraintsOf(ParseLeaf(raw).value.cert); bc.Ok? && (bc.value.None? || !bc.value.value.0)
@@ -704,6 +745,28 @@ module SigstoreRules {
                                                                && BodyStr(BodyObj(BodyObj(h, "signature", ["content", "verifier"]).value, "verifier", ["x509Certificate", "publicKey", "keyDetails"]).value, "keyDetails") == Ok(KdP256)
   {}
 
+  /** 5.3.7 "Checkpoint. inclusionProof.checkpoint.envelope MUST be a signed note ... The origin MUST equal the log's host name (4.1.7) or the host name followed by ' - ' and decimal digits ... The lines whose name equals the log's host name and whose key id equals K are the log's lines. There MUST be at least one, and every one MUST verify under the log's key over the text: ECDSA P-256 over H(text) with a DER signature, or Ed25519 over the text ... The checkpoint's size MUST equal inclusionProof.treeSize and its root hash inclusionProof.rootHash." */
+  lemma Sig_5_3_7_Checkpoint(c: Crypto, log: LogInstance, cp: Checkpoint, proof: Proof, envelope: string, line: bytes, root: Root, e: Entry, dm: bytes, isDsse: bool, ph: bytes, sig: bytes, signer: Signer)
+    ensures log.ckid.Some? && CheckCheckpointPure(cp, log, proof).Ok? ==>
+              OriginOk(cp.origin, log.host) && (exists i :: 0 <= i < |cp.lines| && IsLogLine(cp.lines[i], log.host, log.ckid.value))
+              && cp.size == proof.treeSize && cp.root == proof.rootHash
+    ensures log.ckid.Some? && CheckCheckpointPure(cp, log, proof).Err? ==> CheckCheckpointPure(cp, log, proof).fault.code == CheckpointInvalid
+    ensures CheckpointSigned(c, log, cp) ==> Supported(log) && log.ckid.Some? && var k := log.spki.value;
+              forall i :: 0 <= i < |cp.lines| && IsLogLine(cp.lines[i], log.host, log.ckid.value) ==>
+                (k.kind == P256 && c.EcdsaOk(k.der, c.Sha256Of(cp.text), cp.lines[i].sig)) || (k.kind == Ed25519 && c.Ed25519Ok(k.der, cp.text, cp.lines[i].sig))
+    ensures ParseCheckpoint(envelope).Ok? ==> var k := ParseCheckpoint(envelope).value; |k.lines| <= MaxSignatureLines && |k.root| == 32 && k.size <= Int64Max
+    ensures ParseSigLine(line).Ok? ==>
+              var l := ParseSigLine(line).value;
+              |line| >= 4 && line[..4] == [0xE2, 0x80, 0x94, 0x20] && |l.keyId| == 4 && |l.name| > 0 && |l.sig| >= 1
+              && forall i :: 0 <= i < |l.name| ==> !UnicodeSpace(l.name[i]) && l.name[i] != '+'
+    ensures ParseCheckpoint(envelope).Err? ==> ParseCheckpoint(envelope).fault.code == CheckpointInvalid
+    ensures ParseSigLine(line).Err? ==> ParseSigLine(line).fault.code == CheckpointInvalid
+    ensures EntryCounted(c, root, e, dm, isDsse, ph, sig, signer) ==>
+              var lg := LogOf(root.tlogs, e.logId);
+              lg.Some? && lg.value.ckid.Some? && ParseCheckpoint(e.proof.envelope).Ok?
+              && CheckCheckpointPure(ParseCheckpoint(e.proof.envelope).value, lg.value, e.proof).Ok? && CheckpointSigned(c, lg.value, ParseCheckpoint(e.proof.envelope).value)
+  { reveal CheckpointSigned(), LineOk(), EntryCounted(); }
+
   /** 5.3.8 "Let leaf = H(0x00 || body) ... index MUST be < size ... len(hashes) MUST equal inner + border ... node MUST equal the checkpoint's root hash (INCLUSION_PROOF_INVALID)." */
   lemma Sig_5_3_8_InclusionProof(c: Crypto, e: Entry)
     ensures InclusionOk(c, e) ==> e.proof.logIndex >= 0 && e.proof.treeSize >= 1 && e.proof.logIndex < e.proof.treeSize
@@ -764,6 +827,23 @@ module SigstoreRules {
     ensures TimestampOk(c, tsa, raw, sig) ==> ParseToken(raw).Ok? && var t := ParseToken(raw).value; t.messageDigest == HashOf(c, t.digestAlg, t.tstInfo)
   { reveal TimestampOk(); }
 
+  /** 5.4.6 "Each supported TSA of the root (4.5.2) is tried in order; the timestamp verifies when some TSA satisfies 5.4.7 to 5.4.9. The TSA's signing certificate is certChain[0] (4.2.3). SignerInfo.sid MUST identify it: as issuerAndSerialNumber with issuer byte-equal to the certificate's issuer and an equal serialNumber, or as subjectKeyIdentifier equal to the certificate's subjectKeyIdentifier extension value ... A timestamp whose sid identifies, in this sense, the signing certificate of an unsupported TSA and of no supported one is ignored: 5.4.7 to 5.4.9 are not applied to it and it yields no observer time (4.5.3)." */
+  lemma Sig_5_4_6_SidBindsTheTsa(c: Crypto, root: Root, tsa: Authority, raw: bytes, sig: bytes, s: Sid, cert: Cert)
+    ensures TimestampOk(c, tsa, raw, sig) ==> tsa.supported && |tsa.chain| > 0 && ParseToken(raw).Ok? && SidMatches(ParseToken(raw).value.sid, tsa.chain[0])
+    ensures TimestampIgnored(root, raw) ==> ParseToken(raw).Ok? && var t := ParseToken(raw).value;
+              (exists i :: 0 <= i < |root.tsas| && !root.tsas[i].supported && |root.tsas[i].chain| > 0 && SidMatches(t.sid, root.tsas[i].chain[0]))
+              && (forall i :: 0 <= i < |root.tsas| && root.tsas[i].supported && |root.tsas[i].chain| > 0 ==> !SidMatches(t.sid, root.tsas[i].chain[0]))
+    ensures TimestampIgnored(root, raw) ==> forall i :: 0 <= i < |root.tsas| ==> !TimestampOk(c, root.tsas[i], raw, sig)
+    ensures SidMatches(s, cert) <==> match s case IssuerSerial(issuer, serial) => issuer == cert.issuer && serial == cert.serial case Skid(id) => SubjectKeyIdOf(cert) == Some(id)
+  { reveal TimestampOk(), TimestampIgnored(); }
+
+  /** 5.4.7 "SignerInfo.signatureAlgorithm MUST be an algorithm of 3.7.3 whose hash equals digestAlgorithm, and the signature MUST verify under the signing certificate's key over the DER encoding of signedAttrs with its tag replaced by SET OF (0x31) (RFC 5652 section 5.4)." */
+  lemma Sig_5_4_7_SignerInfoSignature(c: Crypto, tsa: Authority, raw: bytes, sig: bytes)
+    ensures TimestampOk(c, tsa, raw, sig) ==> |tsa.chain| > 0 && ParseToken(raw).Ok? && var t := ParseToken(raw).value;
+              t.sigAlg != OtherSig && HashAlgOfSig(t.sigAlg) == Some(t.digestAlg) && |t.signedAttrs| > 0 && t.signedAttrs[0] == Der.Set
+              && c.EcdsaOk(tsa.chain[0].spki.der, HashOf(c, t.digestAlg, t.signedAttrs), t.signature)
+  { reveal TimestampOk(), TokenSigned(); }
+
   /** 5.4.8 "The signing certificate MUST carry keyUsage absent or including digitalSignature or nonRepudiation, and extKeyUsage present, critical, and containing exactly id-kp-timeStamping. Every other certificate of the chain that carries extKeyUsage MUST include id-kp-timeStamping or anyExtendedKeyUsage." */
   lemma Sig_5_4_8_TsaUsage(chain: seq<Cert>)
     requires |chain| > 0
@@ -797,6 +877,15 @@ module SigstoreRules {
     ensures forall t <- v.observerTimes :: Leq(t, policy.now.value)
   { reveal Proves(); }
 
+  /** 5.6.1 "This step applies to certificate signer material. For key signer material, let T be the observer times, or { now } when 3.5.8 waives them; every instant of T MUST lie inside the trusted key's validFor when the key has one (KEY_EXPIRED), and 5.6 is otherwise skipped." */
+  lemma Sig_5_6_1_TrustedKeyWindow(c: Crypto, bundle: bytes, root: bytes, policy: Policy, artifact: ArtifactInput, keys: seq<Trusted>, digest: bytes, v: Verified)
+    requires Proves(c, bundle, root, policy, artifact, keys, digest, v)
+    ensures ParseBundle(bundle).Ok? && var k := TrustedOf(policy, keys, ParseBundle(bundle).value); k.Some? ==>
+              (policy.requireObserverTime || policy.now.Some?)
+              && var T := if policy.requireObserverTime then v.observerTimes else [policy.now.value];
+              forall t <- T :: k.value.validFor.None? || InWindow(k.value.validFor.value, t)
+  { reveal Proves(); }
+
   /** 5.6.2 "The chain is the leaf followed by the certChain of one CA of the root; bundle-supplied intermediates do not exist in v0.3" */
   lemma Sig_5_6_2_ChainIsLeafThenCertChain(leaf: Cert, ca: Authority, t: Instant)
     ensures InChain([leaf] + ca.chain, t) <==> Leq(Secs(leaf.notBefore), t) && Leq(t, Secs(leaf.notAfter)) && InChain(ca.chain, t)
@@ -814,6 +903,16 @@ module SigstoreRules {
   lemma Sig_5_6_5_TimesInsideTheChain(leaf: Cert, ca: Authority, times: seq<Instant>)
     ensures TimesInChain(leaf, ca, times) <==> forall t <- times :: InChain([leaf] + ca.chain, t) && InWindow(ca.window, t)
   {}
+
+  /** 5.6.6 "Verification continues with the first candidate (in root order) that satisfies 5.6.5; if no candidate does, the result is CERTIFICATE_EXPIRED. The chosen chain is the chain; its certChain[0] is the issuing certificate (2.1.18)." */
+  lemma Sig_5_6_6_AChainHoldsEveryObserverTime(c: Crypto, bundle: bytes, root: bytes, policy: Policy, artifact: ArtifactInput, keys: seq<Trusted>, digest: bytes, v: Verified)
+    requires Proves(c, bundle, root, policy, artifact, keys, digest, v)
+    ensures ParseBundle(bundle).Ok? && ParseRoot(root).Ok?
+    ensures ParseBundle(bundle).value.material.CertMat? && policy.kind.CertIdentity? ==>
+              ParseLeaf(ParseBundle(bundle).value.material.raw).Ok?
+              && var leaf := ParseLeaf(ParseBundle(bundle).value.material.raw).value.cert; var cas := ParseRoot(root).value.cas;
+              exists i :: 0 <= i < |cas| && Candidate(c, leaf, cas[i]) && TimesInChain(leaf, cas[i], v.observerTimes)
+  { reveal Proves(); }
 
   /** 5.7.1 "This step applies when sctThreshold > 0. For key signer material with sctThreshold > 0 the result is SCT_MISSING." */
   lemma Sig_5_7_1_SctsForCertificatesOnly(c: Crypto, bundle: bytes, root: bytes, policy: Policy, artifact: ArtifactInput, keys: seq<Trusted>, digest: bytes, v: Verified)

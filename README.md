@@ -84,7 +84,7 @@ CI runs the proofs, the tests, every port and the harness: `.github/workflows/ci
 | Core | Rules | Proved by a lemma | Checked by fixtures | Not yet proved |
 | --- | --- | --- | --- | --- |
 | EHBP | 79 | 67 | 10 | 0 |
-| Sigstore | 162 | 119 | 12 | 8 |
+| Sigstore | 166 | 130 | 12 | 0 |
 | Verifier | 311 | 213 | 2 | 1 (the duplicate-id check of 3.4.1) |
 
 The rule tables are in `docs/core.md`, `docs/sigstore.md` and `docs/verifier.md`.
