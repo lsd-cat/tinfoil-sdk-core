@@ -196,7 +196,9 @@ upload to the HTTP client while `Run` seals the next frame. `Step` itself
 still holds the two lanes and accepts the head at any time (the tests feed
 it mid-upload); only `Run`'s order is fixed. A `Write` to a sink the server
 already closed returns at once and the data is dropped: the head then
-reports what the server answered.
+reports what the server answered. A client therefore drains the response
+only after its upload ends: a server that answers while it reads (SPEC 5.2)
+can send only what the transport buffers hold before the upload ends.
 
 ## 3. The API surface
 

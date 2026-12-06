@@ -336,6 +336,17 @@ func scenario(id *identity.Identity) http.HandlerFunc {
 				}
 			})).ServeHTTP(w, r)
 			return
+		case "digest_early":
+			// Answers before the body ends (SPEC 5.2): one byte, then the digest
+			// of what it goes on reading.
+			id.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte{0})
+				h := sha256.New()
+				if _, err := io.Copy(h, r.Body); err == nil {
+					_, _ = w.Write(h.Sum(nil))
+				}
+			})).ServeHTTP(w, r)
+			return
 		case "empty_frame":
 			// An empty response as a conforming server sends it: one frame
 			// sealing an empty plaintext, which the client authenticates.

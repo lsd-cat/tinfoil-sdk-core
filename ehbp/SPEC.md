@@ -178,6 +178,7 @@ This derivation ensures:
 - Response handling:
 
   - If an HPKE receiver context was established from the request, generate a random 32-byte response nonce (matching OHTTP's `max(Nn, Nk)`), derive response keys using the procedure in Section 4.4, and stream-encrypt the response body with AES-256-GCM. Set `Ehbp-Response-Nonce` and carry the framed body as described in Section 4.2.
+    - The server MAY start the response before the request body has ended; the handler keeps receiving plaintext while it writes, so the middleware MUST NOT drain or close the request body when the response starts.
     - A response whose body is empty MUST still carry one chunk, sealing an empty plaintext, so that the client has something to authenticate (Section 5.3). A status that cannot carry a body (204, 205) therefore MUST NOT answer an encrypted request: the server sends 200 with an empty body in its place.
   - If no HPKE context was established (plaintext request or bodyless request), the response is sent as plaintext without any EHBP headers.
 

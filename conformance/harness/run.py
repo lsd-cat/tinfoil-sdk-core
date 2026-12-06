@@ -396,8 +396,8 @@ def validate_fixture(fixture, source="fixture", index=0):
         raise ValueError(f"{where}: inputs must be an object")
     if "heavy" in fixture and type(fixture["heavy"]) is not bool:
         raise ValueError(f"{where}: heavy must be boolean")
-    if fixture["operation"] == "large_body" and fixture.get("heavy") is not True:
-        raise ValueError(f"{where}: large_body fixtures must be heavy")
+    if fixture["operation"] == "large_body" and fixture.get("heavy") is not True and fixture["inputs"]["size_bytes"] > 64 << 20:
+        raise ValueError(f"{where}: large_body fixtures above 64 MiB must be heavy")
     browser = fixture.get("browser", {})
     if not isinstance(browser, dict):
         raise ValueError(f"{where}: browser must be an object")

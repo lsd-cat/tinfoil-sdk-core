@@ -1135,5 +1135,29 @@
       "js-chromium": "opfs-quota-below-body-size",
       "js-firefox": "opfs-quota-below-body-size"
     }
+  },
+  {
+    "id": "e2e-response-before-body-ends",
+    "description": "The oracle writes one byte before reading, then the SHA-256 of the 1 MiB body it goes on reading (the large-body pattern, seed 42). A server that drops the request body once the response starts aborts the response instead (SPEC 5.2).",
+    "category": "e2e",
+    "operation": "large_body",
+    "inputs": {
+      "size_bytes": 1048576,
+      "block_seed": 42
+    },
+    "server_scenario": "digest_early",
+    "request": {
+      "method": "POST",
+      "path": "/s/digest_early",
+      "headers": {}
+    },
+    "browser": {
+      "runnable": true
+    },
+    "expect": {
+      "outcome": "ok",
+      "status": 200,
+      "body_hex": "0083aa7dc4d1005ce9bfb61e7d37f32444d3d85c10768f53dce89ee792155e8764"
+    }
   }
 ]

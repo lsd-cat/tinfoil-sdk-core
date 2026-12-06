@@ -298,7 +298,16 @@ module Fixtures {
                 3221225472, "5bb8a0daf79ae7af2f38f80ac1ce890a741392362bfb96b37c5fe03261ab9a22"),
       LargeBody("e2e-large-body-256mib",
                 "A 256 MiB request body streams through encryption on every runner, including browsers via the OPFS spool, so the bounded-memory upload path is exercised even where quota blocks the 3 GiB body. Same pattern and oracle route as e2e-large-body-3gib.",
-                268435456, "f9a891ea18e0514540299aa52cc585ff94b199c11e0f1bc9cae12542893eb327")
+                268435456, "f9a891ea18e0514540299aa52cc585ff94b199c11e0f1bc9cae12542893eb327"),
+      // The server answers while it still reads (SPEC 5.2): a 1 MiB body in
+      // the large-body pattern, a one-byte ack before any read, then the digest.
+      Fx("e2e-response-before-body-ends",
+         "The oracle writes one byte before reading, then the SHA-256 of the 1 MiB body it goes on reading (the large-body pattern, seed 42). A server that drops the request body once the response starts aborts the response instead (SPEC 5.2).",
+         "e2e", "large_body",
+         [("inputs", Obj([("size_bytes", Int(1048576)), ("block_seed", Int(42))])), ("server_scenario", S("digest_early")),
+          ("request", Obj([("method", S("POST")), ("path", S("/s/digest_early")), ("headers", Obj([]))])),
+          ("browser", Obj([("runnable", Bool(true))])),
+          ("expect", OkStatus(200, "00" + "83aa7dc4d1005ce9bfb61e7d37f32444d3d85c10768f53dce89ee792155e8764"))])
     ]
   }
 
