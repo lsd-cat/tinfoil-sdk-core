@@ -34,6 +34,9 @@ datatypes are generated Swift types (public, the shims' surface), and
 | `int32_t ehbp_sigstore_load_root(in, len, callback, ctx, root, out, out_len)` | `Sigstore.LoadRoot` over the trusted root bytes: `*root` is the opaque `EhbpRoot` and `out` the byte `0`, or `*root` is NULL and `out` is `1` then the encoded `SigFault`. |
 | `void ehbp_sigstore_root_free(root)` | Releases a root. |
 | `int32_t ehbp_sigstore_verify_with_root(root, in, len, callback, ctx, out, out_len)` | `Sigstore.VerifyJsonWithRoot`: `in` is bytes bundle, bytes policyJson, `ArtifactInput`; `out` as op 0 of `ehbp_method`. |
+| `int32_t ehbp_verifier_load_trust(in, len, callback, ctx, trust, out, out_len)` | `Verifier.LoadTrust` over the trust JSON: `*trust` is the opaque `EhbpTrust` and `out` the byte `0`, or `*trust` is NULL and `out` is `1` then the encoded `VerFault`. |
+| `void ehbp_verifier_trust_free(trust)` | Releases a trust. |
+| `int32_t ehbp_verifier_verify_with_trust(trust, in, len, callback, ctx, out, out_len)` | `Verifier.VerifyWithTrust`: `in` is bytes document, bytes nonce, bytes policyJson, int now; `out` as op 1 of `ehbp_method`. |
 
 Status: `0` ok, `1` malformed input, `2` unknown op, `-1` the core panicked
 or the callback failed (never unwound into the caller). Every buffer written

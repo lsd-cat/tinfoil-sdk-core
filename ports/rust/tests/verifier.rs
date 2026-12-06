@@ -4,7 +4,7 @@
 
 use base64::Engine;
 use serde_json::{json, Value};
-use tinfoil_ehbp::{verifier_stage, verify_attestation};
+use tinfoil_ehbp::{load_trust, verifier_stage, verify_attestation, verify_with_trust};
 
 const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../conformance/vectors/verifier");
 
@@ -22,6 +22,15 @@ pub fn inputs(file: &str, id: &str) -> (Value, Vec<u8>, Option<Vec<u8>>, Vec<u8>
     let document = base64::engine::general_purpose::STANDARD.decode(i["document_json"].as_str().unwrap()).unwrap();
     let nonce = Some(hex::decode(i["nonce_hex"].as_str().unwrap()).unwrap()).filter(|n| !n.is_empty());
     (fx.clone(), document, nonce, Value::Object(trust).to_string().into_bytes(), policy.to_string().into_bytes(), i["verification_time_unix"].as_i64().unwrap_or(1768435200)) // the needs-clock instant of verifier_run.py
+}
+
+#[test]
+fn verify_with_trust_over_a_trust_loaded_once_agrees_with_verify_attestation() {
+    let (_, document, nonce, trust, policy, now) = inputs("golden", "golden-happy");
+    let nonce = nonce.unwrap();
+    let loaded = load_trust(&trust).unwrap();
+    assert_eq!(verify_with_trust(&document, &nonce, &loaded, &policy, now), verify_attestation(&document, &nonce, &trust, &policy, now));
+    assert_eq!(load_trust(br#"{"amd_chains":[]}"#).unwrap_err().to_string(), "INVALID_INPUT: trust: unknown member amd_chains");
 }
 
 #[test]

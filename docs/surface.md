@@ -12,7 +12,7 @@ for the codes.
 | the verified client core | `ehbp/core.dfy`, `ehbp/events.dfy` | translated into `ports/<lang>/generated/` by `build/generate.sh` and `build/generate-events.sh` |
 | the verified server core (Go only) | `ehbp/server.dfy` | translated with the client core |
 | the verified Sigstore verifier (every port) | `sigstore/core.dfy` | translated with the client core into every bundle (`build/program.dfy`; `verifier/core.dfy` for Go; Swift links the Rust one through the C ABI, [swift-ffi.md](swift-ffi.md)); the shims call `VerifyJson` (section 3): Go `ports/go/sigstore/sigstore.go` (`VerifyBundle`, `LoadTrustedRoot`, `VerifyWithRoot`, `Error`), Kotlin `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Sigstore.kt` (`verifyBundle`, `loadTrustedRoot`, `verifyWithRoot`, `SigstoreError`), Python `ports/python/src/ehbp/sigstore.py` (`verify_bundle`, `load_trusted_root`, `verify_with_root`, `SigstoreError`), Rust `ports/rust/src/sigstore.rs` (the same three, `SigstoreArtifact`, `SigstoreResult`, `SigstoreError`), Swift `ports/swift/Sources/EHBP/Sigstore.swift` (`verifyBundle`, `TrustedRoot`, `verifyWithRoot` over the generated `SigstoreArtifactInput` and `SigstoreVerified`), JavaScript `ports/js/src/sigstore.ts` (`verifyBundle(bundleJson, trustedRoot, policy, artifact)` with `trustedRoot` the JSON bytes or a `TrustedRoot` from `loadTrustedRoot(trustedRootJson)`, a `SigstoreError` with the SPEC section 6 `code` on failure) |
-| the verified attestation verifier (every port) | `verifier/core.dfy` | translated into the same bundles; the shims call `VerifyJson` and, for the harness, `RunStage` (section 3): Go `ports/go/verifier/verifier.go` (`VerifyAttestation`, `Stage`, `Error`), Kotlin `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Verifier.kt` (`verifyAttestation`, `verifierStage`, `VerifierError`), Python `ports/python/src/ehbp/verifier.py` (`verify_attestation`, `verifier_stage`, `VerifierError`), Rust `ports/rust/src/verifier.rs` (`verify_attestation`, `verifier_stage`, `VerifierResult`, `VerifierError`), Swift `ports/swift/Sources/EHBP/Verifier.swift` (`verifyAttestation`, `verifierStage` over the generated `VerifierOutcome`), JavaScript `ports/js/src/verifier.ts` (`verifyAttestation(document, nonce, trust, policy, now)` returning the SPEC 5.8 facts, a `VerifierError` with the section 6 `code` and the nested Sigstore `cause` on failure) |
+| the verified attestation verifier (every port) | `verifier/core.dfy` | translated into the same bundles; the shims call `VerifyJson` (or `LoadTrust` once and `VerifyWithTrust`) and, for the harness, `RunStage` (section 3): Go `ports/go/verifier/verifier.go` (`VerifyAttestation`, `LoadTrust`, `VerifyWithTrust`, `Stage`, `Error`), Kotlin `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Verifier.kt` (`verifyAttestation`, `loadTrust`, `verifyWithTrust`, `verifierStage`, `VerifierError`), Python `ports/python/src/ehbp/verifier.py` (`verify_attestation`, `load_trust`, `verify_with_trust`, `verifier_stage`, `VerifierError`), Rust `ports/rust/src/verifier.rs` (the same three, `verifier_stage`, `VerifierResult`, `VerifierError`), Swift `ports/swift/Sources/EHBP/Verifier.swift` (`verifyAttestation`, `loadTrust` into a `Trust` freed on deinit, `verifyWithTrust`, `verifierStage` over the generated `VerifierOutcome`), JavaScript `ports/js/src/verifier.ts` (`verifyAttestation(document, nonce, trust, policy, now)` returning the SPEC 5.8 facts, `loadTrust` into a `Trust` and `verifyWithTrust`, a `VerifierError` with the section 6 `code` and the nested Sigstore `cause` on failure) |
 | the kit | `shared/kit/` | translated with the core; the modules a core includes |
 | the error codes and constants | the core's code list and constants | rendered into the port's `errors` and `protocol` files by `conformance/tools/gen.py` |
 | the `core` accessor region | the core's byte and string operations | rendered into the port's `core` file by `conformance/tools/gen.py` |
@@ -69,6 +69,7 @@ one method:
 | --- | --- | --- |
 | `Sigstore.VerifyJson(c, bundle, root, policyJson, artifact)`; `VerifyJsonWithRoot` over a `LoadRoot` result | the exact bundle and root bytes, the policy, the artifact (bytes or digest) | `policyJson`: the `policy` object of `conformance/schema/sigstore-fixture.schema.json`, `now` inside (`sigstore/SPEC.md` 3.8) |
 | `Verifier.VerifyJson(c, document, nonce, trustJson, policyJson, now)` | the exact document bytes, the 32-byte nonce, the trust, the policy, the clock | `trustJson`: the `trust` object of `conformance/schema/verifier-fixture.schema.json` with every anchor inline; `policyJson`: `repo` or `project`, `tag`, `digest`, `max_age`, `pinned_launch`, `registry_ids` (`verifier/SPEC.md` 3.9) |
+| `Verifier.LoadTrust(c, trustJson)`, `Verifier.VerifyWithTrust(c, document, nonce, trust, policyJson, now)` | the trust read and derived once (the Sigstore root loaded, the AMD chains and the Intel root parsed), then many verifications over it | the same `trustJson`; the outcome `VerifyJson` has over the same JSON (`verifier/SPEC.md` 3.9.4, 3.9.5) |
 | `Verifier.RunStage(c, stage, document, nonce, trustJson, policyJson, now)` | one tinfoil-conformance stage, for the harness | the same two objects; the facts as `name=value;...` |
 
 A member outside the shape, a required one missing or one of the wrong
@@ -89,7 +90,7 @@ the language's error type and keeps the message.
 
 ## 4. The entry points
 
-EHBP has five. Sigstore has three and the verifier one, all over the JSON
+EHBP has five. Sigstore has three and the verifier three, all over the JSON
 inputs of section 3; today they exist in every port.
 
 | Entry point | Does |
@@ -124,7 +125,12 @@ document. Its entry point is `verify(document, nonce, trust, policy, now)`
 `verifier.VerifyAttestation` in `ports/go/verifier/verifier.go`; Kotlin:
 `verifyAttestation` in `ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Verifier.kt`; Rust:
 `verify_attestation` in `ports/rust/src/verifier.rs`; Swift:
-`verifyAttestation` in `ports/swift/Sources/EHBP/Verifier.swift`):
+`verifyAttestation` in `ports/swift/Sources/EHBP/Verifier.swift`),
+with `loadTrust(trust)` (the core's `LoadTrust`: the trust JSON read, the
+Sigstore root loaded, the AMD chains and the Intel root parsed, once) and
+`verifyWithTrust`: the same `verify` given a loaded trust, over the core's
+`VerifyWithTrust`, with the outcome `verify` has over the same JSON
+(`verifier/SPEC.md` 3.9.4, 3.9.5). `verify` takes
 the document bytes, the caller's 32-byte nonce, the trust material as the
 JSON object of `verifier/SPEC.md` 3.9.2 (the Sigstore trusted root, the AMD
 KDS chains, the Intel root, the Tinfoil key sets of 3.6.6, by default the
@@ -153,6 +159,8 @@ page and each port's column on the port's page.
 | Sigstore: loadTrustedRoot | [`sigstore.LoadTrustedRoot(root)`](../ports/go/sigstore/sigstore.go) | [`loadTrustedRoot(trustedRootJson)`](../ports/js/src/sigstore.ts) | [`load_trusted_root(root)`](../ports/python/src/ehbp/sigstore.py) | [`load_trusted_root(root)`](../ports/rust/src/sigstore.rs) | [`loadTrustedRoot(root)`](../ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Sigstore.kt) | [`loadTrustedRoot(json)`](../ports/swift/Sources/EHBP/Sigstore.swift) |
 | Sigstore: verifyWithRoot | [`sigstore.VerifyWithRoot(bundle, root, policy, artifact)`](../ports/go/sigstore/sigstore.go) | [`verifyWithRoot(bundleJson, root, policy, artifact)`](../ports/js/src/sigstore.ts) | [`verify_with_root(bundle, root, policy, artifact)`](../ports/python/src/ehbp/sigstore.py) | [`verify_with_root(bundle, root, policy, artifact)`](../ports/rust/src/sigstore.rs) | [`verifyWithRoot(bundle, root, policy, artifact)`](../ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Sigstore.kt) | [`verifyWithRoot(bundle, root:policy:artifact:)`](../ports/swift/Sources/EHBP/Sigstore.swift) |
 | Verifier: verifyAttestation | [`verifier.VerifyAttestation(document, nonce, trust, policy, now)`](../ports/go/verifier/verifier.go) | [`verifyAttestation(document, nonce, trust, policy, now)`](../ports/js/src/verifier.ts) | [`verify_attestation(document, nonce, trust, policy, now)`](../ports/python/src/ehbp/verifier.py) | [`verify_attestation(document, nonce, trust, policy, now)`](../ports/rust/src/verifier.rs) | [`verifyAttestation(document, nonce, trust, policy, now)`](../ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Verifier.kt) | [`verifyAttestation(document, nonce:trust:policy:now:)`](../ports/swift/Sources/EHBP/Verifier.swift) |
+| Verifier: loadTrust | [`verifier.LoadTrust(trust)`](../ports/go/verifier/verifier.go) | [`loadTrust(trust)`](../ports/js/src/verifier.ts) | [`load_trust(trust)`](../ports/python/src/ehbp/verifier.py) | [`load_trust(trust)`](../ports/rust/src/verifier.rs) | [`loadTrust(trust)`](../ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Verifier.kt) | [`loadTrust(trust)`](../ports/swift/Sources/EHBP/Verifier.swift) |
+| Verifier: verifyWithTrust | [`verifier.VerifyWithTrust(document, nonce, trust, policy, now)`](../ports/go/verifier/verifier.go) | [`verifyWithTrust(document, nonce, trust, policy, now)`](../ports/js/src/verifier.ts) | [`verify_with_trust(document, nonce, trust, policy, now)`](../ports/python/src/ehbp/verifier.py) | [`verify_with_trust(document, nonce, trust, policy, now)`](../ports/rust/src/verifier.rs) | [`verifyWithTrust(document, nonce, trust, policy, now)`](../ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/Verifier.kt) | [`verifyWithTrust(document, nonce:trust:policy:now:)`](../ports/swift/Sources/EHBP/Verifier.swift) |
 
 ## 5. The error codes
 

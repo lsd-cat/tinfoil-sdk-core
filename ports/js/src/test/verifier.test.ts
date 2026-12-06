@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { it } from 'node:test';
 import assert from 'node:assert';
-import { VerifierError, verifyAttestation } from '../index.js';
+import { VerifierError, loadTrust, verifyAttestation, verifyWithTrust } from '../index.js';
 import { verifyRsaPssSha384 } from '../native/crypto.js';
 import { hex, unhex } from './support.js';
 
@@ -14,11 +14,12 @@ const fixtures: any[] = JSON.parse(readFileSync(VECTORS + 'golden.json', 'utf8')
 const anchor = (a: any) => ('ref' in a ? JSON.parse(readFileSync(VECTORS + `trust/${a.ref}.json`, 'utf8')) : a);
 const utf8 = (s: string) => new TextEncoder().encode(s);
 /** The fixture's inputs as the shim takes them: the trust anchors inlined (SPEC 3.9.2), the pin as the policy. */
-const run = (id: string) => {
-  const { trust, ...inputs } = fixtures.find((f) => f.id === id).inputs;
+const inputs = (id: string) => {
+  const { trust, ...i } = fixtures.find((f) => f.id === id).inputs;
   const inlined = Object.fromEntries(Object.entries(trust).map(([k, v]) => [k, Array.isArray(v) ? v.map(anchor) : anchor(v)]));
-  return verifyAttestation(new Uint8Array(Buffer.from(inputs.document_json, 'base64')), unhex(inputs.nonce_hex), inlined, { repo: inputs.repo }, inputs.verification_time_unix);
+  return [new Uint8Array(Buffer.from(i.document_json, 'base64')), unhex(i.nonce_hex), inlined, { repo: i.repo }, i.verification_time_unix] as const;
 };
+const run = (id: string) => verifyAttestation(...inputs(id));
 
 it('verifyAttestation accepts the golden document with its pinned facts', async () => {
   const v = await run('golden-happy');
@@ -30,6 +31,13 @@ it('verifyAttestation accepts the golden document with its pinned facts', async 
   assert.strictEqual(hex(v.tlsKeyFingerprint), want.tls_public_key_fp);
   assert.strictEqual(hex(v.hpkeKey), want.hpke_public_key);
   assert.ok(v.expiry > 0);
+});
+
+it('verifyWithTrust over a trust loaded once agrees with verifyAttestation', async () => {
+  const [document, nonce, trust, policy, now] = inputs('golden-happy');
+  const loaded = await loadTrust(trust);
+  assert.deepStrictEqual(await verifyWithTrust(document, nonce, loaded, policy, now), await verifyAttestation(document, nonce, trust, policy, now));
+  await assert.rejects(loadTrust({ amd_chains: [] } as any), (e: unknown) => e instanceof VerifierError && e.message === 'INVALID_INPUT: trust: unknown member amd_chains');
 });
 
 it('verifyAttestation rejects with the spec code, and a misspelt policy member is refused by name', async () => {

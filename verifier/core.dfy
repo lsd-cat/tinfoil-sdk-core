@@ -1763,16 +1763,16 @@ module Verifier {
   }
 
   /** 3.6.2, then 5.2.7 to 5.2.19 with 5.7.2 (release) or 5.2.24 to 5.2.35 with 5.7.3 (config): the provenance layer. */
-  method AuthenticateProvenance(c: Crypto, doc: Doc, policy: Policy, trust: Trust, now: int) returns (r: Chk<Prov>)
-    ensures r.Ok? ==> ProvenancePassed(c, doc, policy, trust, now, r.value)
+  method AuthenticateProvenance(c: Crypto, doc: Doc, policy: Policy, lt: LoadedTrust, now: int) returns (r: Chk<Prov>)
+    requires TrustDerived(c, lt)
+    ensures r.Ok? ==> ProvenancePassed(c, doc, policy, lt.trust, now, r.value)
     ensures r.Err? ==> Layer(r.fault.code) == "provenance" || r.fault.code == InvalidInput
   {
     if doc.config != policy.pin.project { return Fail(ProvenancePinMismatch, if doc.config then "a repository pin with the config profile" else "a project pin with the release profile"); }
-    if doc.config { r := AuthenticateConfig(c, doc, trust, policy, now); return; }
-    var root := trust.sigstoreRoot;
-    // The root is loaded once for the four bundles; a root that fails to load is reported by the first bundle, as before.
-    var rtR := Sigstore.LoadRoot(c, root);
-    var rt := if rtR.Ok? then Some(rtR.value) else None;
+    if doc.config { r := AuthenticateConfig(c, doc, lt, policy, now); return; }
+    var root := lt.trust.sigstoreRoot;
+    // The root was loaded once (DeriveTrust) for the four bundles; a root that failed to load is reported by the first bundle, as before.
+    var rt := if lt.rt.Ok? then Some(lt.rt.value) else None;
     var codeR := AuthenticateCode(c, doc, policy.pin, root, rt);
     if codeR.Err? { return Err(codeR.fault); }
     var platR := AuthenticatePlatform(c, doc, root, rt);
@@ -2662,11 +2662,12 @@ module Verifier {
   }
 
   /** 5.3: the SEV-SNP quote layer. */
-  method {:isolate_assertions} AuthenticateSev(c: Crypto, doc: Doc, trust: Trust, now: int) returns (r: Chk<Quote>)
-    requires doc.cpuFormat == SevFormat
-    ensures r.Ok? ==> SevProven(c, doc, trust, now, r.value)
+  method {:isolate_assertions} AuthenticateSev(c: Crypto, doc: Doc, lt: LoadedTrust, now: int) returns (r: Chk<Quote>)
+    requires doc.cpuFormat == SevFormat && TrustDerived(c, lt)
+    ensures r.Ok? ==> SevProven(c, doc, lt.trust, now, r.value)
     ensures r.Err? ==> Layer(r.fault.code) == "quote" || r.fault.code == InvalidInput
   {
+    var trust := lt.trust;
     // 5.3.1
     var inputs := SevInputs(doc);
     if inputs.Err? { return Err(inputs.fault); }
@@ -2675,8 +2676,9 @@ module Verifier {
     var checked := CheckReport(doc.quote);
     if checked.Err? { return Err(checked.fault); }
     var (rp, product, tcbs) := checked.value;
-    // 5.3.8
-    var chainR := AmdChain(trust, product);
+    // 5.3.8: the product's chain as DeriveTrust selected it
+    var chainR := AmdOf(lt, product);
+    assert chainR == AmdChain(trust, product);
     if chainR.Err? { return Err(chainR.fault); }
     var (ask, ark) := chainR.value;
     // 5.3.9
@@ -3662,11 +3664,12 @@ module Verifier {
   }
 
   /** 5.4: the TDX quote layer. */
-  method {:isolate_assertions} AuthenticateTdx(c: Crypto, doc: Doc, trust: Trust, now: int) returns (r: Chk<TdxAuth>)
-    requires doc.cpuFormat == TdxFormat
-    ensures r.Ok? ==> TdxProven(c, doc, trust, now, r.value)
+  method {:isolate_assertions} AuthenticateTdx(c: Crypto, doc: Doc, lt: LoadedTrust, now: int) returns (r: Chk<TdxAuth>)
+    requires doc.cpuFormat == TdxFormat && TrustDerived(c, lt)
+    ensures r.Ok? ==> TdxProven(c, doc, lt.trust, now, r.value)
     ensures r.Err? ==> Layer(r.fault.code) == "quote" || r.fault.code == InvalidInput
   {
+    var trust := lt.trust;
     // 5.4.1
     var inputs := TdxInputs(doc);
     if inputs.Err? { return Err(inputs.fault); }
@@ -3675,8 +3678,8 @@ module Verifier {
     var parsed := ParseTdxQuote(doc.quote);
     if parsed.Err? { return Err(parsed.fault); }
     var q := parsed.value;
-    // 4.3, 5.4.7
-    var anchorR := IntelRoot(trust);
+    // 4.3, 5.4.7: the Intel root as DeriveTrust parsed it
+    var anchorR := lt.intel;
     if anchorR.Err? { return Err(anchorR.fault); }
     var anchor := anchorR.value;
     var chainR := PckChain(q.pckChain);
@@ -5053,13 +5056,14 @@ module Verifier {
   }
 
   /** 4.1.3, 5.2.24 to 5.2.35: the provenance layer of the config profile. */
-  method {:isolate_assertions} AuthenticateConfig(c: Crypto, doc: Doc, trust: Trust, policy: Policy, now: int) returns (r: Chk<Prov>)
-    requires doc.config
-    ensures r.Ok? ==> r.value.ConfigProv? && ConfigPassed(c, doc, trust, policy, now, r.value)
+  method {:isolate_assertions} AuthenticateConfig(c: Crypto, doc: Doc, lt: LoadedTrust, policy: Policy, now: int) returns (r: Chk<Prov>)
+    requires doc.config && TrustDerived(c, lt)
+    ensures r.Ok? ==> r.value.ConfigProv? && ConfigPassed(c, doc, lt.trust, policy, now, r.value)
     ensures r.Err? ==> Layer(r.fault.code) == "provenance" || r.fault.code == InvalidInput
   {
-    // 4.1.1, 4.1.3
-    var rtR := Sigstore.LoadRoot(c, trust.sigstoreRoot);
+    var trust := lt.trust;
+    // 4.1.1, 4.1.3: the root as DeriveTrust loaded it
+    var rtR := lt.rt;
     if rtR.Err? { return Fail(InvalidInput, "trusted root: " + rtR.fault.message); }
     var rt := rtR.value;
     if |rt.tlogs| == 0 { return Fail(InvalidInput, "trusted root: no tlog instance"); }
@@ -5223,11 +5227,47 @@ module Verifier {
     && out.items == doc.items && out.now == now
   }
 
+  /** 3.9.4: the trust material derived once for many verifications: the parsed Trust, the Sigstore root as LoadRoot returned
+      it (an Err is reported where it was before: by the first bundle, or as INVALID_INPUT by the config profile), the AMD
+      chains of both products as AmdChain returns them and the Intel root as IntelRoot returns it. */
+  datatype LoadedTrust = LoadedTrust(trust: Trust, rt: Sigstore.Chk<Sigstore.Root>, genoa: Chk<(XCert, XCert)>, turin: Chk<(XCert, XCert)>, intel: Chk<XCert>)
+
+  /** What DeriveTrust establishes: a loaded root is Sigstore.Loaded and every other field is its selector's value for `trust`. */
+  ghost predicate TrustDerived(c: Crypto, lt: LoadedTrust)
+    reads c
+  {
+    && (lt.rt.Ok? ==> Sigstore.Loaded(c, lt.trust.sigstoreRoot, lt.rt.value))
+    && lt.genoa == AmdChain(lt.trust, Genoa) && lt.turin == AmdChain(lt.trust, Turin) && lt.intel == IntelRoot(lt.trust)
+  }
+
+  /** The product's AMD chain of a loaded trust (4.2.1). */
+  function AmdOf(lt: LoadedTrust, p: Product): Chk<(XCert, XCert)>
+  {
+    match p case Genoa => lt.genoa case Turin => lt.turin
+  }
+
+  /** 3.9.4: the trust material derived once (4.1.1, 4.2.1, 4.3.1). */
+  method DeriveTrust(c: Crypto, trust: Trust) returns (lt: LoadedTrust)
+    ensures lt.trust == trust && TrustDerived(c, lt)
+  {
+    var rt := Sigstore.LoadRoot(c, trust.sigstoreRoot);
+    lt := LoadedTrust(trust, rt, AmdChain(trust, Genoa), AmdChain(trust, Turin), IntelRoot(trust));
+  }
+
   /** 5.0.1: the whole procedure, usage errors first, then the four layers, the binding and the result. */
-  method {:isolate_assertions} Verify(c: Crypto, document: bytes, nonce: bytes, trust: Trust, policy: Policy, now: int) returns (r: Result<Outcome, VerFault>)
+  method Verify(c: Crypto, document: bytes, nonce: bytes, trust: Trust, policy: Policy, now: int) returns (r: Result<Outcome, VerFault>)
     ensures r.Success? ==> Proves(c, document, nonce, trust, policy, now, r.value)
   {
-    var out := VerifyChk(c, document, nonce, trust, policy, now);
+    var lt := DeriveTrust(c, trust);
+    r := VerifyLoaded(c, document, nonce, lt, policy, now);
+  }
+
+  /** 3.9.5: Verify over a trust derived once. */
+  method {:isolate_assertions} VerifyLoaded(c: Crypto, document: bytes, nonce: bytes, lt: LoadedTrust, policy: Policy, now: int) returns (r: Result<Outcome, VerFault>)
+    requires TrustDerived(c, lt)
+    ensures r.Success? ==> Proves(c, document, nonce, lt.trust, policy, now, r.value)
+  {
+    var out := VerifyChk(c, document, nonce, lt, policy, now);
     match out {
       case Ok(v) => return Success(v);
       case Err(f) => return Failure(f);
@@ -5235,9 +5275,11 @@ module Verifier {
   }
 
   /** Verify over the failure-compatible result. */
-  method {:isolate_assertions} VerifyChk(c: Crypto, document: bytes, nonce: bytes, trust: Trust, policy: Policy, now: int) returns (r: Chk<Outcome>)
-    ensures r.Ok? ==> Proves(c, document, nonce, trust, policy, now, r.value)
+  method {:isolate_assertions} VerifyChk(c: Crypto, document: bytes, nonce: bytes, lt: LoadedTrust, policy: Policy, now: int) returns (r: Chk<Outcome>)
+    requires TrustDerived(c, lt)
+    ensures r.Ok? ==> Proves(c, document, nonce, lt.trust, policy, now, r.value)
   {
+    var trust := lt.trust;
     var inputs := CheckInputs(Some(nonce), policy, trust);
     if inputs.Err? { return Err(inputs.fault); }
     // 5.1
@@ -5246,7 +5288,7 @@ module Verifier {
     var env := envR.value;
     var doc := env.doc;
     // 5.2 with 5.7
-    var provR := AuthenticateProvenance(c, doc, policy, trust, now);
+    var provR := AuthenticateProvenance(c, doc, policy, lt, now);
     if provR.Err? { return Err(provR.fault); }
     var prov := provR.value;
     // 5.3 or 5.4, then 5.5
@@ -5256,7 +5298,7 @@ module Verifier {
     ghost var tg: Option<TdxAuth> := None;
     ghost var tdxExp: Option<ExpectedTdx> := None;
     if doc.cpuFormat == SevFormat {
-      var qR := AuthenticateSev(c, doc, trust, now);
+      var qR := AuthenticateSev(c, doc, lt, now);
       if qR.Err? { return Err(qR.fault); }
       var q := qR.value;
       var expR := ExpectedSevOf(prov, q, policy.pinnedLaunch, env.reportData.value);
@@ -5267,7 +5309,7 @@ module Verifier {
       qg, sevExp := Some(q), Some(expR.value);
     } else {
       if doc.cpuFormat != TdxFormat { return Fail(Internal, "cpu_evidence.format: not a known platform"); }
-      var tR := AuthenticateTdx(c, doc, trust, now);
+      var tR := AuthenticateTdx(c, doc, lt, now);
       if tR.Err? { return Err(tR.fault); }
       var t := tR.value;
       var expR := ExpectedTdxOf(prov, t, policy.pinnedLaunch, env.reportData.value);
@@ -5480,9 +5522,39 @@ module Verifier {
   {
     var p := ParsePolicyJson(policyJson);
     if p.Err? { return Failure(p.fault); }
+    var lt := LoadTrust(c, trustJson);
+    if lt.Err? { return Failure(lt.fault); }
+    r := VerifyLoaded(c, document, nonce, lt.value, p.value, now);
+  }
+
+  /** What LoadTrust establishes for `trustJson`: the Trust it parses to, derived (TrustDerived). */
+  ghost predicate TrustLoaded(c: Crypto, trustJson: bytes, lt: LoadedTrust)
+    reads c
+  {
+    ParseTrustJson(trustJson) == Ok(lt.trust) && TrustDerived(c, lt)
+  }
+
+  /** 3.9.4: the trust material as JSON (3.9.2) read and derived once, for many VerifyWithTrust calls; the parser's fault otherwise. */
+  method LoadTrust(c: Crypto, trustJson: bytes) returns (r: Chk<LoadedTrust>)
+    ensures r.Ok? ==> TrustLoaded(c, trustJson, r.value)
+    ensures ParseTrustJson(trustJson).Err? ==> r.Err? && r.fault == ParseTrustJson(trustJson).fault
+  {
     var t := ParseTrustJson(trustJson);
-    if t.Err? { return Failure(t.fault); }
-    r := Verify(c, document, nonce, t.value, p.value, now);
+    if t.Err? { return Err(t.fault); }
+    var lt := DeriveTrust(c, t.value);
+    return Ok(lt);
+  }
+
+  /** 3.9.5: VerifyJson over a trust LoadTrust returned for `trustJson`: the same outcome as VerifyJson over that JSON. */
+  method VerifyWithTrust(c: Crypto, document: bytes, nonce: bytes, lt: LoadedTrust, ghost trustJson: bytes, policyJson: bytes, now: int) returns (r: Result<Outcome, VerFault>)
+    requires TrustLoaded(c, trustJson, lt)
+    ensures r.Success? ==> ParsePolicyJson(policyJson).Ok? && ParseTrustJson(trustJson).Ok?
+                           && Proves(c, document, nonce, ParseTrustJson(trustJson).value, ParsePolicyJson(policyJson).value, now, r.value)
+    ensures ParsePolicyJson(policyJson).Err? ==> r.Failure? && r.error == ParsePolicyJson(policyJson).fault
+  {
+    var p := ParsePolicyJson(policyJson);
+    if p.Err? { return Failure(p.fault); }
+    r := VerifyLoaded(c, document, nonce, lt, p.value, now);
   }
 
   // 3.9.3: the outcome as JSON, every string quoted as JCS does, bytes as lowercase hex.
@@ -5559,13 +5631,14 @@ module Verifier {
       return Success("");
     }
     if stage == "v3-authenticate-quote" {
+      var lt := DeriveTrust(c, trust);
       if doc.cpuFormat == SevFormat {
-        var q := AuthenticateSev(c, doc, trust, now);
+        var q := AuthenticateSev(c, doc, lt, now);
         if q.Err? { return Failure(q.fault); }
         return Success("enclave_measurement=" + EncodeHex(q.value.report.measurement));
       }
       if doc.cpuFormat != TdxFormat { return Failure(VerFault(Internal, "cpu_evidence.format: not a known platform", None)); }
-      var t := AuthenticateTdx(c, doc, trust, now);
+      var t := AuthenticateTdx(c, doc, lt, now);
       if t.Err? { return Failure(t.fault); }
       return Success("enclave_measurement=" + Regs(Registers(t.value.quote)));
     }

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from ehbp import VerifierError, verify_attestation
+from ehbp import VerifierError, load_trust, verify_attestation, verify_with_trust
 from ehbp.native.crypto import verify_rsa_pss_sha384
 
 VECTORS = Path(__file__).resolve().parents[3] / "conformance/vectors/verifier"
@@ -37,6 +37,14 @@ def test_verify_attestation_accepts_the_golden_document_with_its_pinned_facts():
     assert v.tls_key_fingerprint.hex() == want["tls_public_key_fp"]
     assert v.hpke_key.hex() == want["hpke_public_key"]
     assert v.expiry > 0
+
+
+def test_verify_with_trust_over_a_trust_loaded_once_agrees_with_verify_attestation():
+    document, nonce, trust, policy, now = inputs("golden-happy")
+    loaded = load_trust(trust)
+    assert verify_with_trust(document, nonce, loaded, policy, now) == verify_attestation(document, nonce, trust, policy, now)
+    with pytest.raises(VerifierError, match="INVALID_INPUT: trust: unknown member amd_chains"):
+        load_trust({"amd_chains": []})
 
 
 def test_verify_attestation_rejects_with_the_spec_code():

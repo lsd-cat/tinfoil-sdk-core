@@ -36,6 +36,7 @@ from .sigstore import (
     verify_with_root,
 )
 from .verifier import (
+    Trust,
     VerifierCode,
     VerifierConfig,
     VerifierError,
@@ -43,8 +44,10 @@ from .verifier import (
     VerifierPolicy,
     VerifierResult,
     VerifierTrust,
+    load_trust,
     verifier_stage,
     verify_attestation,
+    verify_with_trust,
 )
 
 __version__ = "0.7.0"
@@ -56,6 +59,7 @@ __all__ = [
     "load_trusted_root", "verify_bundle", "verify_with_root",
     "VerifierCode", "VerifierConfig", "VerifierError", "VerifierItem",
     "VerifierPolicy", "VerifierResult", "VerifierTrust", "verifier_stage", "verify_attestation",
+    "Trust", "load_trust", "verify_with_trust",
     "Code", "EHBPError", "code_of",
     "AEADDecryptFailedError", "ChunkTooLargeError", "DuplicateResponseNonceError",
     "FramingTruncatedError", "HPKESetupFailedError", "InvalidEncapsulatedKeyError",

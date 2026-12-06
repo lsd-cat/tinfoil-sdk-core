@@ -61,6 +61,17 @@ void ehbp_sigstore_root_free(EhbpRoot *root);
  * out is the encoded Result<Verified, SigFault>, as op 0 of ehbp_method. */
 int32_t ehbp_sigstore_verify_with_root(const EhbpRoot *root, const uint8_t *in, size_t in_len, EhbpCallback callback, void *ctx, uint8_t **out, size_t *out_len);
 
+typedef struct EhbpTrust EhbpTrust;
+
+/* Verifier.LoadTrust over the trust JSON: on success *trust is the handle and out is the byte 0; on a bad trust out is 1
+ * then the encoded VerFault and *trust is NULL. */
+int32_t ehbp_verifier_load_trust(const uint8_t *in, size_t in_len, EhbpCallback callback, void *ctx, EhbpTrust **trust, uint8_t **out, size_t *out_len);
+void ehbp_verifier_trust_free(EhbpTrust *trust);
+
+/* Verifier.VerifyWithTrust(trust, document, nonce, policyJson, now): in is bytes document, bytes nonce, bytes policyJson, int now;
+ * out is the encoded Result<Outcome, VerFault>, as op 1 of ehbp_method. */
+int32_t ehbp_verifier_verify_with_trust(const EhbpTrust *trust, const uint8_t *in, size_t in_len, EhbpCallback callback, void *ctx, uint8_t **out, size_t *out_len);
+
 #ifdef __cplusplus
 }
 #endif

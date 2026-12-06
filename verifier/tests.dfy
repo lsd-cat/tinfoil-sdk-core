@@ -1331,14 +1331,15 @@ module VerifierTests {
     var c := new TestCrypto();
     var env := CheckEnvelope(c, SevDoc, None);
     expect env.Ok? && env.value.doc.cpuFormat == SevFormat && |env.value.doc.entries| == 2;
-    var trust := Trust([], [SevChain], [], DefaultKeys, DefaultKeys, DefaultKeys);
+    var trust := DeriveTrust(c, Trust([], [SevChain], [], DefaultKeys, DefaultKeys, DefaultKeys));
     var q := AuthenticateSev(c, env.value.doc, trust, NeedsClockNow);
     expect q.Ok? && q.value.product == Genoa;
     expect q.value.report.measurement == seq(48, _ => 0xAA as uint8);
     expect Identity(q.value) == seq(128, _ => '1');
     var late := AuthenticateSev(c, env.value.doc, trust, 2100000000);
     expect CodeOf(late) == "QUOTE_COLLATERAL_EXPIRED";
-    var noChain := AuthenticateSev(c, env.value.doc, Trust([], [], [], DefaultKeys, DefaultKeys, DefaultKeys), NeedsClockNow);
+    var noTrust := DeriveTrust(c, Trust([], [], [], DefaultKeys, DefaultKeys, DefaultKeys));
+    var noChain := AuthenticateSev(c, env.value.doc, noTrust, NeedsClockNow);
     expect CodeOf(noChain) == "INVALID_INPUT";
   }
 
@@ -1375,10 +1376,11 @@ module VerifierTests {
     var env := CheckEnvelope(c, GoldenDoc, Some(GoldenNonce));
     expect env.Ok? && env.value.reportData.Some?;
     doc := env.value.doc;
-    var prov := AuthenticateProvenance(c, doc, GoldenPolicy, Trust(GoldenRoot, [GoldenChain], [], DefaultKeys, DefaultKeys, DefaultKeys), GoldenNow);
+    var lt := DeriveTrust(c, Trust(GoldenRoot, [GoldenChain], [], DefaultKeys, DefaultKeys, DefaultKeys));
+    var prov := AuthenticateProvenance(c, doc, GoldenPolicy, lt, GoldenNow);
     expect prov.Ok? && prov.value.witnessed == [1735689601, 1735689601];
     expect doc.cpuFormat == SevFormat;
-    var qR := AuthenticateSev(c, doc, Trust(GoldenRoot, [GoldenChain], [], DefaultKeys, DefaultKeys, DefaultKeys), GoldenNow);
+    var qR := AuthenticateSev(c, doc, lt, GoldenNow);
     expect qR.Ok?;
     q := qR.value;
     p := prov.value;
@@ -1471,7 +1473,7 @@ module VerifierTests {
     var c := new TestCrypto();
     var env := CheckEnvelope(c, TdxDoc, None);
     expect env.Ok? && env.value.doc.cpuFormat == TdxFormat;
-    var trust := Trust([], [], TdxRoot, DefaultKeys, DefaultKeys, DefaultKeys);
+    var trust := DeriveTrust(c, Trust([], [], TdxRoot, DefaultKeys, DefaultKeys, DefaultKeys));
     var t := AuthenticateTdx(c, env.value.doc, trust, NeedsClockNow);
     expect t.Ok?;
     expect t.value.identity == seq(32, _ => '5') && t.value.evalNumber == 18 && t.value.deadline == 1893456000;
@@ -1480,9 +1482,11 @@ module VerifierTests {
     expect CodeOf(late) == "QUOTE_COLLATERAL_EXPIRED";
     var early := AuthenticateTdx(c, env.value.doc, trust, 1672531200 + 1);
     expect CodeOf(early) == "QUOTE_COLLATERAL_EXPIRED";
-    var wrongRoot := AuthenticateTdx(c, env.value.doc, Trust([], [], TdxGoldenRoot, DefaultKeys, DefaultKeys, DefaultKeys), NeedsClockNow);
+    var other := DeriveTrust(c, Trust([], [], TdxGoldenRoot, DefaultKeys, DefaultKeys, DefaultKeys));
+    var wrongRoot := AuthenticateTdx(c, env.value.doc, other, NeedsClockNow);
     expect CodeOf(wrongRoot) == "QUOTE_CHAIN_INVALID";
-    var noRoot := AuthenticateTdx(c, env.value.doc, Trust([], [], [], DefaultKeys, DefaultKeys, DefaultKeys), NeedsClockNow);
+    var none := DeriveTrust(c, Trust([], [], [], DefaultKeys, DefaultKeys, DefaultKeys));
+    var noRoot := AuthenticateTdx(c, env.value.doc, none, NeedsClockNow);
     expect CodeOf(noRoot) == "INVALID_INPUT";
   }
 
@@ -1572,9 +1576,10 @@ module VerifierTests {
     expect env.Ok? && env.value.reportData.Some?;
     var doc := env.value.doc;
     expect doc.cpuFormat == TdxFormat;
-    var prov := AuthenticateProvenance(c, doc, GoldenPolicy, Trust(TdxGoldenSigstore, [], TdxGoldenRoot, DefaultKeys, DefaultKeys, DefaultKeys), GoldenNow);
+    var lt := DeriveTrust(c, Trust(TdxGoldenSigstore, [], TdxGoldenRoot, DefaultKeys, DefaultKeys, DefaultKeys));
+    var prov := AuthenticateProvenance(c, doc, GoldenPolicy, lt, GoldenNow);
     expect prov.Ok?;
-    var tR := AuthenticateTdx(c, doc, Trust(TdxGoldenSigstore, [], TdxGoldenRoot, DefaultKeys, DefaultKeys, DefaultKeys), GoldenNow);
+    var tR := AuthenticateTdx(c, doc, lt, GoldenNow);
     expect tR.Ok?;
     var t := tR.value;
     var ends, code, rd := prov.value.platform.endorsements, prov.value.code.values, env.value.reportData.value;

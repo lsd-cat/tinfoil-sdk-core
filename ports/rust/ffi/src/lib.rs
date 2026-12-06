@@ -2049,6 +2049,27 @@ unsafe fn guarded(out: *mut *mut u8, out_len: *mut usize, f: impl FnOnce() -> Re
     }
 }
 
+/// Boxes the value `load` returns into `*handle` with the buffer `0`, or leaves `*handle` null with the buffer `1`
+/// then the fault `load` wrote.
+unsafe fn load_handle<T>(handle: *mut *mut T, out: *mut *mut u8, out_len: *mut usize, load: impl FnOnce(&mut Writer) -> Option<T>) -> i32 {
+    *handle = std::ptr::null_mut();
+    guarded(out, out_len, || {
+        let mut w = Writer(vec![1]);
+        if let Some(v) = load(&mut w) {
+            *handle = Box::into_raw(Box::new(v));
+            w.0[0] = 0;
+        }
+        Ok(w.0)
+    })
+}
+
+/// Frees a handle from `load_handle` once; null is a no-op.
+unsafe fn free_handle<T>(handle: *mut T) {
+    if !handle.is_null() {
+        drop(Box::from_raw(handle));
+    }
+}
+
 /// # Safety
 /// `input` points to `len` readable bytes.
 #[no_mangle]
@@ -2193,22 +2214,13 @@ pub struct EhbpRoot(Arc<sigstore::Root>);
 /// `input` points to `len` bytes; `callback` and `ctx` stay valid for the call; `root`, `out` and `out_len` are valid.
 #[no_mangle]
 pub unsafe extern "C" fn ehbp_sigstore_load_root(input: *const u8, len: usize, callback: Callback, ctx: *mut c_void, root: *mut *mut EhbpRoot, out: *mut *mut u8, out_len: *mut usize) -> i32 {
-    let bytes = std::slice::from_raw_parts(input, len);
-    *root = std::ptr::null_mut();
-    let (cs, _) = crypto(callback, ctx);
-    guarded(out, out_len, || {
-        let mut w = Writer(Vec::new());
-        match big_stack(move || sigstore::_default::LoadRoot(&cs, &Sequence::from_array_owned(bytes.to_vec()))).as_ref() {
-            sigstore::Chk::Ok { value } => {
-                *root = Box::into_raw(Box::new(EhbpRoot(value.clone())));
-                w.u8(0);
-            }
-            sigstore::Chk::Err { fault } => {
-                w.u8(1);
-                w.sigstore_sig_fault(fault);
-            }
+    let (bytes, (cs, _)) = (std::slice::from_raw_parts(input, len), crypto(callback, ctx));
+    load_handle(root, out, out_len, |w| match big_stack(move || sigstore::_default::LoadRoot(&cs, &Sequence::from_array_owned(bytes.to_vec()))).as_ref() {
+        sigstore::Chk::Ok { value } => Some(EhbpRoot(value.clone())),
+        sigstore::Chk::Err { fault } => {
+            w.sigstore_sig_fault(fault);
+            None
         }
-        Ok(w.0)
     })
 }
 
@@ -2216,9 +2228,7 @@ pub unsafe extern "C" fn ehbp_sigstore_load_root(input: *const u8, len: usize, c
 /// `root` came from ehbp_sigstore_load_root and is freed once.
 #[no_mangle]
 pub unsafe extern "C" fn ehbp_sigstore_root_free(root: *mut EhbpRoot) {
-    if !root.is_null() {
-        drop(Box::from_raw(root));
-    }
+    free_handle(root)
 }
 
 /// VerifyJsonWithRoot(root, bundle, policyJson, artifact): the input is bytes bundle, bytes policyJson, ArtifactInput;
@@ -2235,6 +2245,50 @@ pub unsafe extern "C" fn ehbp_sigstore_verify_with_root(root: *const EhbpRoot, i
         let (bundle, policy, artifact) = (|| Ok::<_, Bad>((r.seq()?, r.seq()?, Arc::new(r.sigstore_artifact_input()?))))().and_then(|a| r.done().map(|_| a)).map_err(|Bad| 1)?;
         let mut w = Writer(Vec::new());
         w.result_sigstore_verified_sigstore_sig_fault(&sigstore::_default::VerifyJsonWithRoot(&cs, &bundle, &root.0, &policy, &artifact));
+        Ok(w.0)
+    }))
+}
+
+/// A trust the verifier core has loaded once (`LoadTrust`), for many `ehbp_verifier_verify_with_trust` calls.
+pub struct EhbpTrust(Arc<verifier::LoadedTrust>);
+
+/// LoadTrust(trustJson): on success `*trust` is the handle (released with ehbp_verifier_trust_free) and the buffer is `0`;
+/// on a bad trust the buffer is `1` then the encoded VerFault and `*trust` is null.
+/// # Safety
+/// `input` points to `len` bytes; `callback` and `ctx` stay valid for the call; `trust`, `out` and `out_len` are valid.
+#[no_mangle]
+pub unsafe extern "C" fn ehbp_verifier_load_trust(input: *const u8, len: usize, callback: Callback, ctx: *mut c_void, trust: *mut *mut EhbpTrust, out: *mut *mut u8, out_len: *mut usize) -> i32 {
+    let (bytes, (_, cv)) = (std::slice::from_raw_parts(input, len), crypto(callback, ctx));
+    load_handle(trust, out, out_len, |w| match big_stack(move || verifier::_default::LoadTrust(&cv, &Sequence::from_array_owned(bytes.to_vec()))).as_ref() {
+        verifier::Chk::Ok { value } => Some(EhbpTrust(value.clone())),
+        verifier::Chk::Err { fault } => {
+            w.verifier_ver_fault(fault);
+            None
+        }
+    })
+}
+
+/// # Safety
+/// `trust` came from ehbp_verifier_load_trust and is freed once.
+#[no_mangle]
+pub unsafe extern "C" fn ehbp_verifier_trust_free(trust: *mut EhbpTrust) {
+    free_handle(trust)
+}
+
+/// VerifyWithTrust(trust, document, nonce, policyJson, now): the input is bytes document, bytes nonce, bytes policyJson, int now;
+/// the result is encoded as `Result<Outcome, VerFault>` (ehbp_method op 1).
+/// # Safety
+/// `trust` is live; `input` points to `len` bytes; `callback` and `ctx` stay valid for the call; `out`/`out_len` are valid.
+#[no_mangle]
+pub unsafe extern "C" fn ehbp_verifier_verify_with_trust(trust: *const EhbpTrust, input: *const u8, len: usize, callback: Callback, ctx: *mut c_void, out: *mut *mut u8, out_len: *mut usize) -> i32 {
+    let bytes = std::slice::from_raw_parts(input, len);
+    let trust = &*trust;
+    let (_, cv) = crypto(callback, ctx);
+    guarded(out, out_len, || big_stack(move || {
+        let mut r = Reader(bytes);
+        let (document, nonce, policy, now) = (|| Ok::<_, Bad>((r.seq()?, r.seq()?, r.seq()?, r.int()?)))().and_then(|a| r.done().map(|_| a)).map_err(|Bad| 1)?;
+        let mut w = Writer(Vec::new());
+        w.result_verifier_outcome_verifier_ver_fault(&verifier::_default::VerifyWithTrust(&cv, &document, &nonce, &trust.0, &policy, &now));
         Ok(w.0)
     }))
 }
@@ -2375,6 +2429,25 @@ mod tests {
             assert_eq!(ehbp_method(2, w.0.as_ptr(), w.0.len(), callback, ctx, &mut out, &mut len), 0);
             assert_eq!(std::slice::from_raw_parts(out, len)[0], 1, "Failure");
             ehbp_free_buf(out, len);
+            // LoadTrust over a misspelt member: INVALID_INPUT, no handle.
+            let mut trust = std::ptr::null_mut();
+            assert_eq!(ehbp_verifier_load_trust(b"{\"amd_chains\":[]}".as_ptr(), 17, callback, ctx, &mut trust, &mut out, &mut len), 0);
+            assert!(trust.is_null());
+            assert_eq!(std::slice::from_raw_parts(out, len)[0], 1, "VerFault");
+            ehbp_free_buf(out, len);
+            // LoadTrust over the empty trust (every anchor absent), then VerifyWithTrust over an empty document: a VerFault.
+            assert_eq!(ehbp_verifier_load_trust(b"{\"amd\":[]}".as_ptr(), 10, callback, ctx, &mut trust, &mut out, &mut len), 0);
+            assert!(!trust.is_null());
+            ehbp_free_buf(out, len);
+            let mut w = Writer(Vec::new());
+            w.bytes(b"{}");
+            w.bytes(&[0; 32]);
+            w.bytes(br#"{"repo":"owner/repo"}"#);
+            w.int(&DafnyInt::from(0i64));
+            assert_eq!(ehbp_verifier_verify_with_trust(trust, w.0.as_ptr(), w.0.len(), callback, ctx, &mut out, &mut len), 0);
+            assert_eq!(std::slice::from_raw_parts(out, len)[0], 1, "Failure");
+            ehbp_free_buf(out, len);
+            ehbp_verifier_trust_free(trust);
         }
     }
 }

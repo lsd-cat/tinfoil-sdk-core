@@ -28,6 +28,33 @@ public func verifyAttestation(_ document: Data, nonce: Data, trust: Data, policy
     try Core.verifierVerifyJson(document, nonce, trust, policy, now)
 }
 
+/// Trust material the core has read and derived once (SPEC 3.9.4), for many verifyWithTrust calls; the opaque core
+/// value is released on deinit.
+public final class Trust: @unchecked Sendable {
+    let ptr: OpaquePointer
+
+    /// Reads and derives the trust material (the JSON object of SPEC 3.9.2) once (the core's LoadTrust); throws VerifierError.
+    public init(_ trust: Data) throws {
+        var ptr: OpaquePointer? = nil
+        var r = Reader(trust.withUnsafeBytes { bytes in Core.buffer { ehbp_verifier_load_trust(bytes.baseAddress, bytes.count, callback, nil, &ptr, $0, $1) } })
+        if r.u8() == 1 { throw error(r.verifierVerFault()) }
+        precondition(r.atEnd, "core: trailing bytes")
+        self.ptr = ptr!
+    }
+
+    deinit { ehbp_verifier_trust_free(ptr) }
+}
+
+public func loadTrust(_ trust: Data) throws -> Trust { try Trust(trust) }
+
+/// verifyAttestation over a trust loaded once by loadTrust (the core's VerifyWithTrust, SPEC 3.9.5).
+public func verifyWithTrust(_ document: Data, nonce: Data, trust: Trust, policy: Data, now: Int64) throws -> VerifierOutcome {
+    var w = Writer(); w.bytes(document); w.bytes(nonce); w.bytes(policy); w.int(now)
+    var r = Reader(w.data.withUnsafeBytes { bytes in Core.buffer { ehbp_verifier_verify_with_trust(trust.ptr, bytes.baseAddress, bytes.count, callback, nil, $0, $1) } })
+    defer { precondition(r.atEnd, "core: trailing bytes") }
+    return try r.resultVerifierOutcomeVerifierVerFault()
+}
+
 /// One tinfoil-conformance stage over the core (its RunStage): the verified facts as `name=value;...`, or a
 /// VerifierError. For the harness.
 public func verifierStage(_ stage: String, document: Data, nonce: Data?, trust: Data, policy: Data, now: Int64) throws -> String {

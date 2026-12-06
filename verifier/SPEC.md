@@ -494,6 +494,17 @@ empty); `items`, the `crypto_material` items as `{ id, format, data }`;
 `{ name, digest, endorsement_ref, signing_key_hint, registry_id, approval_time }`
 or `null`; `containers`, hex digests.
 
+3.9.4 The trust material of 3.9.2 MAY be read and derived once for many
+verifications (`LoadTrust`): the Sigstore trusted root loaded by the Sigstore
+core (4.1.1), the chain of each product line selected and parsed (4.2.1) and
+the Intel root parsed (4.3.1). A failure of 3.9.2 is reported as there; a
+failure of a derived anchor is kept and reported by the verification that
+needs it, with the code and at the point it has under 3.9.1.
+
+3.9.5 A port's entry point MAY take the loaded trust of 3.9.4 in place of the
+trust JSON (`VerifyWithTrust`): for every document, nonce, policy and time the
+outcome is that of 3.9.1 over the same JSON, the policy read first (3.6.7).
+
 ## 4. Trusted material and windows
 
 ### 4.1 The Sigstore trusted root

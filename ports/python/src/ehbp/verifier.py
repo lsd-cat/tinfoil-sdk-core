@@ -117,6 +117,29 @@ def verify_attestation(document: bytes, nonce: bytes, trust: VerifierTrust, poli
     return _result(res.value)
 
 
+class Trust:
+    """Trust material the core has read and derived once (SPEC 3.9.4), for many verify_with_trust calls."""
+
+    def __init__(self, trust: Any) -> None:
+        self._trust = trust  # the core's LoadedTrust
+
+
+def load_trust(trust: VerifierTrust) -> Trust:
+    """Reads and derives the trust material (a mapping of SPEC 3.9.2, or its JSON bytes) once; raises VerifierError."""
+    c = Verifier.default__.LoadTrust(NATIVE, json_bytes(trust))
+    if c.is_Err:
+        raise _fault(c.fault)
+    return Trust(c.value)
+
+
+def verify_with_trust(document: bytes, nonce: bytes, trust: Trust, policy: VerifierPolicy, now: int) -> VerifierResult:
+    """verify_attestation over a trust loaded once by load_trust (the core's VerifyWithTrust, SPEC 3.9.5)."""
+    res = Verifier.default__.VerifyWithTrust(NATIVE, _dafny.Seq(bytes(document)), _dafny.Seq(bytes(nonce)), trust._trust, json_bytes(policy), now)
+    if res.is_Failure:
+        raise _fault(res.error)
+    return _result(res.value)
+
+
 def verifier_stage(stage: str, document: bytes, nonce: Optional[bytes], trust: VerifierTrust, policy: VerifierPolicy, now: int) -> str:
     """One tinfoil-conformance stage over the core (its RunStage): the verified facts as
     ``name=value;...``, or a VerifierError. For the harness."""

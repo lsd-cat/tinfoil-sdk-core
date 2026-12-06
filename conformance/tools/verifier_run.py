@@ -6,8 +6,10 @@ Python port's (ports/python/src/ehbp/native/crypto.py: `cryptography`, NOTES
 section 5), and RunStage's outcome (the trust anchors inlined and the pin
 as the policy, verifier/SPEC.md 3.9) is
 compared with the fixture's expectation: the pinned `error_code` and `cause`,
-else the layer of `tinfoil_code`, and the pinned outputs. Exit 1 on any
-divergence.
+else the layer of `tinfoil_code`, and the pinned outputs. Every verification
+fixture also runs through VerifyJson and through LoadTrust then
+VerifyWithTrust (SPEC 3.9.4, 3.9.5), whose outcomes must be one. Exit 1 on
+any divergence.
 
     conformance/.venv/bin/python conformance/tools/verifier_run.py [--only id-substring] [-v]
 """
@@ -92,6 +94,25 @@ def run_one(fx: dict, crypto, _dafny, Verifier, Std_Wrappers) -> tuple[str, dict
     return "ok", got
 
 
+def outcome(r, Verifier) -> str:
+    return "".join(str(ch) for ch in (Verifier.default__.OutcomeJson(r.value) if r.is_Success else Verifier.default__.FaultString(r.error)))
+
+
+def parity(fx: dict, crypto, _dafny, Verifier) -> list[str]:
+    """VerifyJson against LoadTrust then VerifyWithTrust over the same inputs (3.9.5): the outcomes are one."""
+    inp = fx["inputs"]
+    if fx["operation"] != "verify-attestation-v3" or len(inp["nonce_hex"]) != 64:
+        return []
+    document, nonce = _dafny.Seq(base64.b64decode(inp["document_json"])), _dafny.Seq(bytes.fromhex(inp["nonce_hex"]))
+    trust = _dafny.Seq(json.dumps({k: [anchor(a) for a in v] if isinstance(v, list) else anchor(v) for k, v in inp["trust"].items()}).encode())
+    policy = _dafny.Seq(json.dumps({inp.get("pin_kind", "repo"): inp["repo"], **({"registry_ids": inp["registry_ids"]} if "registry_ids" in inp else {})}).encode())
+    now = inp.get("verification_time_unix", NEEDS_CLOCK_NOW)
+    direct = outcome(Verifier.default__.VerifyJson(crypto, document, nonce, trust, policy, now), Verifier)
+    lt = Verifier.default__.LoadTrust(crypto, trust)
+    loaded = "".join(str(ch) for ch in Verifier.default__.FaultString(lt.fault)) if lt.is_Err else outcome(Verifier.default__.VerifyWithTrust(crypto, document, nonce, lt.value, policy, now), Verifier)
+    return [] if direct == loaded else [f"VerifyJson {direct} != LoadTrust+VerifyWithTrust {loaded}"]
+
+
 def check(fx: dict, got: str, facts: dict) -> list[str]:
     """The divergences of one run from the fixture's expectation."""
     exp = fx["expect"]
@@ -146,7 +167,7 @@ def main() -> int:
             continue
         stage = per_stage[fx["operation"]]
         got, facts = run_one(fx, crypto, _dafny, Verifier, Std_Wrappers)
-        problems = check(fx, got, facts)
+        problems = check(fx, got, facts) + parity(fx, crypto, _dafny, Verifier)
         stage["run"] += 1
         if problems:
             stage["divergences"] += 1

@@ -50,8 +50,24 @@ private fun fault(f: VerFault): VerifierError {
 }
 
 /** Verifies a Tinfoil v3 attestation document (exact JSON bytes) fetched under the caller's 32-byte [nonce], against [trust] and [policy] (the JSON objects of SPEC 3.9), at [now] seconds since the epoch (SPEC 3.7). Throws [VerifierError]. */
-fun verifyAttestation(document: ByteArray, nonce: ByteArray, trust: String, policy: String, now: Long): VerifierResult {
-    val res = Verifier.__default.VerifyJson(Native, seq(document), seq(nonce), seq(trust.toByteArray()), seq(policy.toByteArray()), BigInteger.valueOf(now))
+fun verifyAttestation(document: ByteArray, nonce: ByteArray, trust: String, policy: String, now: Long): VerifierResult =
+    result(Verifier.__default.VerifyJson(Native, seq(document), seq(nonce), seq(trust.toByteArray()), seq(policy.toByteArray()), BigInteger.valueOf(now)))
+
+/** Trust material the core has read and derived once (SPEC 3.9.4), for many [verifyWithTrust] calls. */
+class Trust internal constructor(internal val trust: Verifier.LoadedTrust)
+
+/** Reads and derives the trust material (the JSON object of SPEC 3.9.2) once; throws [VerifierError]. */
+fun loadTrust(trust: String): Trust {
+    val c = Verifier.__default.LoadTrust(Native, seq(trust.toByteArray()))
+    if (c.is_Err) throw fault(c.dtor_fault())
+    return Trust(c.dtor_value())
+}
+
+/** [verifyAttestation] over a trust loaded once by [loadTrust] (the core's VerifyWithTrust, SPEC 3.9.5). */
+fun verifyWithTrust(document: ByteArray, nonce: ByteArray, trust: Trust, policy: String, now: Long): VerifierResult =
+    result(Verifier.__default.VerifyWithTrust(Native, seq(document), seq(nonce), trust.trust, seq(policy.toByteArray()), BigInteger.valueOf(now)))
+
+private fun result(res: Std.Wrappers.Result<Verifier.Outcome, VerFault>): VerifierResult {
     if (res.is_Failure) throw fault(res.dtor_error())
     val o = res.dtor_value()
     val a = o.dtor_code()

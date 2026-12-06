@@ -12,6 +12,7 @@ import sh.tinfoil.ehbp.native.verifyRsaPssSha384
 import java.io.File
 import java.util.Base64
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -42,6 +43,18 @@ object GoldenFixtures {
  * binding against a vector made with cryptography (SHA-384, MGF1-SHA-384, salt 48, over "abc").
  */
 class VerifierTest {
+    @Test
+    fun verifyWithTrustOverATrustLoadedOnceAgreesWithVerifyAttestation() {
+        val i = GoldenFixtures.inputs("golden-happy")
+        val direct = i.verify()
+        val loaded = verifyWithTrust(i.document, i.nonce, loadTrust(i.trust), i.policy, i.now)
+        assertEquals(direct.platform, loaded.platform)
+        assertContentEquals(direct.codeDigest, loaded.codeDigest)
+        assertContentEquals(direct.hpkeKey, loaded.hpkeKey)
+        assertEquals(direct.expiry, loaded.expiry)
+        assertEquals("INVALID_INPUT: trust: unknown member amd_chains", assertFailsWith<VerifierError> { loadTrust("""{"amd_chains":[]}""") }.message)
+    }
+
     @Test
     fun verifyAttestationAcceptsTheGoldenDocumentWithItsPinnedFacts() {
         val v = GoldenFixtures.inputs("golden-happy").verify()

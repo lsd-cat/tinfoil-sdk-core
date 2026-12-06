@@ -15,7 +15,7 @@ pub use client::{Body, Client, KeySource, Response};
 pub use error::{Code, Error, Result};
 pub use protocol::*;
 pub use sigstore::{load_trusted_root, verify_bundle, verify_with_root, SigstoreArtifact, SigstoreError, SigstoreResult, SigstoreSanType, SigstoreSigner, TrustedRoot};
-pub use verifier::{verifier_stage, verify_attestation, VerifierCode, VerifierConfig, VerifierError, VerifierItem, VerifierResult};
+pub use verifier::{load_trust, verifier_stage, verify_attestation, verify_with_trust, Trust, VerifierCode, VerifierConfig, VerifierError, VerifierItem, VerifierResult};
 
 /// Helpers over the pure core, for the conformance adapter and tests only
 /// (docs/ports.md section 3); not part of the client API.

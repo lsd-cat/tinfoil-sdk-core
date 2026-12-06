@@ -53,7 +53,7 @@ ENTRY = {
     # The Sigstore core (docs/sigstore.md): the JSON entry points (surface.md section 3), the codes and what a caller builds or reads.
     "Sigstore": ["VerifyJson", "LoadRoot", "VerifyJsonWithRoot", "VerifiedJson", "FaultString", "CodeString", "Codes", "ParseSpki", "ArtifactInput", "Verified", "SigFault", "Crypto"],
     # The verifier core (docs/verifier.md): the JSON entry point, the stage runner of the harness, the codes and what a caller reads.
-    "Verifier": ["VerifyJson", "RunStage", "OutcomeJson", "CodeString", "Codes", "Layer", "FaultString", "Outcome", "VerFault", "Crypto"],
+    "Verifier": ["VerifyJson", "LoadTrust", "VerifyWithTrust", "RunStage", "OutcomeJson", "CodeString", "Codes", "Layer", "FaultString", "Outcome", "VerFault", "Crypto"],
     # The native trait (shared/native.dfy): what every port implements.
     "Native": ["Native"],
 }

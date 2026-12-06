@@ -1,6 +1,6 @@
 // Package verifier is the Tinfoil attestation verifier (verifier/SPEC.md)
 // through the Dafny core (docs/verifier.md): the trust material and the policy
-// as JSON (SPEC 3.9) to the core's VerifyJson over the native object, the
+// as JSON (SPEC 3.9) to the core's VerifyJson (or LoadTrust once and VerifyWithTrust) over the native object, the
 // Outcome back to native values. Every decision about the document, the quote
 // and the policy is the core's; this package converts and returns errors.
 package verifier
@@ -118,11 +118,31 @@ func result(o Verifier.Outcome) *Result {
 // (the JSON objects of SPEC 3.9), at now seconds since the epoch (SPEC 3.7).
 // The error is an *Error.
 func VerifyAttestation(document, nonce, trust, policy []byte, now int64) (*Result, error) {
-	res := Verifier.Companion_Default___.VerifyJson(crypto, _dafny.SeqOfBytes(document), _dafny.SeqOfBytes(nonce), _dafny.SeqOfBytes(trust), _dafny.SeqOfBytes(policy), _dafny.IntOfInt64(now))
+	return outcome(Verifier.Companion_Default___.VerifyJson(crypto, _dafny.SeqOfBytes(document), _dafny.SeqOfBytes(nonce), _dafny.SeqOfBytes(trust), _dafny.SeqOfBytes(policy), _dafny.IntOfInt64(now)))
+}
+
+func outcome(res Std_Wrappers.Result) (*Result, error) {
 	if res.Is_Failure() {
 		return nil, fault(res.Dtor_error().(Verifier.VerFault))
 	}
 	return result(res.Dtor_value().(Verifier.Outcome)), nil
+}
+
+// Trust is trust material the core has read and derived once (SPEC 3.9.4), for many VerifyWithTrust calls.
+type Trust struct{ trust Verifier.LoadedTrust }
+
+// LoadTrust reads and derives the trust material (the JSON object of SPEC 3.9.2) once; the error is an *Error.
+func LoadTrust(trust []byte) (*Trust, error) {
+	c := Verifier.Companion_Default___.LoadTrust(crypto, _dafny.SeqOfBytes(trust))
+	if c.Is_Err() {
+		return nil, fault(c.Dtor_fault())
+	}
+	return &Trust{c.Dtor_value().(Verifier.LoadedTrust)}, nil
+}
+
+// VerifyWithTrust is VerifyAttestation over a trust loaded once by LoadTrust (the core's VerifyWithTrust, SPEC 3.9.5).
+func VerifyWithTrust(document, nonce []byte, trust *Trust, policy []byte, now int64) (*Result, error) {
+	return outcome(Verifier.Companion_Default___.VerifyWithTrust(crypto, _dafny.SeqOfBytes(document), _dafny.SeqOfBytes(nonce), trust.trust, _dafny.SeqOfBytes(policy), _dafny.IntOfInt64(now)))
 }
 
 // Stage runs one tinfoil-conformance stage over the core (its RunStage): the

@@ -4,6 +4,8 @@
 //! back to native values. Every decision about the document, the quote and
 //! the policy is the core's; this module converts and reports.
 
+use std::sync::Arc;
+
 use ehbp_core::{
     Sigstore as sigstore,
     Std::Wrappers as wrappers,
@@ -88,7 +90,33 @@ fn fault(f: &verifier::VerFault) -> VerifierError {
 /// against `trust` and `policy` (the JSON objects of SPEC 3.9), at `now` seconds since the epoch (SPEC 3.7).
 #[rustfmt::skip]
 pub fn verify_attestation(document: &[u8], nonce: &[u8], trust: &[u8], policy: &[u8], now: i64) -> Result<VerifierResult, VerifierError> {
-    let o = match verifier::_default::VerifyJson(&Native::verifier(), &seq(document), &seq(nonce), &seq(trust), &seq(policy), &DafnyInt::from(now)).as_ref() {
+    outcome(&verifier::_default::VerifyJson(&Native::verifier(), &seq(document), &seq(nonce), &seq(trust), &seq(policy), &DafnyInt::from(now)))
+}
+
+/// Trust material the core has read and derived once (SPEC 3.9.4), for many `verify_with_trust` calls.
+#[derive(Clone)]
+pub struct Trust(Arc<verifier::LoadedTrust>);
+
+impl std::fmt::Debug for Trust {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Trust")
+    }
+}
+
+/// Reads and derives the trust material (the JSON object of SPEC 3.9.2) once; the parser's fault otherwise.
+#[rustfmt::skip]
+pub fn load_trust(trust: &[u8]) -> Result<Trust, VerifierError> {
+    match verifier::_default::LoadTrust(&Native::verifier(), &seq(trust)).as_ref() { verifier::Chk::Ok { value } => Ok(Trust(value.clone())), verifier::Chk::Err { fault: f } => Err(fault(f)) }
+}
+
+/// `verify_attestation` over a trust loaded once by `load_trust` (the core's VerifyWithTrust, SPEC 3.9.5).
+pub fn verify_with_trust(document: &[u8], nonce: &[u8], trust: &Trust, policy: &[u8], now: i64) -> Result<VerifierResult, VerifierError> {
+    outcome(&verifier::_default::VerifyWithTrust(&Native::verifier(), &seq(document), &seq(nonce), &trust.0, &seq(policy), &DafnyInt::from(now)))
+}
+
+#[rustfmt::skip]
+fn outcome(r: &wrappers::Result<Arc<verifier::Outcome>, Arc<verifier::VerFault>>) -> Result<VerifierResult, VerifierError> {
+    let o = match r {
         wrappers::Result::Failure { error } => return Err(fault(error)),
         wrappers::Result::Success { value } => value.clone(),
     };

@@ -6,6 +6,7 @@
 package verifier
 
 import (
+	"reflect"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -127,6 +128,22 @@ func TestVerifyAttestationAcceptsTheGoldenDocumentWithItsPinnedFacts(t *testing.
 	}
 }
 
+func TestVerifyWithTrustOverATrustLoadedOnceAgreesWithVerifyAttestation(t *testing.T) {
+	_, document, nonce, trust, policy, now := inputs(t, "golden-happy")
+	loaded, err := LoadTrust(trust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := VerifyAttestation(document, nonce, trust, policy, now)
+	got, err := VerifyWithTrust(document, nonce, loaded, policy, now)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v; want %+v", got, err, want)
+	}
+	if _, err := LoadTrust([]byte(`{"amd_chains":[]}`)); err == nil || err.Error() != "INVALID_INPUT: trust: unknown member amd_chains" {
+		t.Fatalf("err %v", err)
+	}
+}
+
 func TestVerifyAttestationRejectsWithTheSpecCode(t *testing.T) {
 	_, document, nonce, trust, policy, now := inputs(t, "i5-not-endorsed")
 	_, err := VerifyAttestation(document, nonce, trust, policy, now)
@@ -156,6 +173,20 @@ func BenchmarkGoldenHappy(b *testing.B) {
 	_, document, nonce, trust, policy, now := inputs(b, "golden-happy")
 	for b.Loop() {
 		if _, err := VerifyAttestation(document, nonce, trust, policy, now); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkGoldenHappyLoaded times VerifyWithTrust over the same document, the trust loaded once outside the loop.
+func BenchmarkGoldenHappyLoaded(b *testing.B) {
+	_, document, nonce, trust, policy, now := inputs(b, "golden-happy")
+	loaded, err := LoadTrust(trust)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if _, err := VerifyWithTrust(document, nonce, loaded, policy, now); err != nil {
 			b.Fatal(err)
 		}
 	}

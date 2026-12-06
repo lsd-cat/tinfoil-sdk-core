@@ -4,7 +4,7 @@
 // (build/patch-runtime.py makes the core's methods asynchronous), the Outcome
 // back to native values. Every decision about the document, the quote and
 // the policy is the core's; this file converts and throws.
-import { type Bytes, type Verifier_Outcome, type Verifier_VerFault, Option, Seq, Sigstore, Verifier, _dafny, int, jsonBytes, num } from './bundle.js';
+import { type Bytes, type Verifier_LoadedTrust, type Verifier_Outcome, type Verifier_VerFault, Option, Seq, Sigstore, Verifier, _dafny, int, jsonBytes, num } from './bundle.js';
 import { native } from './native/crypto.js';
 
 /** The trust material of SPEC 3.9.2: the `trust` member of conformance/schema/verifier-fixture.schema.json with every anchor inline; an absent anchor is empty, `tinfoil` absent is the signing key of 4.4.1. */
@@ -74,6 +74,26 @@ function result(o: Verifier_Outcome): VerifierResult {
  */
 export async function verifyAttestation(document: Uint8Array, nonce: Uint8Array, trust: VerifierTrust | Uint8Array, policy: VerifierPolicy | Uint8Array, now: number): Promise<VerifierResult> {
   const r = await Verifier.__default.VerifyJson(native, new _dafny.Bytes(document), new _dafny.Bytes(nonce), jsonBytes(trust), jsonBytes(policy), int(now));
+  if (r.is_Failure) throw fault(r.dtor_error);
+  return result(r.dtor_value);
+}
+
+/** Trust material the core has read and derived once (SPEC 3.9.4), for many verifyWithTrust calls. */
+export class Trust {
+  /** @internal the core's LoadedTrust */
+  constructor(readonly trust: Verifier_LoadedTrust) {}
+}
+
+/** Reads and derives the trust material (an object of SPEC 3.9.2, or its JSON bytes) once; throws VerifierError. */
+export async function loadTrust(trust: VerifierTrust | Uint8Array): Promise<Trust> {
+  const r = await Verifier.__default.LoadTrust(native, jsonBytes(trust));
+  if (r.is_Err) throw fault(r.dtor_fault);
+  return new Trust(r.dtor_value);
+}
+
+/** verifyAttestation over a trust loaded once by loadTrust (the core's VerifyWithTrust, SPEC 3.9.5). */
+export async function verifyWithTrust(document: Uint8Array, nonce: Uint8Array, trust: Trust, policy: VerifierPolicy | Uint8Array, now: number): Promise<VerifierResult> {
+  const r = await Verifier.__default.VerifyWithTrust(native, new _dafny.Bytes(document), new _dafny.Bytes(nonce), trust.trust, jsonBytes(policy), int(now));
   if (r.is_Failure) throw fault(r.dtor_error);
   return result(r.dtor_value);
 }
