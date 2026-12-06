@@ -6,8 +6,9 @@
 // loop over Step and Perform; the native glue is one binding per action
 // (docs/ports.md). HPKE (RFC 9180 base mode) lives here as well, over the
 // kit's HKDF job machine and JSON parser (kit/README.md); the
-// native surface is five primitives (RandomBytes, X25519, HmacSha256,
-// AeadSeal, AeadOpen), one HTTP transaction and the session lock.
+// native surface is seven primitives (RandomBytes, X25519, MlKem768Encaps,
+// Sha3, HmacSha256, AeadSeal, AeadOpen), one HTTP transaction and the
+// session lock.
 //
 // Every Event and Action is flat: tags, integers, booleans, byte and string
 // sequences (headers are a sequence of string pairs), so the same Step can be
@@ -52,6 +53,8 @@ module EHBPEvents {
     | SessionBegun(generation: uint64)
     | RandomResult(data: bytes)
     | X25519Result(point: bytes)
+    | MlKemEncapsResult(ss: bytes, ct: bytes)
+    | Sha3Result(digest: bytes)
     | HmacResult(mac: bytes)
     | AeadSealResult(ciphertext: bytes)
     | AeadOpenResult(ok: bool, plaintext: bytes)
@@ -65,7 +68,7 @@ module EHBPEvents {
     | CallerRead
     | CallerClose
 
-  /** What the port performs, in order: the session calls, the five crypto primitives, the HTTP transaction
+  /** What the port performs, in order: the session calls, the seven crypto primitives, the HTTP transaction
       (Send, ReadHead, Write, Read, Close), plaintext for the caller, and the terminal outcomes (Passthrough, Done,
       Finished, Discovered, Fail). The result of a crypto or I/O action is the Event of the same name. */
   datatype Action =
@@ -74,6 +77,8 @@ module EHBPEvents {
     | ClearToken(generation: uint64)
     | RandomBytes(length: nat)
     | X25519(scalar: bytes, point: bytes)
+    | MlKem768Encaps(pk: bytes)
+    | Sha3(data: bytes)
     | HmacSha256(key: bytes, data: bytes)
     | AeadSeal(key: bytes, nonce: bytes, plaintext: bytes)
     | AeadOpen(key: bytes, nonce: bytes, ciphertext: bytes)
@@ -124,12 +129,19 @@ module EHBPEvents {
   /** What performing one action yields: an event to feed back, or nothing. */
   datatype Performed = Quiet | Got(e: Event)
 
-  /** The five native primitives a port provides, bytes in and bytes out (docs/ports.md section 1); the core
+  /** The seven native primitives a port provides, bytes in and bytes out (docs/ports.md section 1); the core
       checks every result's length, and an X25519 output for zeros, before use. */
   trait Crypto extends object {
     /** X25519 of scalar and point: the raw 32-byte output (any other length, or an all-zero output, is refused by
         the core). */
     method X25519(scalar: bytes, point: bytes) returns (shared: bytes)
+
+    /** ML-KEM-768 encapsulation (FIPS 203) to the 1184-byte key pk with the library's randomness: the 32-byte shared
+        secret and the 1088-byte ciphertext; the core has checked pk's coefficients. */
+    method MlKem768Encaps(pk: bytes) returns (ss: bytes, ct: bytes)
+
+    /** SHA3-256 of data, 32 bytes. */
+    method Sha3(data: bytes) returns (digest: bytes)
 
     /** HMAC-SHA256 of data under key: 32 bytes. */
     method HmacSha256(key: bytes, data: bytes) returns (mac: bytes)
@@ -191,6 +203,8 @@ module EHBPEvents {
   {
     match a
     case X25519(_, _) => KCrypto
+    case MlKem768Encaps(_) => KCrypto
+    case Sha3(_) => KCrypto
     case HmacSha256(_, _) => KCrypto
     case AeadSeal(_, _, _) => KCrypto
     case AeadOpen(_, _, _) => KCrypto
@@ -220,6 +234,12 @@ module EHBPEvents {
     case X25519(scalar, point) =>
       var shared := c.X25519(scalar, point);
       return Got(X25519Result(shared));
+    case MlKem768Encaps(pk) =>
+      var ss, ct := c.MlKem768Encaps(pk);
+      return Got(MlKemEncapsResult(ss, ct));
+    case Sha3(data) =>
+      var digest := c.Sha3(data);
+      return Got(Sha3Result(digest));
     case HmacSha256(key, data) =>
       var mac := c.HmacSha256(key, data);
       return Got(HmacResult(mac));
@@ -336,20 +356,37 @@ module EHBPEvents {
   }
 
   // ---------------------------------------------------------------------------
-  // HPKE (RFC 9180) base mode, DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 /
-  // AES-256-GCM, as a state machine over RandomBytes, X25519 and HmacSha256.
+  // HPKE (RFC 9180) base mode over HKDF-SHA256 / AES-256-GCM with either KEM
+  // of SPEC 3.2, as a state machine over RandomBytes, X25519, MlKem768Encaps,
+  // Sha3 and HmacSha256. DHKEM(X25519) derives its shared secret from the DH
+  // output (RFC 9180 section 4.1). MLKEM768-X25519 is the X-Wing combiner of
+  // draft-connolly-cfrg-xwing-kem: the ephemeral X25519 scalar makes ct_X and
+  // ss_X, the native ML-KEM-768 makes ss_M and ct_M, and the shared secret is
+  // SHA3-256(ss_M || ss_X || ct_X || pk_X || label), used as is
+  // (draft-ietf-hpke-pq). The KEM is bound into the schedule by suite_id.
 
   /** The "HPKE-v1" prefix of every labeled extract and expand (RFC 9180 section 4). */
   const HpkeVersion: bytes := Ascii("HPKE-v1")
 
-  /** The KEM suite_id: "KEM" then the KEM identifier. */
-  const KemSuiteId: bytes := Ascii("KEM") + BE16(KemX25519)
+  /** The KEM suite_id of DHKEM(X25519): "KEM" then its identifier (RFC 9180 section 4.1). */
+  const KemSuiteId: bytes := Ascii("KEM") + BE16(KemId(DhKemX25519))
 
-  /** The HPKE suite_id: "HPKE" then the KEM, KDF and AEAD identifiers. */
-  const HpkeSuiteId: bytes := Ascii("HPKE") + BE16(KemX25519) + BE16(KdfHkdfSha256) + BE16(AeadAes256Gcm)
+  /** The HPKE suite_id of a KEM: "HPKE" then the KEM, KDF and AEAD identifiers; every derivation of the schedule
+      and the export carries it, so the KEM is bound into the keys (SPEC 4.4.1). */
+  function HpkeSuiteId(k: Kem): bytes { Ascii("HPKE") + BE16(KemId(k)) + BE16(KdfHkdfSha256) + BE16(AeadAes256Gcm) }
 
   /** The X25519 base point, from which the ephemeral public key is derived. */
   const BasePoint: bytes := [9] + Seq.Repeat(0, 31)
+
+  /** The X-Wing combiner label, the six ASCII bytes 5c2e2f2f5e5c (draft-connolly-cfrg-xwing-kem section 5.3). */
+  const XWingLabel: bytes := Ascii("\\.//^\\")
+
+  /** The X-Wing combiner input (draft-connolly-cfrg-xwing-kem section 5.3): ss_M, ss_X, ct_X, pk_X, then the
+      label; the shared secret is its SHA3-256. */
+  function XWingCombinerInput(ssM: bytes, ssX: bytes, ctX: bytes, pkX: bytes): bytes { ssM + ssX + ctX + pkX + XWingLabel }
+
+  /** pk_X: the X25519 half of an MLKEM768-X25519 public key, its last 32 bytes; an X25519 key is its own. */
+  function PkX(pkR: bytes): bytes { if KemOf(pkR).XWing? then pkR[MlKemKeyLength..] else pkR }
 
   /** Holds for a byte sequence of zeros: the X25519 output of a low-order point, which RFC 9180 section 7.1.1
       requires refusing. */
@@ -378,27 +415,48 @@ module EHBPEvents {
   /** A 12-byte AEAD nonce base. */
   type NonceBase = b: bytes | |b| == NonceLength witness seq(12, i => 0)
 
-  /** A sender or recipient context: the key, the base nonce, the exporter secret and the next sequence number
-      (a frame's nonce is baseNonce XOR seqNo). */
-  datatype Ctx = Ctx(key: Key, baseNonce: NonceBase, exporterSecret: bytes, seqNo: uint64)
+  /** A sender or recipient context: the key, the base nonce, the exporter secret, the next sequence number (a
+      frame's nonce is baseNonce XOR seqNo) and the KEM the export's suite_id names. */
+  datatype Ctx = Ctx(key: Key, baseNonce: NonceBase, exporterSecret: bytes, seqNo: uint64, kem: Kem)
 
   /** The HPKE setup in progress (RFC 9180 section 5.1): HRandom awaits the ephemeral scalar, HEnc its public
-      key, HDh the shared secret, HSchedule runs the key schedule one HKDF job per stage. */
+      key, HDh the DH with the X25519 key, HSchedule runs the key schedule one HKDF job per stage. Under
+      MLKEM768-X25519 the sender holds ss_X in HEncaps while the native ML-KEM-768 encapsulates, the recipient
+      holds ss_M in HDecaps while X25519 runs on ct_X, and both await the combiner's SHA3-256 in HCombine. */
   datatype Hpke =
     | HRandom(pkR: bytes, info: bytes)
     | HEnc(skE: bytes, pkR: bytes, info: bytes)
     | HDh(enc: bytes, pkR: bytes, info: bytes)
+    | HEncaps(ctX: bytes, ssX: bytes, pkR: bytes, info: bytes)
+    | HDecaps(ssM: bytes, enc: bytes, pkR: bytes, info: bytes)
+    | HCombine(enc: bytes, pkR: bytes, info: bytes)
     | HSchedule(stage: nat, job: Job, enc: bytes, pkR: bytes, info: bytes, shared: bytes, pskIdHash: bytes, infoHash: bytes, secret: bytes, key: bytes, baseNonce: bytes)
 
   /** What an HPKE step yields: HContinue with the next action, HReady with the context and the encapsulated
       key, or HFailed. */
   datatype HpkeOut = HContinue(h: Hpke, action: Action) | HReady(ctx: Ctx, enc: bytes) | HFailed(code: Code, message: string)
 
-  /** Begins SetupBaseS to pkR with info; the first action asks for the ephemeral scalar. */
+  /** Begins SetupBaseS to pkR (either KEM, by its length) with info; the first action asks for the ephemeral
+      scalar. */
   function SenderStart(pkR: bytes, info: bytes): (Hpke, Action) { (HRandom(pkR, info), RandomBytes(32)) }
 
-  /** Begins SetupBaseR with skR on enc; the first action is the DH with enc. */
+  /** Begins SetupBaseR with the X25519 key skR on enc; the first action is the DH with enc. */
   function RecipientStart(skR: bytes, pkR: bytes, enc: bytes, info: bytes): (Hpke, Action) { (HDh(enc, pkR, info), X25519(skR, enc)) }
+
+  /** Begins SetupBaseR under MLKEM768-X25519 once the native ML-KEM-768 decapsulation of ct_M yielded ssM: skX
+      is the X25519 half of the private key and the first action its DH with ct_X (draft-connolly-cfrg-xwing-kem
+      section 5.5). */
+  function RecipientHybrid(ssM: bytes, skX: bytes, pkR: bytes, enc: bytes, info: bytes): (Hpke, Action)
+    requires |enc| == Nenc(XWing)
+  {
+    (HDecaps(ssM, enc, pkR, info), X25519(skX, enc[MlKemCtLength..]))
+  }
+
+  /** Begins the key schedule from the KEM shared secret (RFC 9180 section 5.1): the psk_id_hash extract first. */
+  function ScheduleFrom(kem: Kem, shared: bytes, enc: bytes, pkR: bytes, info: bytes): HpkeOut
+  {
+    Schedule(HSchedule(2, Extract([], []), enc, pkR, info, shared, [], [], [], [], []), LabeledExtract(HpkeSuiteId(kem), [], "psk_id_hash", []))
+  }
 
   /** Moves the key schedule on to job and asks for its HMAC. */
   function Schedule(h: Hpke, job: Job): HpkeOut
@@ -420,11 +478,25 @@ module EHBPEvents {
       case HEnc(skE, pkR, info) =>
         if !e.X25519Result? then HFailed(Transport, "unexpected event")
         else if |e.point| != 32 || AllZero(e.point) then HFailed(HpkeSetupFailed, "X25519 failed")
-        else HContinue(HDh(e.point, pkR, info), X25519(skE, pkR))
+        else HContinue(HDh(e.point, pkR, info), X25519(skE, PkX(pkR)))
       case HDh(enc, pkR, info) =>
         if !e.X25519Result? then HFailed(Transport, "unexpected event")
         else if |e.point| != 32 || AllZero(e.point) then HFailed(HpkeSetupFailed, "X25519 failed")
+        // X-Wing: enc is ct_X and the DH output ss_X; encapsulate to the ML-KEM-768 half of the key.
+        else if KemOf(pkR).XWing? then HContinue(HEncaps(enc, e.point, pkR, info), MlKem768Encaps(pkR[..MlKemKeyLength]))
         else Schedule(HSchedule(0, Extract([], []), enc, pkR, info, [], [], [], [], [], []), LabeledExtract(KemSuiteId, [], "eae_prk", e.point))
+      case HEncaps(ctX, ssX, pkR, info) =>
+        if !e.MlKemEncapsResult? then HFailed(Transport, "unexpected event")
+        else if |e.ss| != 32 || |e.ct| != MlKemCtLength then HFailed(HpkeSetupFailed, "ML-KEM-768 encapsulation failed")
+        else HContinue(HCombine(e.ct + ctX, pkR, info), Sha3(XWingCombinerInput(e.ss, ssX, ctX, PkX(pkR))))
+      case HDecaps(ssM, enc, pkR, info) =>
+        if !e.X25519Result? then HFailed(Transport, "unexpected event")
+        else if |e.point| != 32 || AllZero(e.point) || |enc| != Nenc(XWing) then HFailed(HpkeSetupFailed, "X25519 failed")
+        else HContinue(HCombine(enc, pkR, info), Sha3(XWingCombinerInput(ssM, e.point, enc[MlKemCtLength..], PkX(pkR))))
+      case HCombine(enc, pkR, info) =>
+        if !e.Sha3Result? then HFailed(Transport, "unexpected event")
+        else if |e.digest| != 32 then HFailed(HpkeSetupFailed, "SHA3-256 failed")
+        else ScheduleFrom(XWing, e.digest, enc, pkR, info)
       case HSchedule(stage, job, enc, pkR, info, shared, pskIdHash, infoHash, secret, key, baseNonce) =>
         if !e.HmacResult? then HFailed(Transport, "unexpected event")
         else match JobStep(job, e.mac) {
@@ -432,17 +504,18 @@ module EHBPEvents {
           case Pending(next) => HContinue(h.(job := next), JobAction(next))
           case Output(out) =>
             var ksc := [0] + pskIdHash + infoHash;
+            var suite := HpkeSuiteId(KemOf(pkR));
             if stage == 0 then Schedule(h.(stage := 1), LabeledExpand(KemSuiteId, out, "shared_secret", enc + pkR, HashLength))
-            else if stage == 1 then Schedule(h.(stage := 2, shared := out), LabeledExtract(HpkeSuiteId, [], "psk_id_hash", []))
-            else if stage == 2 then Schedule(h.(stage := 3, pskIdHash := out), LabeledExtract(HpkeSuiteId, [], "info_hash", info))
-            else if stage == 3 then Schedule(h.(stage := 4, infoHash := out), LabeledExtract(HpkeSuiteId, shared, "secret", []))
-            else if stage == 4 then Schedule(h.(stage := 5, secret := out), LabeledExpand(HpkeSuiteId, out, "key", ksc, KeyLength))
-            else if stage == 5 then Schedule(h.(stage := 6, key := out), LabeledExpand(HpkeSuiteId, secret, "base_nonce", ksc, NonceLength))
-            else if stage == 6 then Schedule(h.(stage := 7, baseNonce := out), LabeledExpand(HpkeSuiteId, secret, "exp", ksc, HashLength))
+            else if stage == 1 then ScheduleFrom(KemOf(pkR), out, enc, pkR, info)
+            else if stage == 2 then Schedule(h.(stage := 3, pskIdHash := out), LabeledExtract(suite, [], "info_hash", info))
+            else if stage == 3 then Schedule(h.(stage := 4, infoHash := out), LabeledExtract(suite, shared, "secret", []))
+            else if stage == 4 then Schedule(h.(stage := 5, secret := out), LabeledExpand(suite, out, "key", ksc, KeyLength))
+            else if stage == 5 then Schedule(h.(stage := 6, key := out), LabeledExpand(suite, secret, "base_nonce", ksc, NonceLength))
+            else if stage == 6 then Schedule(h.(stage := 7, baseNonce := out), LabeledExpand(suite, secret, "exp", ksc, HashLength))
             else if stage == 7 && |key| == KeyLength && |baseNonce| == NonceLength then
               var k: Key := key;
               var n: NonceBase := baseNonce;
-              HReady(Ctx(k, n, out, 0), enc)
+              HReady(Ctx(k, n, out, 0, KemOf(pkR)), enc)
             else HFailed(HpkeSetupFailed, "key schedule produced the wrong lengths")
         }
     }
@@ -461,7 +534,7 @@ module EHBPEvents {
   function ExportJob(ctx: Ctx, context: bytes, length: nat): Job
     requires length < 0x1_0000
   {
-    LabeledExpand(HpkeSuiteId, ctx.exporterSecret, "sec", context, length)
+    LabeledExpand(HpkeSuiteId(ctx.kem), ctx.exporterSecret, "sec", context, length)
   }
 
   // ---------------------------------------------------------------------------
@@ -501,7 +574,7 @@ module EHBPEvents {
         else if |k.key| == KeyLength && |out| == NonceLength then
           var key: Key := k.key;
           var n: NonceBase := out;
-          KReady(Ctx(key, n, [], 0))
+          KReady(Ctx(key, n, [], 0, DhKemX25519))
         else KFailed("HKDF expand returned the wrong length")
     }
   }
@@ -703,7 +776,7 @@ module EHBPEvents {
     generation: uint64, published: bool, token: Token, ctx: Ctx)
 
   /** The context before any setup: a zero key and base nonce. */
-  const NoCtx: Ctx := Ctx(Seq.Repeat(0, 32), Seq.Repeat(0, 12), [], 0)
+  const NoCtx: Ctx := Ctx(Seq.Repeat(0, 32), Seq.Repeat(0, 12), [], 0, DhKemX25519)
 
   /** The state of a new exchange against origin with the server's public key. */
   function Initial(origin: Origin, publicKey: bytes): State
@@ -910,7 +983,7 @@ module EHBPEvents {
           case JobFailed(message) => Abort(s, false, HpkeSetupFailed, message)
           case Pending(next) => (s.(phase := AwaitExport(first, firstEof, enc, next)), [JobAction(next)])
           case Output(secret) =>
-            if |enc| != RequestEncLength then Abort(s, false, HpkeSetupFailed, "HPKE sender setup failed")
+            if |enc| != Nenc(KemOf(s.publicKey)) then Abort(s, false, HpkeSetupFailed, "HPKE sender setup failed")
             else if |secret| != ExportLength then Abort(s, false, HpkeSetupFailed, "HPKE export failed")
             else
               var token := Token(secret, enc);
@@ -1017,7 +1090,7 @@ module EHBPEvents {
               case Refuse(code, message) => Abort(s, true, code, message)
               case NeedProblemBody => (WithResponse(s, ProblemReading(status, headers, [])), [Read(ResponseBody)])
               case Decrypt(nonce, requireFrame) =>
-                if !ValidToken(s.token) then Abort(s, true, InvalidInput, "token fields must be 32 bytes")
+                if !ValidToken(s.token) then Abort(s, true, InvalidInput, "token fields have the wrong length")
                 else
                   var (k, a) := RespKdfStart(s.token.requestEnc, nonce, s.token.exportedSecret);
                   (WithResponse(s, AwaitKeys(status, headers, requireFrame, k)), [a])
@@ -1099,7 +1172,7 @@ module EHBPEvents {
   }
 
   // ---------------------------------------------------------------------------
-  // Port self-check: the five primitives through known-answer vectors. The
+  // Port self-check: the seven primitives through known-answer vectors. The
   // handler performs SelfCheckActions in order and hands the result events to
   // SelfCheckJudge, which names every failed check.
 
@@ -1130,11 +1203,35 @@ module EHBPEvents {
   /** The key of RFC 4231 test case 1. */
   const HmacKey: bytes := Seq.Repeat(0x0b, 20)
 
+  // The first vector of draft-connolly-cfrg-xwing-kem appendix C: the ML-KEM-768 and X25519 halves of pk,
+  // ct_X (the last 32 bytes of ct), ss_X = X25519(eseed[32..], pk_X), ss_M of ML-KEM-768.EncapsDerand(pk_M,
+  // eseed[..32]), and ss. The combiner is checked natively against ss; the Dafny test walks the machine over
+  // the same values (ehbp/tests.dfy, XWingMatchesDraftVector).
+
+  /** pk_M of the X-Wing vector, 1184 bytes. */
+  const XWingPkM: bytes := FromHex("e2236b35a8c24b39b10aa1323a96a919a2ced88400633a7b07131713fc14b2b5b19cfc3da5fa1a92c49f25513e0fd30d6b1611c9ab9635d7086727a4b7d21d34244e66969cf15b3b2a785329f61b096b277ea037383479a6b556de7231fe4b7fa9c9ac24c0699a0018a5253401bacfa905ca816573e56a2d2e067e9b7287533ba13a937dedb31fa44baced40769923610034ae31e619a170245199b3c5c39864859fe1b4c9717a07c30495bdfb98a0a002ccf56c1286cef5041dede3c44cf16bf562c7448518026b3d8b9940680abd38a1575fd27b58da063bfac32c39c30869374c05c1aeb1898b6b303cc68be455346ee0af699636224a148ca2aea10463111c709f69b69c70ce8538746698c4c60a9aef0030c7924ceec42a5d36816f545eae13293460b3acb37ea0e13d70e4aa78686da398a8397c08eaf96882113fe4f7bad4da40b0501e1c753efe73053c87014e8661c33099afe8bede414a5b1aa27d8392b3e131e9a70c1055878240cad0f40d5fe3cdf85236ead97e2a97448363b2808caafd516cd25052c5c362543c2517e4acd0e60ec07163009b6425fc32277acee71c24bab53ed9f29e74c66a0a3564955998d76b96a9a8b50d1635a4d7a67eb42df5644d330457293a8042f53cc7a69288f17ed55827e82b28e82665a86a14fbd96645eca8172c044f83bc0d8c0b4c8626985631ca87af829068f1358963cb333664ca482763ba3b3bb208577f9ba6ac62c25f76592743b64be519317714cb4102cb7b2f9a25b2b4f0615de31decd9ca55026d6da0b65111b16fe52feed8a487e144462a6dba93728f500b6ffc49e515569ef25fed17aff520507368253525860f58be3be61c964604a6ac814e6935596402a520a4670b3d284318866593d15a4bb01c35e3e587ee0c67d2880d6f2407fb7a70712b838deb96c5d7bf2b44bcf6038ccbe33fbcf51a54a584fe90083c91c7a6d43d4fb15f48c60c2fd66e0a8aad4ad64e5c42bb8877c0ebec2b5e387c8a988fdc23beb9e16c8757781e0a1499c61e138c21f216c29d076979871caa6942bafc090544bee99b54b16cb9a9a364d6246d9f42cce53c66b59c45c8f9ae9299a75d15180c3c952151a91b7a10772429dc4cbae6fcc622fa8018c63439f890630b9928db6bb7f9438ae4065ed34d73d486f3f52f90f0807dc88dfdd8c728e954f1ac35c06c000ce41a0582580e3bb57b672972890ac5e7988e7850657116f1b57d0809aaedec0bede1ae148148311c6f7e317346e5189fb8cd635b986f8c0bdd27641c584b778b3a911a80be1c9692ab8e1bbb12839573cce19df183b45835bbb55052f9fc66a1678ef2a36dea78411e6c8d60501b4e60592d13698a943b509185db912e2ea10be06171236b327c71716094c964a68b03377f513a05bcd99c1f346583bb052977a10a12adfc758034e5617da4c1276585e5774e1f3b9978b09d0e9c44d3bc86151c43aad185712717340223ac381d21150a04294e97bb13bbda21b5a182b6da969e19a7fd072737fa8e880a53c2428e3d049b7d2197405296ddb361912a7bcf4827ced611d0c7a7da104dde4322095339f64a61d5bb108ff0bf4d780cae509fb22c256914193ff7349042581237d522828824ee3bdfd07fb03f1f942d2ea179fe722f06cc03de5b69")
+
+  /** pk_X of the X-Wing vector. */
+  const XWingPkX: bytes := FromHex("859edb06eff389b27dce59844570216223593d4ba32d9abac8cd049040ef6534")
+
+  /** ct_X of the X-Wing vector. */
+  const XWingCtX: bytes := FromHex("e56f17576740ce2a32fc5145030145cfb97e63e0e41d354274a079d3e6fb2e15")
+
+  /** ss_X of the X-Wing vector. */
+  const XWingSsX: bytes := FromHex("1e53cb26910141b4a09b0664deb8ec55376bcdbdfe2bfc8277883939a76d6131")
+
+  /** ss_M of the X-Wing vector. */
+  const XWingSsM: bytes := FromHex("7631eaf24bcc7ba2d1656d8f53778f8caa5f1ce33180e8ab405b9247eab76dfc")
+
+  /** ss of the X-Wing vector, the combiner's output. */
+  const XWingSs: bytes := FromHex("d2df0522128f09dd8e2c92b1e905c793d8f57a54c3da25861f10bf4ca613e384")
+
   /** The HMAC-SHA256 of "Hi There" under HmacKey (RFC 4231 test case 1). */
   const HmacTag: bytes := FromHex("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
 
-  /** The actions of the port self-check, in order: the five primitives on known-answer vectors, a tampered tag,
-      a frame shorter than the tag, two random draws. */
+  /** The actions of the port self-check, in order: the seven primitives on known-answer vectors (the SHA3-256 on
+      the X-Wing combiner input of the draft's vector; the ML-KEM-768 encapsulation to its key, checked by
+      lengths since it is randomized), a tampered tag, a frame shorter than the tag, two random draws. */
   const SelfCheckActions: seq<Action> := [
     HmacSha256(HmacKey, Ascii("Hi There")),
     X25519(AliceSk, BasePoint),
@@ -1144,7 +1241,9 @@ module EHBPEvents {
     AeadOpen(GcmKey, GcmNonce, GcmCt[.. |GcmCt| - 1] + [((GcmCt[|GcmCt| - 1] as bv8) ^ 1) as uint8]),
     AeadOpen(GcmKey, GcmNonce, GcmCt[.. 8]),
     RandomBytes(32),
-    RandomBytes(32)]
+    RandomBytes(32),
+    Sha3(XWingCombinerInput(XWingSsM, XWingSsX, XWingCtX, XWingPkX)),
+    MlKem768Encaps(XWingPkM)]
 
   /** Names every failed self-check given the result events of SelfCheckActions in order; empty when all pass. */
   function SelfCheckJudge(results: seq<Event>): seq<string>
@@ -1159,7 +1258,9 @@ module EHBPEvents {
       (if !results[5].AeadOpenResult? || results[5].ok then ["AeadOpen: accepted a tampered tag"] else []) +
       (if !results[6].AeadOpenResult? || results[6].ok then ["AeadOpen: accepted a frame shorter than the tag"] else []) +
       (if !results[7].RandomResult? || !results[8].RandomResult? || |results[7].data| != 32 || |results[8].data| != 32 then ["RandomBytes: length"] else []) +
-      (if results[7] == results[8] then ["RandomBytes: repeated output"] else [])
+      (if results[7] == results[8] then ["RandomBytes: repeated output"] else []) +
+      (if results[9] != Sha3Result(XWingSs) then ["Sha3: X-Wing combiner vector"] else []) +
+      (if !results[10].MlKemEncapsResult? || |results[10].ss| != 32 || |results[10].ct| != MlKemCtLength then ["MlKem768Encaps: lengths"] else [])
   }
 
   /** The port self-check in one call: SelfCheckActions performed on c in order, judged by SelfCheckJudge; the
@@ -1535,7 +1636,7 @@ module EHBPEvents {
     requires rs.AwaitKeys?
   {
     && RespKdfInv(rs.kdf)
-    && (rs.kdf.stage == 0 ==> rs.kdf.job.ikm == token.exportedSecret && |rs.kdf.job.salt| == RequestEncLength + ResponseNonceLength && rs.kdf.job.salt[..RequestEncLength] == token.requestEnc)
+    && (rs.kdf.stage == 0 ==> rs.kdf.job.ikm == token.exportedSecret && |rs.kdf.job.salt| == |token.requestEnc| + ResponseNonceLength && rs.kdf.job.salt[..|token.requestEnc|] == token.requestEnc)
   }
 
   /** The ghost invariant over the client state: encryption is committed to only with a plaintext byte in hand
@@ -1844,7 +1945,7 @@ module EHBPEvents {
   // ---- Result validation: a native result of the wrong shape is refused before any use.
 
   /** Holds for a native crypto result event. */
-  ghost predicate IsResult(e: Event) { e.RandomResult? || e.X25519Result? || e.HmacResult? || e.AeadSealResult? || e.AeadOpenResult? }
+  ghost predicate IsResult(e: Event) { e.RandomResult? || e.X25519Result? || e.MlKemEncapsResult? || e.Sha3Result? || e.HmacResult? || e.AeadSealResult? || e.AeadOpenResult? }
 
   /** The plaintext length of the seal outstanding in up. */
   ghost function SealLen(up: Upload): nat
@@ -1856,12 +1957,15 @@ module EHBPEvents {
   }
 
   /** Holds for a native result of the shape the core may use: 32 random bytes, 32 X25519 bytes that are not
-      all zero, a 32-byte MAC, a ciphertext of the outstanding plaintext plus the tag, a successful open of the
-      outstanding ciphertext minus the tag. */
+      all zero, a 32-byte ML-KEM secret with a 1088-byte ciphertext, a 32-byte digest, a 32-byte MAC, a
+      ciphertext of the outstanding plaintext plus the tag, a successful open of the outstanding ciphertext minus
+      the tag. */
   ghost predicate WellFormed(s: State, e: Event)
   {
     if e.RandomResult? then |e.data| == 32
     else if e.X25519Result? then |e.point| == 32 && !AllZero(e.point)
+    else if e.MlKemEncapsResult? then |e.ss| == 32 && |e.ct| == MlKemCtLength
+    else if e.Sha3Result? then |e.digest| == 32
     else if e.HmacResult? then |e.mac| == HashLength
     else if e.AeadSealResult? then s.phase.Exchanging? && s.phase.upload.Sealing? && |e.ciphertext| == SealLen(s.phase.upload) + AeadTagLength
     else if e.AeadOpenResult? then e.ok && s.phase.Exchanging? && s.phase.response.Opening? && |s.phase.response.frames| > 0 && |e.plaintext| + AeadTagLength == |s.phase.response.frames[0].ciphertext|
@@ -1871,7 +1975,7 @@ module EHBPEvents {
   /** Holds when the list issues no crypto action. */
   ghost predicate NoCrypto(acts: seq<Action>)
   {
-    forall k :: 0 <= k < |acts| ==> !(acts[k].AeadSeal? || acts[k].AeadOpen? || acts[k].HmacSha256? || acts[k].X25519? || acts[k].RandomBytes?)
+    forall k :: 0 <= k < |acts| ==> !(acts[k].AeadSeal? || acts[k].AeadOpen? || acts[k].HmacSha256? || acts[k].X25519? || acts[k].MlKem768Encaps? || acts[k].Sha3? || acts[k].RandomBytes?)
   }
 
   /** Holds when the step ended the exchange or aborted the upload lane. */
@@ -1943,7 +2047,7 @@ module EHBPEvents {
     RespKeys(r.0).Some? && RespKeys(r.0) != RespKeys(s) ==>
       && s.phase.Exchanging? && s.phase.response.AwaitKeys? && s.phase.response.kdf.stage == 2
       && e.HmacResult? && JobStep(s.phase.response.kdf.job, e.mac).Output?
-      && RespKeys(r.0) == Some(Ctx(s.phase.response.kdf.key, JobStep(s.phase.response.kdf.job, e.mac).data, [], 0))
+      && RespKeys(r.0) == Some(Ctx(s.phase.response.kdf.key, JobStep(s.phase.response.kdf.job, e.mac).data, [], 0, DhKemX25519))
   }
 
   /** The five key-binding facts together. */

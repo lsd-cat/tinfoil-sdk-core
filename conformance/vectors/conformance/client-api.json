@@ -100,7 +100,7 @@
   },
   {
     "id": "discover-trailing-bytes",
-    "description": "Bytes after the first key_config are ignored (SPEC 3.1).",
+    "description": "Bytes after the last parsed key_config, from an unknown KEM on, are ignored (SPEC 3.2).",
     "category": "client-api",
     "operation": "discover",
     "inputs": {

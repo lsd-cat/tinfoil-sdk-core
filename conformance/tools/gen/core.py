@@ -28,9 +28,9 @@ MODULE = {name: module for name, module, _, _ in ffi.OPS}
 ACCESSOR = [(n, *SIGS[n]) for n in ["ParseConfig", "MarshalConfig", "CheckPublicKey", "NonceFor", "EncodeHex", "DecodeHex", "FormatToken"]]
 ACCESSOR.append(("ParseToken", SIGS["ParseToken"][0], SIGS["ValidateTokenFields"][1]))
 DOC = {
-    "ParseConfig": "The public key of the first key configuration in `config` (RFC 9458, SPEC 3.2).",
+    "ParseConfig": "The MLKEM768-X25519 public key selected from the key configurations in `config` (RFC 9458, SPEC 3.2).",
     "MarshalConfig": "The RFC 9458 key configuration for `publicKey` under the pinned suite; the key id is opaque and always 0.",
-    "CheckPublicKey": "`publicKey` itself once the core has checked its length.",
+    "CheckPublicKey": "`publicKey` itself once the core has checked its length and, for MLKEM768-X25519, its ML-KEM key.",
     "NonceFor": "`nonceBase` XOR `seqNo`, big-endian in the last 8 bytes (SPEC 4.4).",
     "EncodeHex": "Lowercase hex.",
     "DecodeHex": "Strict hex decoding; none on any malformation.",

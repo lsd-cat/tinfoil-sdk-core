@@ -41,11 +41,11 @@ LANGS = ["go", "python", "kotlin", "rust", "js", "swift"]
 
 FILES = ["crypto", "http", "session"]
 CANONICAL = {
-    "crypto": ["x25519", "hmacSha256", "aeadSeal", "aeadOpen", "randomBytes"],
+    "crypto": ["x25519", "mlKem768Encaps", "sha3", "hmacSha256", "aeadSeal", "aeadOpen", "randomBytes"],
     "http": ["feed", "send", "readHead", "write", "read", "close", "headerSeq", "headerPairs"],
     "session": ["beginSession", "publishToken", "clearToken", "token"],
 }
-ACTION_TAGS = ["BeginSession", "PublishToken", "ClearToken", "RandomBytes", "X25519", "HmacSha256",
+ACTION_TAGS = ["BeginSession", "PublishToken", "ClearToken", "RandomBytes", "X25519", "MlKem768Encaps", "Sha3", "HmacSha256",
                "AeadSeal", "AeadOpen", "Send", "ReadHead", "Write", "Read", "Close", "EmitPlaintext"]
 
 # declaration regex per language (group 1 = name)
@@ -61,11 +61,11 @@ PATTERNS = {
 # the language does) and the line budget per file. The http file holds the
 # trait, `feed` (the call into Run), the bodies and the header conversions.
 NATIVE = {
-    "go": ("ports/go/internal/native/{}.go", {"crypto": 190, "http": 260, "session": 60}),  # crypto: as js
-    "python": ("ports/python/src/ehbp/native/{}.py", {"crypto": 190, "http": 180, "session": 55}),  # crypto: as js
-    "kotlin": ("ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/{}.kt", {"crypto": 140, "http": 230, "session": 40}),  # crypto: EHBP's five, the Sigstore trait's six and the verifier's RSASSA-PSS
-    "rust": ("ports/rust/src/native/{}.rs", {"crypto": 170, "http": 290, "session": 60}),  # crypto: as js
-    "js": ("ports/js/src/native/{}.ts", {"crypto": 195, "http": 230, "session": 40}),  # crypto: EHBP's five, the Sigstore trait's six and the verifier's RSASSA-PSS
+    "go": ("ports/go/internal/native/{}.go", {"crypto": 220, "http": 260, "session": 60}),  # crypto: as js
+    "python": ("ports/python/src/ehbp/native/{}.py", {"crypto": 205, "http": 180, "session": 55}),  # crypto: as js
+    "kotlin": ("ports/kotlin/src/main/kotlin/sh/tinfoil/ehbp/native/{}.kt", {"crypto": 150, "http": 230, "session": 40}),  # crypto: EHBP's five, the Sigstore trait's six and the verifier's RSASSA-PSS
+    "rust": ("ports/rust/src/native/{}.rs", {"crypto": 180, "http": 290, "session": 60}),  # crypto: as js
+    "js": ("ports/js/src/native/{}.ts", {"crypto": 200, "http": 230, "session": 40}),  # crypto: EHBP's five, the Sigstore trait's six and the verifier's RSASSA-PSS
     "swift": ("ports/swift/Sources/EHBP/Native/{}.swift", {"crypto": 150, "http": 300, "session": 35}),  # http: the C callback that is the three traits; crypto: as js, plus the callback of the two cores
 }
 CAPITALIZED = {"kotlin", "swift"}  # Crypto.kt, Crypto.swift
