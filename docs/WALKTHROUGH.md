@@ -27,7 +27,9 @@ message alone. Proxies route on method, URL and headers without reading the
 body. A client sends one HPKE encapsulation per request
 (`Ehbp-Encapsulated-Key`). The server answers under keys derived from that
 exchange and a fresh `Ehbp-Response-Nonce`. Both bodies are length-prefixed
-AES-256-GCM frames. Bodyless requests are plain. The specification is
+AES-256-GCM frames. Bodyless requests are plain. The HPKE KEM is
+MLKEM768-X25519 (X-Wing), with DHKEM(X25519) kept for older clients
+([PQ-TRANSITION.md](PQ-TRANSITION.md)). The specification is
 [`ehbp/SPEC.md`](../ehbp/SPEC.md) (3 keys, 4 messages, 5 processing, 6
 recovery tokens, 7 security). The core is a state machine: an `Event` in,
 the next `State` and a list of `Action`s out ([core.md](core.md)).
@@ -82,7 +84,7 @@ tables with every declaration are [core.md](core.md),
 | [`verifier/core.dfy`](../verifier/core.dfy) | module `Verifier`: the codes, the inputs and the document, the envelope, the provenance layer over `Sigstore.Verify`, the X.509 subset with CRLs and PEM, the SEV-SNP and TDX quote layers, the config profile, policy assembly and validation, the channel keys, and `Verify` with its ghost postcondition `Proves` |
 | [`verifier/rules.dfy`](../verifier/rules.dfy) | one lemma per normative SPEC rule, `Ver_<section>_<slug>`; ghost |
 | [`verifier/tests.dfy`](../verifier/tests.dfy) | nineteen `{:test}` drivers on real and synthetic material, with reference RSASSA-PSS over `sigstore/refcrypto.dfy` |
-| [`shared/native.dfy`](../shared/native.dfy) | module `Native`: the one trait a port implements, extending the three cores' `Crypto` traits; its doc comment is the table of the twelve methods ([surface.md](surface.md) section 3) |
+| [`shared/native.dfy`](../shared/native.dfy) | module `Native`: the one trait a port implements, extending the three cores' `Crypto` traits; its doc comment is the table of the fourteen methods ([surface.md](surface.md) section 3) |
 | [`verifier/fixtures.py`](../verifier/fixtures.py) | materializes the `verifier` fixture family from the v3 stages of tinfoil-conformance and the embedded production roots |
 | [`verifier/config_fixtures.py`](../verifier/config_fixtures.py) | generates the synthetic config-profile fixtures: a Tinfoil key, registry certificates, a TSA, approvals, a runtime manifest and a container build |
 
@@ -107,7 +109,7 @@ datatype Event =
   | Start(verb, url, scheme, host, port, hasPort, hasUserinfo, headers, hasBody)
   | DiscoverStart
   | SessionBegun(generation)
-  | RandomResult(data) | X25519Result(point) | HmacResult(mac)
+  | RandomResult(data) | X25519Result(point) | MlKemEncapsResult(ss, ct) | Sha3Result(digest) | HmacResult(mac)
   | AeadSealResult(ciphertext) | AeadOpenResult(ok, plaintext)
   | ResponseHead(status, headers, redirected)
   | Chunk(stream, data, eof) | StreamFailed(stream)
@@ -115,7 +117,7 @@ datatype Event =
 
 datatype Action =
   | BeginSession | PublishToken(generation, exportedSecret, requestEnc) | ClearToken(generation)
-  | RandomBytes(length) | X25519(scalar, point) | HmacSha256(key, data)
+  | RandomBytes(length) | X25519(scalar, point) | MlKem768Encaps(pk) | Sha3(data) | HmacSha256(key, data)
   | AeadSeal(key, nonce, plaintext) | AeadOpen(key, nonce, ciphertext)
   | Send(verb, url, headers, hasBody) | Write(data, end) | Read(stream) | Close(stream)
   | EmitPlaintext(data)
@@ -123,12 +125,12 @@ datatype Action =
   | Discovered(publicKey) | Fail(code, message)
 ```
 
-A port feeds one `Event`. `Step` ([`#L727`](../ehbp/events.dfy#L871))
+A port feeds one `Event`. `Step` ([`#L727`](../ehbp/events.dfy#L945))
 returns the next `State` and the `Action`s to perform. Every native result
 comes back as the event of the same name. `Initial`
-([`#L589`](../ehbp/events.dfy#L708)) is a client. `ResponseOnly`
-([`#L597`](../ehbp/events.dfy#L716)) only decrypts from a recovery token.
-The server is `ServerStep` ([`ehbp/server.dfy#L434`](../ehbp/server.dfy#L434))
+([`#L589`](../ehbp/events.dfy#L775)) is a client. `ResponseOnly`
+([`#L597`](../ehbp/events.dfy#L782)) only decrypts from a recovery token.
+The server is `ServerStep` ([`ehbp/server.dfy#L434`](../ehbp/server.dfy#L471))
 over `SEvent` and `SAction`. Its crypto events and actions map one to one to
 the client's. Every field is a tag, integer, boolean, byte sequence, string
 or header list. That is what lets Swift drive the same `Step` over a C ABI.
@@ -139,18 +141,18 @@ counterparts are the rule tables of [sigstore.md](sigstore.md) and
 
 | SPEC | Dafny |
 | --- | --- |
-| 3.1 Discovery | `EHBP.ClassifyDiscovery` ([`ehbp/core.dfy#L456`](../ehbp/core.dfy#L456)); the `DiscAwaitHead` / `DiscReading` phases of `Step` |
-| 3.2 Key config | `EHBP.ParseConfig` ([`#L266`](../ehbp/core.dfy#L266)), `MarshalConfig` ([`#L311`](../ehbp/core.dfy#L312)), `CheckPublicKey` ([`#L26`](../ehbp/core.dfy#L26)) |
+| 3.1 Discovery | `EHBP.ClassifyDiscovery` ([`ehbp/core.dfy#L456`](../ehbp/core.dfy#L411)); the `DiscAwaitHead` / `DiscReading` phases of `Step` |
+| 3.2 Key config | `EHBP.ParseConfig` ([`#L266`](../ehbp/core.dfy#L266)), `MarshalConfig` ([`#L311`](../ehbp/core.dfy#L312)), `CheckPublicKey` ([`#L26`](../ehbp/core.dfy#L26)), `MlKemKeyValid` |
 | 4.1 Request headers | `Kit.Hex.IsHex` / `DecodeHex` (`kit/Hex.dfy` [`#L25`](../shared/kit/Hex.dfy#L25)); `Step` emits `Send` with `Ehbp-Encapsulated-Key` when the export job completes |
-| 4.2 Response headers | `EHBP.Classify` ([`#L419`](../ehbp/core.dfy#L419)) |
-| 4.3 Framing | `EHBP.Frame` ([`#L361`](../ehbp/core.dfy#L361)); the decoder `EHBPEvents.Push` ([`ehbp/events.dfy#L581`](../ehbp/events.dfy#L625)) |
-| 4.4.1 Key derivation | `HpkeStep` ([`#L359`](../ehbp/events.dfy#L412)), HKDF as `Kit.Hkdf.JobStep` (`kit/Hkdf.dfy` [`#L40`](../shared/kit/Hkdf.dfy#L40)), `EHBP.ComputeNonce` ([`ehbp/core.dfy#L235`](../ehbp/core.dfy#L235)) |
-| 5.1 Client | `EHBP.MakeOrigin` ([`#L471`](../ehbp/core.dfy#L466)), `ValidateRequest` ([`#L494`](../ehbp/core.dfy#L491)), `Step` |
-| 5.2 Server | `EHBPServer.ServerStep` ([`#L419`](../ehbp/server.dfy#L434)) |
+| 4.2 Response headers | `EHBP.Classify` ([`#L419`](../ehbp/core.dfy#L481)) |
+| 4.3 Framing | `EHBP.Frame` ([`#L361`](../ehbp/core.dfy#L481)); the decoder `EHBPEvents.Push` ([`ehbp/events.dfy#L581`](../ehbp/events.dfy#L699)) |
+| 4.4.1 Key derivation | `HpkeStep` ([`#L359`](../ehbp/events.dfy#L471)), HKDF as `Kit.Hkdf.JobStep` (`kit/Hkdf.dfy` [`#L40`](../shared/kit/Hkdf.dfy#L40)), `EHBP.ComputeNonce` ([`ehbp/core.dfy#L235`](../ehbp/core.dfy#L268)) |
+| 5.1 Client | `EHBP.MakeOrigin` ([`#L471`](../ehbp/core.dfy#L585)), `ValidateRequest` ([`#L494`](../ehbp/core.dfy#L539)), `Step` |
+| 5.2 Server | `EHBPServer.ServerStep` ([`#L419`](../ehbp/server.dfy#L471)) |
 | 5.3 Mode detection | `EHBP.Classify` |
-| 5.4 Errors and recovery | `EHBP.Code` ([`#L33`](../ehbp/core.dfy#L33)), `EHBPEvents.ParseProblem` ([`#L421`](../ehbp/events.dfy#L538)), `EHBPServer.Answer` ([`#L297`](../ehbp/server.dfy#L297)) |
+| 5.4 Errors and recovery | `EHBP.Code` ([`#L33`](../ehbp/core.dfy#L33)), `EHBPEvents.ParseProblem` ([`#L421`](../ehbp/events.dfy#L612)), `EHBPServer.Answer` ([`#L297`](../ehbp/server.dfy#L348)) |
 | 5.5 Error classes | `EHBP.Codes` ([`#L75`](../ehbp/core.dfy#L75)), rendered into every port's `errors` file |
-| 6 Recovery tokens | `EHBP.Token` ([`#L338`](../ehbp/core.dfy#L338)), `ParseToken` ([`#L431`](../ehbp/events.dfy#L548)), `FormatToken` ([`#L440`](../ehbp/events.dfy#L557)), `SessionApply` ([`#L460`](../ehbp/events.dfy#L577)), `DecryptStart` / `DeriveStart` / `KeysOf` ([`#L607`](../ehbp/events.dfy#L739)) |
+| 6 Recovery tokens | `EHBP.Token` ([`#L338`](../ehbp/core.dfy#L458)), `ParseToken` ([`#L431`](../ehbp/events.dfy#L622)), `FormatToken` ([`#L440`](../ehbp/events.dfy#L631)), `SessionApply` ([`#L460`](../ehbp/events.dfy#L651)), `DecryptStart` / `DeriveStart` / `KeysOf` ([`#L607`](../ehbp/events.dfy#L800)) |
 | 7.4 Bodyless requests | the `hasBody` branches of `Step` and the `PassRequest` action of `ServerStep` |
 
 The JSON EHBP needs is parsed in the core too: key configurations,
@@ -174,7 +176,7 @@ predicate Contract(s: State, e: Event, r: (State, seq<Action>))
 ```
 
 Every `ServerStep` ensures its own
-([`ehbp/server.dfy#L269`](../ehbp/server.dfy#L434)):
+([`ehbp/server.dfy#L269`](../ehbp/server.dfy#L471)):
 
 ```
 predicate Contract(s: SState, e: SEvent, r: (SState, seq<SAction>))
@@ -198,8 +200,8 @@ with its lemma names and line links.
    whatever the outcome. A non-terminal step never clears it.
 3. Nonces never repeat under a key. Two seals (or two opens) in one run use
    different nonces. The client lemmas are `RequestNoncesDistinct`
-   [`#L1615`](../ehbp/events.dfy#L1811) and `ResponseNoncesDistinct`
-   [`#L1632`](../ehbp/events.dfy#L1828). The server lemma is at
+   [`#L1615`](../ehbp/events.dfy#L1912) and `ResponseNoncesDistinct`
+   [`#L1632`](../ehbp/events.dfy#L1929). The server lemma is at
    [`#L754`](../ehbp/server.dfy#L817).
 4. The two directions use different key derivations.
 5. Wrong-length or all-zero results are refused. A crypto result of the
@@ -211,7 +213,7 @@ with its lemma names and line links.
 7. Framing is lossless and bounded. Any chunking decodes to the frames in
    order. An oversized prefix is refused before allocation. EOF inside a
    frame is `FRAMING_TRUNCATED` (`FramingRoundTrip`
-   [`#L1362`](../ehbp/events.dfy#L1509)).
+   [`#L1362`](../ehbp/events.dfy#L1610)).
 8. The server dispatches the handler only after a plaintext byte
    authenticated (`Inv`, [`ehbp/server.dfy#L134`](../ehbp/server.dfy#L139)).
 9. Error responses do not disclose the cause. A 422 body and headers do not
@@ -319,7 +321,7 @@ A port supplies three objects, one Dafny trait each
 
 | Trait | Supplies |
 | --- | --- |
-| `Crypto` | five primitives, bytes in and bytes out: `X25519`, `HmacSha256`, `AeadSeal` (AES-256-GCM, empty AAD), `AeadOpen`, `RandomBytes`; the Sigstore trait (`sigstore/core.dfy`) adds `Sha256`, `Sha384`, `VerifyEcdsa`, `VerifyEd25519`, `VerifyEcdsaSha256`, `VerifyEcdsaSha384`, the verifier's (`verifier/core.dfy`) `VerifyRsaPssSha384`; `Native` (`shared/native.dfy`) extends all three and is the one object in the native crypto file |
+| `Crypto` | seven primitives, bytes in and bytes out: `X25519`, `MlKem768Encaps` (ML-KEM-768), `Sha3` (SHA3-256), `HmacSha256`, `AeadSeal` (AES-256-GCM, empty AAD), `AeadOpen`, `RandomBytes`; the Sigstore trait (`sigstore/core.dfy`) adds `Sha256`, `Sha384`, `VerifyEcdsa`, `VerifyEd25519`, `VerifyEcdsaSha256`, `VerifyEcdsaSha384`, the verifier's (`verifier/core.dfy`) `VerifyRsaPssSha384`; `Native` (`shared/native.dfy`) extends all three and is the one object in the native crypto file |
 | `Http` | one HTTP transaction: `Send` (starts it, returns at once), `ReadHead` (waits for the response head), `Write` (returns once the chunk is accepted), `Read`, `Close`, and `EmitPlaintext` for its caller; the only block that holds native state, and where the concurrency lives: a goroutine, thread, task or unawaited promise pumps the upload to the HTTP client |
 | `Session` | a mutex around one `SessionStore` value: `BeginSession`, `PublishToken`, `ClearToken`; every decision is `SessionApply` |
 

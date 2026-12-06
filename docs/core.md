@@ -74,8 +74,8 @@ Verified (`dafny verify`, run by the `verify` job of
 | File | Module | Verified content |
 | --- | --- | --- |
 | `shared/kit/*.dfy` | the kit | hex (`Kit.Hex.DecodeHex`, `EncodeHex`), the big-endian and ASCII helpers (`Kit.Bytes`), lenient UTF-8 (`Kit.Utf8.Decode`), the JSON parser (`Kit.Json.ParseJson`, `Escape`) and HKDF as a job over HMAC results (`Kit.Hkdf.Job`, `JobStep`) |
-| `ehbp/core.dfy` | `EHBP` | the error codes (`Code`, `CodeString`, `Codes`), the protocol constants (`KemX25519` .. `MaxEmptyReads`), the nonce (`ComputeNonce`, `NonceFor`), the key configuration (`ParseConfig`, `MarshalConfig`, `CheckPublicKey`), the token (`Token`, `ValidateTokenFields`), the response classifier (`Classify`, `ClassifyProblem`, `ClassifyDiscovery`), the origin and request guards (`MakeOrigin`, `ValidateRequest`, `DropFraming`) |
-| `ehbp/events.dfy` | `EHBPEvents` | the client exchange as a pure step function (`Step`), the kit's HKDF job as an action (`JobAction`), HPKE base mode over `RandomBytes`, `X25519` and `HmacSha256` (`Hpke`, `HpkeStep`), the frame decoder (`Dec`, `Push`, `Finish`), the two JSON documents (`ParseProblem`, `ParseToken`, `FormatToken`), the session rules (`SessionStore`, `SessionApply`) and the self-check vectors (`SelfCheckActions`, `SelfCheckJudge`) |
+| `ehbp/core.dfy` | `EHBP` | the error codes (`Code`, `CodeString`, `Codes`), the two KEMs and the protocol constants (`Kem` .. `MaxEmptyReads`), the nonce (`ComputeNonce`, `NonceFor`), the ML-KEM key check (`MlKemKeyValid`), the key configuration (`ParseConfig`, `MarshalConfig`, `CheckPublicKey`), the token (`Token`, `ValidateTokenFields`), the response classifier (`Classify`, `ClassifyProblem`, `ClassifyDiscovery`), the origin and request guards (`MakeOrigin`, `ValidateRequest`, `DropFraming`) |
+| `ehbp/events.dfy` | `EHBPEvents` | the client exchange as a pure step function (`Step`), the kit's HKDF job as an action (`JobAction`), HPKE base mode under either KEM over `RandomBytes`, `X25519`, `MlKem768Encaps`, `Sha3` and `HmacSha256` (`Hpke`, `HpkeStep`, the X-Wing combiner `XWingCombinerInput`), the frame decoder (`Dec`, `Push`, `Finish`), the two JSON documents (`ParseProblem`, `ParseToken`, `FormatToken`), the session rules (`SessionStore`, `SessionApply`) and the self-check vectors (`SelfCheckActions`, `SelfCheckJudge`) |
 | `ehbp/server.dfy` | `EHBPServer` | the server exchange (`ServerInitial`, `ServerStep`), used by the Go middleware only (`ports/go/internal/native/server.go`, `ports/go/identity/middleware.go`) |
 | `ehbp/rules.dfy` | `SpecRules` | the normative rules of `ehbp/SPEC.md` as lemmas over the two machines and the pure functions (section 3); verified, never translated |
 
@@ -83,7 +83,7 @@ Native and trusted, per language:
 
 | Trusted | Detail |
 | --- | --- |
-| Five crypto primitives | one per `Action` constructor: `RandomBytes`, `X25519`, `HmacSha256`, `AeadSeal` (AES-256-GCM, empty AAD), `AeadOpen` |
+| Seven crypto primitives | one per `Action` constructor: `RandomBytes`, `X25519`, `MlKem768Encaps` (ML-KEM-768, FIPS 203), `Sha3` (SHA3-256), `HmacSha256`, `AeadSeal` (AES-256-GCM, empty AAD), `AeadOpen`; the Go server adds `MlKem768Decaps` |
 | One HTTP transaction | `send`, `write`, `read`, `close`, and `emitPlaintext` for its caller ([ports.md](ports.md) section 1) |
 | A mutex | around one `SessionStore` value |
 | The Dafny backends and their runtimes | `generated/{go,js,python,rust,java}` and the runtime patches of `build/patch-runtime.py` ([generated.md](generated.md) section 2), including `asyncify`, which makes the JavaScript Sigstore and verifier methods `async` so their trait object can be WebCrypto |
@@ -111,9 +111,9 @@ generated printer of every constructor that holds key material to
 | Module | Redacted constructors |
 | --- | --- |
 | `EHBP` | `EHBP.Token` |
-| `EHBPEvents` | the `Event` results `RandomResult`, `X25519Result`, `HmacResult`; the `Action`s `PublishToken`, `X25519`, `HmacSha256`, `AeadSeal`, `AeadOpen`; `Ctx`, `Hpke.HEnc`, `Hpke.HSchedule` and `RespKdf` (the response key derivation both machines run) |
+| `EHBPEvents` | the `Event` results `RandomResult`, `X25519Result`, `MlKemEncapsResult`, `Sha3Result`, `HmacResult`; the `Action`s `PublishToken`, `X25519`, `Sha3`, `HmacSha256`, `AeadSeal`, `AeadOpen`; `Ctx`, `Hpke.HEnc`, `Hpke.HEncaps`, `Hpke.HDecaps`, `Hpke.HSchedule` and `RespKdf` (the response key derivation both machines run) |
 | `Kit.Hkdf` | both `Job` constructors and `JobOut.Output` |
-| `EHBPServer` | the same crypto events and actions, `Phase.AwaitNonce` (the exported secret) and `SState` |
+| `EHBPServer` | the same crypto events and actions plus `MlKem768Decaps`, `Phase.AwaitNonce` (the exported secret), `Phase.DecapHybrid` (the X25519 scalar), `KeyPair` and `SState` |
 
 Containers (`State`, `SessionStore`, `HpkeOut`, the `Response` body phases)
 print those fields through the constructor's own printer. So logging any core
@@ -133,7 +133,7 @@ datatype Event =
   | Start(verb, url, scheme, host, port, hasPort, hasUserinfo, headers, hasBody)
   | DiscoverStart
   | SessionBegun(generation)
-  | RandomResult(data) | X25519Result(point) | HmacResult(mac)
+  | RandomResult(data) | X25519Result(point) | MlKemEncapsResult(ss, ct) | Sha3Result(digest) | HmacResult(mac)
   | AeadSealResult(ciphertext) | AeadOpenResult(ok, plaintext)
   | ResponseHead(status, headers, redirected)
   | Chunk(stream, data, eof) | StreamFailed(stream)
@@ -141,7 +141,7 @@ datatype Event =
 
 datatype Action =
   | BeginSession | PublishToken(generation, exportedSecret, requestEnc) | ClearToken(generation)
-  | RandomBytes(length) | X25519(scalar, point) | HmacSha256(key, data)
+  | RandomBytes(length) | X25519(scalar, point) | MlKem768Encaps(pk) | Sha3(data) | HmacSha256(key, data)
   | AeadSeal(key, nonce, plaintext) | AeadOpen(key, nonce, ciphertext)
   | Send(verb, url, headers, hasBody) | Write(data, end) | Read(stream) | Close(stream)
   | EmitPlaintext(data)
@@ -278,7 +278,7 @@ Result validation:
 
 | Name | States |
 | --- | --- |
-| `WellFormed(s, e)` | a `RandomResult` of 32 bytes; an `X25519Result` of 32 bytes that are not all zero; an `HmacResult` of 32; an `AeadSealResult` of the outstanding plaintext plus the tag; an `AeadOpenResult` that is `ok` and the outstanding ciphertext minus the tag |
+| `WellFormed(s, e)` | a `RandomResult` of 32 bytes; an `X25519Result` of 32 bytes that are not all zero; an `MlKemEncapsResult` of 32 and 1088 bytes; a `Sha3Result` of 32; an `HmacResult` of 32; an `AeadSealResult` of the outstanding plaintext plus the tag; an `AeadOpenResult` that is `ok` and the outstanding ciphertext minus the tag |
 | `MalformedResultRefused` | any other result ends the exchange or aborts the upload (`Refused`), issues no crypto (`NoCrypto`), emits nothing, and leaves `ctx` and the response keys (`RespKeys`) unchanged |
 
 Key binding: five named predicates, proved by `StepKeyFacts`. Each is restated
@@ -319,7 +319,7 @@ Ghost proofs at the end of `EHBPServer`, the same shape:
 
 ### The ten properties, in plain words
 
-Every `Step` carries `ensures Contract(s, e, r)` ([`ehbp/events.dfy#L628`](../ehbp/events.dfy#L871)). Every `ServerStep` likewise ([`ehbp/server.dfy#L269`](../ehbp/server.dfy#L434)). The predicates it is built from (`Terminal`, `Ends`, `NoClear`, `ClearsOnce`, `NoEmit`) are at [`ehbp/events.dfy#L95`](../ehbp/events.dfy#L116). Each property below is stated once. Then come the lemmas that prove it. Then what it means to a reader who does not read Dafny.
+Every `Step` carries `ensures Contract(s, e, r)` ([`ehbp/events.dfy#L628`](../ehbp/events.dfy#L843)). Every `ServerStep` likewise ([`ehbp/server.dfy#L269`](../ehbp/server.dfy#L471)). The predicates it is built from (`Terminal`, `Ends`, `NoClear`, `ClearsOnce`, `NoEmit`) are at [`ehbp/events.dfy#L95`](../ehbp/events.dfy#L116). Each property below is stated once. Then come the lemmas that prove it. Then what it means to a reader who does not read Dafny.
 
 **1. Plaintext only after authentication** (SPEC 5.4.1, 4.3)
 - **Property:** a step releases plaintext only on one event: a successful AEAD open of a response frame in the `Opening` state. What it releases is that open's plaintext or a chunk `Opening` already held. That chunk in turn came from an earlier successful open (`EmitsOpened`, `ChunksFromOpens`). The server's `Contract` says the same of its request frames: each `EmitPlaintext` carries `e.plaintext` of the successful open. It sets its payload flag only on a non-empty authenticated plaintext (`PayloadOnlyFromPlaintext`).
@@ -333,7 +333,7 @@ Every `Step` carries `ensures Contract(s, e, r)` ([`ehbp/events.dfy#L628`](../eh
 
 **3. Nonces never repeat under a key** (SPEC 4.4.1)
 - **Property:** two `AeadSeal` actions (or two `AeadOpen`) in one run under the same key carry different nonces.
-- **Lemma(s):** [`RequestNoncesDistinct` `#L1615`](../ehbp/events.dfy#L1811) on the client. [`ResponseNoncesDistinct` `#L1632`](../ehbp/events.dfy#L1828) likewise. The server has the same two lemmas. The first is at [`#L754`](../ehbp/server.dfy#L817). The second is at [`#L772`](../ehbp/server.dfy#L817). They are built from `ComputeNonceInjective` ([`ehbp/core.dfy#L586`](../ehbp/core.dfy#L583)): the nonce is injective in the sequence number for a fixed base. `SealView`/`OpenView` ([`#L1526`](../ehbp/events.dfy#L1746)) project each step onto the key, base and sequence number it issued. `MarksIncrease` ([`#L1495`](../ehbp/events.dfy#L1669)) says the sequence number strictly increases per direction. `StepInv` ([`#L1421`](../ehbp/events.dfy#L1613)) is the invariant `Step` preserves. Then `Spec_4_4_1_NoncesNeverRepeat`, `Spec_4_4_1_NoncesNeverRepeatOnTheServer`, `Spec_4_4_1_NonceIsBaseXorSequence`, `Spec_4_4_1_SequenceStartsAtZero`, `Spec_6_2_1_SequenceFromZeroPerNonEmptyFrame`.
+- **Lemma(s):** [`RequestNoncesDistinct` `#L1615`](../ehbp/events.dfy#L1912) on the client. [`ResponseNoncesDistinct` `#L1632`](../ehbp/events.dfy#L1929) likewise. The server has the same two lemmas. The first is at [`#L754`](../ehbp/server.dfy#L817). The second is at [`#L772`](../ehbp/server.dfy#L817). They are built from `ComputeNonceInjective` ([`ehbp/core.dfy#L586`](../ehbp/core.dfy#L702)): the nonce is injective in the sequence number for a fixed base. `SealView`/`OpenView` ([`#L1526`](../ehbp/events.dfy#L1746)) project each step onto the key, base and sequence number it issued. `MarksIncrease` ([`#L1495`](../ehbp/events.dfy#L1669)) says the sequence number strictly increases per direction. `StepInv` ([`#L1421`](../ehbp/events.dfy#L1613)) is the invariant `Step` preserves. Then `Spec_4_4_1_NoncesNeverRepeat`, `Spec_4_4_1_NoncesNeverRepeatOnTheServer`, `Spec_4_4_1_NonceIsBaseXorSequence`, `Spec_4_4_1_SequenceStartsAtZero`, `Spec_6_2_1_SequenceFromZeroPerNonEmptyFrame`.
 - **Means:** AES-GCM is only safe while no nonce is reused under a key. The core cannot issue a repeat in either direction on either side.
 
 **4. The two directions use different keys** (SPEC 4.4.1)
@@ -342,8 +342,8 @@ Every `Step` carries `ensures Contract(s, e, r)` ([`ehbp/events.dfy#L628`](../eh
 - **Means:** a response can never be decrypted with the request key or the other way round. So the two streams cannot be confused or swapped.
 
 **5. Wrong-length or all-zero results are refused**
-- **Property:** a crypto result event of the wrong length (shared secret, HMAC, AEAD output, random bytes) is refused. So is an all-zero X25519 output (a low-order point, RFC 9180 section 7.1.1). Refusing ends the exchange or aborts the upload without issuing further crypto, emitting plaintext, or changing the context or response keys.
-- **Lemma(s):** [`MalformedResultRefused` `#L1693`](../ehbp/events.dfy#L1888) on the client. The server's `MalformedResultRefused` is at [`#L829`](../ehbp/server.dfy#L892). Both are over `WellFormed` ([`#L1665`](../ehbp/events.dfy#L1861)).
+- **Property:** a crypto result event of the wrong length (shared secret, ML-KEM secret or ciphertext, digest, HMAC, AEAD output, random bytes) is refused. So is an all-zero X25519 output (a low-order point, RFC 9180 section 7.1.1). Refusing ends the exchange or aborts the upload without issuing further crypto, emitting plaintext, or changing the context or response keys.
+- **Lemma(s):** [`MalformedResultRefused` `#L1693`](../ehbp/events.dfy#L1888) on the client. The server's `MalformedResultRefused` is at [`#L829`](../ehbp/server.dfy#L892). Both are over `WellFormed` ([`#L1665`](../ehbp/events.dfy#L1963)).
 - **Means:** a buggy or hostile native binding can make the exchange fail. It cannot feed the key schedule a result of the wrong shape. A result of the right shape but the wrong value is another matter: a MAC of 32 bytes that is not the HMAC, say. That is what the native primitives are trusted for (section 1).
 
 **6. Key binding across the exchange**
@@ -353,12 +353,12 @@ Every `Step` carries `ensures Contract(s, e, r)` ([`ehbp/events.dfy#L628`](../eh
 
 **7. Framing is lossless and bounded** (SPEC 4.3)
 - **Property:** the concatenation of encoded frames, split at any chunk boundaries, decodes to exactly those frames in order. A length prefix above the cap is rejected on the prefix. A frame shorter than the tag fails. EOF inside a frame is `FRAMING_TRUNCATED`.
-- **Lemma(s):** [`FramingRoundTrip` `#L1362`](../ehbp/events.dfy#L1509), `PushAllIsOneShot`, `PushConsecutive`, `Spec_4_3_FramingRoundTrip`, `Spec_4_3_ChunkTooLargeRejectedOnThePrefix`, `Spec_4_3_SenderFramesBounded`, `Spec_6_2_1_PartialFrameRejectedAtEof`, `Spec_4_3_ZeroLengthFrameSkipped`.
+- **Lemma(s):** [`FramingRoundTrip` `#L1362`](../ehbp/events.dfy#L1610), `PushAllIsOneShot`, `PushConsecutive`, `Spec_4_3_FramingRoundTrip`, `Spec_4_3_ChunkTooLargeRejectedOnThePrefix`, `Spec_4_3_SenderFramesBounded`, `Spec_6_2_1_PartialFrameRejectedAtEof`, `Spec_4_3_ZeroLengthFrameSkipped`.
 - **Means:** however the network chops the body, the receiver sees the frames the sender wrote. Memory stays bounded by one frame. A cut-off body is reported rather than silently accepted.
 
 **8. The server dispatches only after authenticated plaintext** (SPEC 5.2, 7.4)
 - **Property:** `Inv` (keys derived and the handler running imply a payload byte authenticated). `Dispatches(r.1) ==> r.0.phase.Running? && r.0.payload`. `TerminalLast` (a terminal action ends its list, which the server loop relies on).
-- **Lemma(s):** `Inv` and `Contract` ([`ehbp/server.dfy#L134`](../ehbp/server.dfy#L282)), `Spec_7_4_ServerDispatchAfterAuth`, `Spec_5_2_PlaintextBeforeDispatch`, `Spec_5_2_MalformedKeyRejectedBeforeDispatch`, `Spec_5_4_2_422OnlyBeforePlaintext`.
+- **Lemma(s):** `Inv` and `Contract` ([`ehbp/server.dfy#L134`](../ehbp/server.dfy#L319)), `Spec_7_4_ServerDispatchAfterAuth`, `Spec_5_2_PlaintextBeforeDispatch`, `Spec_5_2_MalformedKeyRejectedBeforeDispatch`, `Spec_5_4_2_422OnlyBeforePlaintext`.
 - **Means:** an application handler never runs on a request whose first byte did not authenticate. So forged ciphertext cannot trigger it.
 
 **9. Error responses do not leak the cause** (SPEC 5.4.4)
@@ -389,10 +389,15 @@ is listed.
 | --- | --- | --- |
 | 3.1 | discovery accepts only a 200 with the keys media type; no redirect is followed | `Spec_3_1_DiscoveryAccepts200AndKeysMediaTypeOnly` |
 | 3.1 | media type compared case-insensitively, parameters ignored | test: `ClassifierPinsTheSpec`; native: `discover-content-type-params` |
-| 3.1 | bytes after the first `key_config` are ignored | `Spec_3_1_TrailingBytesIgnored` |
-| 3.2 | exactly one suite, `UNSUPPORTED_SUITE` otherwise | `Spec_3_2_ExactlyOneSupportedSuite` |
-| 3.2 | the first config's 32-byte public key is used | `Spec_3_2_PublicKeyIs32Bytes` |
-| 4.1 | `Ehbp-Encapsulated-Key` iff the body is encrypted | `Spec_4_1_EncapsulatedKeyIffEncrypted` |
+| 3.1 | the most widely supported KEM's config comes first | native: `e2e-hybrid-kem-used` (the oracle serves X25519 first) |
+| 3.1 | the discovery body is bounded at 64 KiB | `Spec_3_1_DiscoveryBodyBounded` |
+| 3.2 | the KEM table: ids, `Npk`, `Nenc`, distinct lengths | `Spec_3_2_SupportedKems` |
+| 3.2 | configs are parsed in sequence; parsing stops at an unknown KEM, the rest is ignored | `Spec_3_2_ParsingStopsAtUnknownKem` |
+| 3.2 | the first MLKEM768-X25519 config is selected; an X25519 config is validated, never selected; none is `UNSUPPORTED_SUITE` | `Spec_3_2_HybridKeySelected`; native: `e2e-hybrid-kem-used` |
+| 3.2 | exactly one suite per parsed config; a broken config anywhere rejects the whole body | `Spec_3_2_ExactlyOneSupportedSuite` |
+| 3.2 | a truncated config is `INVALID_KEY_CONFIG` | native: `parse-config-mlkem768-x25519-truncated-pubkey`, `parse-config-truncated-pubkey` |
+| 3.2 | the ML-KEM-768 key check of FIPS 203 7.2 (every coefficient below q), performed by the client itself | `Spec_3_2_MlKemKeyCheck` |
+| 4.1 | `Ehbp-Encapsulated-Key` iff the body is encrypted, `Nenc` bytes of the selected KEM | `Spec_4_1_EncapsulatedKeyIffEncrypted` |
 | 4.1 | strict hex in, lowercase hex out | `Spec_4_1_StrictHex` |
 | 4.1 | wire framing: chunked or `Content-Length`, never both | native: `e2e-caller-framing-headers`, `e2e-echo-large` |
 | 4.2 | `Ehbp-Response-Nonce` is exactly 32 bytes | `Spec_4_2_ResponseNonceIs32Bytes` |
@@ -419,6 +424,9 @@ is listed.
 | 4.4.1 | step 5: AES-256-GCM with empty AAD | native: `residue-selfcheck` |
 | 4.4.1 | the sequence starts at zero | `Spec_4_4_1_SequenceStartsAtZero` |
 | 4.4.1 | request and response keys come from different derivations | `Spec_4_4_1_DirectionsUseDistinctDerivations` |
+| 4.4.1 | the KEM is bound into the key schedule and the export through `suite_id`; the X-Wing shared secret is used as is | `Spec_4_4_1_KemBoundIntoSchedule` |
+| 4.4.1 | MLKEM768-X25519 encapsulation is X-Wing's: `ct_X`, `ss_X`, ML-KEM-768 to `pk_M`, then SHA3-256 over `ss_M`, `ss_X`, `ct_X`, `pk_X` and the label | `Spec_4_4_1_XWingEncapsulation`; test: `XWingMatchesDraftVector`; native: `residue-selfcheck` (the combiner on the draft's vector) |
+| 4.4.1 | MLKEM768-X25519 decapsulation is X-Wing's | `Spec_4_4_1_XWingDecapsulation`; test: `ServerPicksTheKeyByEncapsulatedLength` |
 | 4.4.2 | response keys bound to `enc`, the secret and the nonce | native: `decrypt-response-wrong-request-enc`, `decrypt-response-wrong-exported-secret`, `decrypt-response-wrong-nonce` |
 | 5.1 | encrypt iff a non-empty body; otherwise no key header | `Spec_5_1_EncryptIffNonEmptyBody` |
 | 5.1 | a committed sender aborts without plaintext | `Spec_5_1_CommitOnlyAfterPlaintext` |
@@ -432,6 +440,7 @@ is listed.
 | 5.1 | the response to a bodyless request is plain | `Spec_5_1_BodylessResponseIsPlain` |
 | 5.2 | no key header: the request passes through | `Spec_5_2_PassThroughWithoutKey` |
 | 5.2 | a malformed key or failed decapsulation is rejected before the handler | `Spec_5_2_MalformedKeyRejectedBeforeDispatch`, `Spec_5_4_2_Status422` |
+| 5.2 | the private key is selected by the encapsulated key's length; the two `Nenc` differ | `Spec_5_2_PrivateKeyByEncapsulatedLength` |
 | 5.2 | plaintext is delivered as it authenticates, never whole-body buffered | native: `e2e-large-body-256mib` |
 | 5.2 | a failure after dispatch stops delivery; status if not started, abort if started | `Spec_5_2_FailureAfterDispatch` |
 | 5.2 | open frames until a plaintext byte; 400 if the body ends first | `Spec_5_2_PlaintextBeforeDispatch` |
@@ -454,6 +463,7 @@ is listed.
 | 5.5 | typed classes and the `<CODE>: <detail>` message | native: the error field of every fixture (`docs/errors.md`), `residue-selfcheck` |
 | 6 | the token is obtainable before the request is sent | `Spec_6_TokenPublishedBeforeSend` |
 | 6.1 | token = (export secret, `enc`) | `Spec_6_1_TokenIsExportAndEnc` |
+| 6.1 | `request_enc` is `Nenc` bytes of the request's KEM | `Spec_6_1_TokenEncIsNenc`; native: `token-roundtrip-mlkem768-x25519` |
 | 6.1.1 | lowercase hex JSON fields, validated as 32 bytes | `Spec_6_1_1_TokenJsonIsLowercaseHex`; native: `token-roundtrip-vector` |
 | 6.2 | decrypt from a token: the same derivation with the token's fields | `Spec_6_2_DecryptWithToken` |
 | 6.2.1 | the original nonce; sequence from zero per non-empty frame | `Spec_6_2_1_SequenceFromZeroPerNonEmptyFrame` |
@@ -464,6 +474,8 @@ is listed.
 | 6.3 | tokens are scoped to one exchange | `Spec_6_3_TokenSetOncePerExchange` |
 | 7.2 | a fresh HPKE setup per exchange | `Spec_7_2_FreshHpkePerExchange` |
 | 7.3 | private keys protected, keys rotated, labels distinct across protocols | deployment: not checked |
+| 7.3 | an out-of-band key binding covers every advertised config | deployment: not checked |
+| 7.3 | the transition: X25519 advertised first, the hybrid second; hybrid clients select it and refuse a body without it | native: `e2e-hybrid-kem-used`, `parse-config-x25519-only`; deployment: when to drop X25519 |
 | 7.4 | a bodyless request is sent plain and answered plain | `Spec_7_4_BodylessRequestIsPlain` |
 | 7.4 | a server holding a key dispatches only after a plaintext byte | `Spec_7_4_ServerDispatchAfterAuth` |
 
@@ -500,7 +512,7 @@ The core parses the two JSON documents itself: `ParseJson` in
 | bodies | decoded by `Kit.Utf8.Decode`, an invalid byte becoming U+FFFD |
 | member names | exact and case-sensitive; the last duplicate wins (`MemberFrom` searches from the end) |
 | escapes | an invalid `\u` escape fails the document; a lone surrogate decodes to U+FFFD (`ParseString`) |
-| string bound | decoded strings are kept to `MaxJsonStringChars` = 1,024 characters (`Keep`) |
+| string bound | decoded strings are kept to `MaxJsonStringChars` = 2,560 characters (`Keep`; a 1120-byte `requestEnc` is 2,240 hex characters) |
 
 The protocol reads only a URN, a title and two hex fields. The bound keeps
 parsing linear whatever a server sends (`JsonStringsAreBoundedAndLinear`).

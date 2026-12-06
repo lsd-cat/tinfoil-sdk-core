@@ -47,7 +47,7 @@ points of [swift-ffi.md](swift-ffi.md).
 **One object.** `Native` (`shared/native.dfy`) extends `EHBPEvents.Crypto`
 and `Verifier.Crypto` (which extends `Sigstore.Crypto`); the three traits
 stay as they are, so a port carrying one core implements that core's trait
-alone. Its doc comment is the table of the twelve methods and their
+alone. Its doc comment is the table of the fourteen methods and their
 contracts. Each port's `crypto` file implements it once (Go `native.Native`,
 Python `Native`, JavaScript the `native` object, Rust `Native`, Kotlin
 `Native`, Swift the tags of `callback`) and passes that same object to
@@ -57,7 +57,7 @@ alone:
 
 | Trait | Methods | Performs |
 | --- | --- | --- |
-| `Native` | EHBP's `X25519`, `HmacSha256`, `AeadSeal`, `AeadOpen`, `RandomBytes`; Sigstore's `Sha256`, `Sha384`, `VerifyEcdsa`, `VerifyEd25519`, `VerifyEcdsaSha256`, `VerifyEcdsaSha384`; the verifier's `VerifyRsaPssSha384` | the primitives, each a pure call, bytes in and bytes out |
+| `Native` | EHBP's `X25519`, `MlKem768Encaps`, `Sha3`, `HmacSha256`, `AeadSeal`, `AeadOpen`, `RandomBytes`; Sigstore's `Sha256`, `Sha384`, `VerifyEcdsa`, `VerifyEd25519`, `VerifyEcdsaSha256`, `VerifyEcdsaSha384`; the verifier's `VerifyRsaPssSha384` | the primitives, each a pure call, bytes in and bytes out |
 | `Http` | `Send`, `ReadHead`, `Write`, `Read`, `Close`, `EmitPlaintext` | the request (started, then its head awaited), the upload, the response stream, the plaintext to the caller |
 | `Session` | `BeginSession`, `PublishToken`, `ClearToken` | the session recovery token's lifecycle |
 
