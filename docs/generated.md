@@ -121,6 +121,10 @@ It rewrites one verbatim anchor per patch. It fails when an anchor is in neither
 
 What each patch buys, construct by construct, is measured in [constructs.md](constructs.md) (`shared/bench/constructs.dfy`, timed by `conformance/tools/bench_constructs.py`).
 
+`python3 build/patch-runtime.py --native-codecs` (experimental, off by default, run after the generate scripts) replaces the compiled bodies of the kit's codecs with the platform's: `Kit.Utf8Strict.DecodeStrict`/`Encode`, `Kit.Base64.DecodeStrict`/`Encode` and `Kit.Hex.DecodeHex`/`EncodeHex` in JavaScript, Python and Go, plus the scanners `Kit.Json.LiteralEnd`/`SkipWs` and `Sigstore.AsciiBytes`/`Lines` in JavaScript and Python (a regex over a native string memoized on the sequence; Rust and Java are not substituted).
+Each translation stays in the bundle as `<Name>__dafny`, and the cross-checks (`conformance/tools/tests/test_native_codecs.py`, `ports/js/src/test/native-codecs.test.ts`, `go test -tags nativecodecs ./internal/nativecodecs/` in `ports/go`) run both on every string and byte sequence of the fixtures plus adversarial inputs; the fixture runners take the same flag.
+A substituted function is no longer the verified code: what runs is the platform's codec, trusted to implement Unicode table 3-7, RFC 4648 canonical form and hex as the Dafny function does.
+
 The SDKs import the bundles as-is. How each port finds its bundle:
 
 | Port | Bundle | How it is wired |

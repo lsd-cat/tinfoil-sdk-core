@@ -647,6 +647,240 @@ def redact_all(here: Path) -> None:
             redact(java if java.exists() else java.with_name(f"{datatype}.java"), "java", [n])
 
 
+# --- --native-codecs (experimental, off by default): the platform's codecs in place of the kit's compiled
+# ones. Each substituted function keeps its Dafny translation under the name <Name>__dafny (the reference
+# the cross-check tests run against) and gets a native body that returns the same value for every input:
+# strict UTF-8 is Unicode table 3-7 in TextDecoder/WHATWG, CPython and Go alike; canonical base64 is
+# checked as "the decoded bytes re-encode to the input" (exact for the alphabet, the padding and the bits
+# under it, whatever the platform decoder tolerates); hex of either case; the JSON scanners run a regex over
+# a native string memoized on the sequence. Rust and Java are not substituted.
+
+JS_NATIVE_RUNTIME = [(
+    "  $module.Bytes = class Bytes extends Uint8Array {",
+    """  // --native-codecs (build/patch-runtime.py): the platform's codecs over the Dafny representations.
+  $module.utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  $module.utf8Encoder = new TextEncoder();
+  $module.literalEnd = /["\\\\\\x00-\\x1f]/g;
+  $module.nonWs = /[^ \\t\\n\\r]/g;
+  // The native string of a seq<char>, memoized on the sequence (a Dafny sequence is never written).
+  $module.nativeStr = function(s) {
+    if (typeof s === "string") return s;
+    if (s.__str === undefined) {
+      let r = "";
+      const buf = new Uint32Array(Math.min(s.length, 8192));
+      for (let i = 0; i < s.length; ) {
+        const n = Math.min(buf.length, s.length - i);
+        for (let k = 0; k < n; k++) buf[k] = s[i + k].value;
+        r += String.fromCodePoint(...(n === buf.length ? buf : buf.subarray(0, n)));
+        i += n;
+      }
+      s.__str = r;
+    }
+    return s.__str;
+  };
+  $module.seqOfStr = function(str) { const r = _dafny.Seq.UnicodeFromString(str); r.__str = str; return r; };
+  $module.bytesOf = (b) => (b instanceof Uint8Array ? b : Uint8Array.from(b));
+  $module.bytesSeq = (u8) => new _dafny.Bytes(u8.buffer, u8.byteOffset, u8.length);
+  const B = typeof Buffer === "function" ? Buffer : null;  // Node; the browser takes atob/btoa and loops
+  $module.b64decode = (str) => (B ? B.from(str, "base64") : Uint8Array.from(atob(str), (c) => c.charCodeAt(0)));
+  $module.b64encode = (u8) => (B ? B.from(u8.buffer, u8.byteOffset, u8.length).toString("base64") : btoa(Array.from(u8, (x) => String.fromCharCode(x)).join("")));
+  $module.hexdecode = (str) => (B ? B.from(str, "hex") : Uint8Array.from({ length: str.length / 2 }, (_, i) => parseInt(str.substr(2 * i, 2), 16)));
+  $module.hexencode = (u8) => (B ? B.from(u8.buffer, u8.byteOffset, u8.length).toString("hex") : Array.from(u8, (x) => x.toString(16).padStart(2, "0")).join(""));
+  $module.Bytes = class Bytes extends Uint8Array {""",
+)]
+
+# (module, header line, native body) per JS function; the module scopes the header (DecodeStrict and Encode
+# exist in Kit_Utf8Strict and Kit_Base64, AsciiBytes in Sigstore and Verifier).
+JS_NATIVE = [
+    ("Kit_Utf8Strict", "    static DecodeStrict(b) {", """      let str;
+      try { str = _dafny.utf8Decoder.decode(_dafny.bytesOf(b)); } catch (e) { return Std_Wrappers.Option.create_None(); }
+      return Std_Wrappers.Option.create_Some(_dafny.seqOfStr(str));"""),
+    ("Kit_Utf8Strict", "    static Encode(s) {", """      return _dafny.bytesSeq(_dafny.utf8Encoder.encode(_dafny.nativeStr(s)));"""),
+    ("Kit_Base64", "    static Encode(b) {", """      return _dafny.seqOfStr(_dafny.b64encode(_dafny.bytesOf(b)));"""),
+    ("Kit_Base64", "    static DecodeStrict(s) {", """      const str = _dafny.nativeStr(s);
+      let u8 = null;
+      try { if (str.length % 4 === 0) u8 = _dafny.b64decode(str); } catch (e) { u8 = null; }
+      // Canonical (alphabet, padding, zero bits under it) iff the bytes re-encode to the input.
+      if (u8 === null || _dafny.b64encode(u8) !== str) return Std_Wrappers.Option.create_None();
+      return Std_Wrappers.Option.create_Some(_dafny.bytesSeq(u8));"""),
+    ("Kit_Hex", "    static DecodeHex(s) {", """      const str = _dafny.nativeStr(s);
+      if (str.length % 2 !== 0 || !/^[0-9A-Fa-f]*$/.test(str)) return Std_Wrappers.Option.create_None();
+      return Std_Wrappers.Option.create_Some(_dafny.bytesSeq(_dafny.hexdecode(str)));"""),
+    ("Kit_Hex", "    static EncodeHex(b) {", """      return _dafny.seqOfStr(_dafny.hexencode(_dafny.bytesOf(b)));"""),
+    ("Kit_Json", "    static LiteralEnd(s, i) {", """      const str = _dafny.nativeStr(s);
+      if (str.length !== s.length) return Kit_Json.__default.LiteralEnd__dafny(s, i);  // an astral character: UTF-16 indices differ
+      _dafny.literalEnd.lastIndex = i.toNumber();
+      const m = _dafny.literalEnd.exec(str);
+      return new BigNumber(m === null ? str.length : m.index);"""),
+    ("Kit_Json", "    static SkipWs(s, i) {", """      const str = _dafny.nativeStr(s);
+      if (str.length !== s.length) return Kit_Json.__default.SkipWs__dafny(s, i);
+      _dafny.nonWs.lastIndex = i.toNumber();
+      const m = _dafny.nonWs.exec(str);
+      return new BigNumber(m === null ? str.length : m.index);"""),
+    ("Sigstore", "    static AsciiBytes(s) {", """      return _dafny.bytesSeq(_dafny.utf8Encoder.encode(_dafny.nativeStr(s).replace(/[^\\x00-\\x7f]/gu, "?")));"""),
+    ("Sigstore", "    static Lines(s) {", """      const r = new _dafny.Seq();
+      for (const line of _dafny.nativeStr(s).split("\\n")) r.push(_dafny.seqOfStr(line));
+      return r;"""),
+]
+JS_NATIVE_EXPORTS = "\nObject.assign(module.exports, { Kit_Utf8Strict, Kit_Base64, Kit_Json });\n"
+
+PY_NATIVE_RUNTIME = [(
+    """def SeqOfStr(s):
+    return Seq(map(CodePoint, s), isStr = None)""",
+    """def SeqOfStr(s):
+    return Seq(map(CodePoint, s), isStr = None)
+
+# --native-codecs (build/patch-runtime.py): the platform's codecs over the Dafny representations.
+import base64 as _base64
+import re as _re
+_LITERAL_END = _re.compile(r'["\\\\\\x00-\\x1f]')
+_NON_WS = _re.compile(r'[^ \\t\\n\\r]')
+
+def native_str(s):
+    \"\"\"The str of a seq<char>, memoized on the sequence (a Dafny sequence is never written).\"\"\"
+    if isinstance(s, str):
+        return s
+    try:
+        return s._str
+    except AttributeError:
+        s._str = r = ''.join(s.Elements)
+        return r
+
+def seq_of_str(s):
+    r = SeqOfStr(s)
+    r._str = s
+    return r""",
+)]
+
+PY_NATIVE = [
+    ("Kit_Utf8Strict", "    def DecodeStrict(b):", """        try:
+            s = bytes(b).decode('utf-8')
+        except UnicodeDecodeError:
+            return Std_Wrappers.Option_None()
+        return Std_Wrappers.Option_Some(_dafny.seq_of_str(s))"""),
+    ("Kit_Utf8Strict", "    def Encode(s):", """        return _dafny.Seq(_dafny.native_str(s).encode('utf-8'))"""),
+    ("Kit_Base64", "    def Encode(b):", """        return _dafny.seq_of_str(_dafny._base64.b64encode(bytes(b)).decode('ascii'))"""),
+    ("Kit_Base64", "    def DecodeStrict(s):", """        text = _dafny.native_str(s)
+        try:
+            out = _dafny._base64.b64decode(text, validate=True) if len(text) % 4 == 0 else None
+        except ValueError:  # binascii.Error, or a non-ASCII character
+            out = None
+        # Canonical (alphabet, padding, zero bits under it) iff the bytes re-encode to the input.
+        if out is None or _dafny._base64.b64encode(out).decode('ascii') != text:
+            return Std_Wrappers.Option_None()
+        return Std_Wrappers.Option_Some(_dafny.Seq(out))"""),
+    ("Kit_Hex", "    def DecodeHex(s):", """        text = _dafny.native_str(s)
+        try:
+            out = bytes.fromhex(text)
+        except ValueError:
+            return Std_Wrappers.Option_None()
+        if len(out) * 2 != len(text):  # fromhex skips whitespace
+            return Std_Wrappers.Option_None()
+        return Std_Wrappers.Option_Some(_dafny.Seq(out))"""),
+    ("Kit_Hex", "    def EncodeHex(b):", """        return _dafny.seq_of_str(bytes(b).hex())"""),
+    ("Kit_Json", "    def LiteralEnd(s, i):", """        m = _dafny._LITERAL_END.search(_dafny.native_str(s), i)
+        return m.start() if m else len(s)"""),
+    ("Kit_Json", "    def SkipWs(s, i):", """        m = _dafny._NON_WS.search(_dafny.native_str(s), i)
+        return m.start() if m else len(s)"""),
+    ("Sigstore", "    def AsciiBytes(s):", """        return _dafny.Seq(_dafny.native_str(s).encode('ascii', 'replace'))"""),
+    ("Sigstore", "    def Lines(s):", """        return _dafny.Seq([_dafny.seq_of_str(line) for line in _dafny.native_str(s).split('\\n')])"""),
+]
+
+GO_NATIVE_RUNTIME = [(
+    'import (\n\t"fmt"\n',
+    'import (\n\t"fmt"\n\t"strings"\n',
+), (
+    "func SeqOfString(str string) Sequence {",
+    """// NativeString is the Go string of a seq<char> (--native-codecs, build/patch-runtime.py).
+func NativeString(s Sequence) string {
+	var sb strings.Builder
+	sb.Grow(int(s.Cardinality()))
+	for next := Iterate(s); ; {
+		c, ok := next()
+		if !ok {
+			return sb.String()
+		}
+		sb.WriteRune(rune(c.(CodePoint)))
+	}
+}
+
+func SeqOfString(str string) Sequence {""",
+)]
+
+# (module, imports, header, body); the scanners and the Sigstore helpers are already uint32 loops in Go
+# and a native string per call would be a copy per call, so only the codecs are substituted.
+GO_NATIVE = [
+    ("Kit_Utf8Strict", ["unicode/utf8"], "func (_static *CompanionStruct_Default___) DecodeStrict(b _dafny.Sequence) m_Std_Wrappers.Option {", """	bs := _dafny.ToByteArray(b)
+	if !utf8.Valid(bs) {
+		return m_Std_Wrappers.Companion_Option_.Create_None_()
+	}
+	return m_Std_Wrappers.Companion_Option_.Create_Some_(_dafny.UnicodeSeqOfUtf8Bytes(string(bs)))"""),
+    ("Kit_Utf8Strict", [], "func (_static *CompanionStruct_Default___) Encode(s _dafny.Sequence) _dafny.Sequence {", """	return _dafny.SeqOfBytes([]byte(_dafny.NativeString(s)))"""),
+    ("Kit_Base64", ["encoding/base64"], "func (_static *CompanionStruct_Default___) Encode(b _dafny.Sequence) _dafny.Sequence {", """	return _dafny.UnicodeSeqOfUtf8Bytes(base64.StdEncoding.EncodeToString(_dafny.ToByteArray(b)))"""),
+    ("Kit_Base64", [], "func (_static *CompanionStruct_Default___) DecodeStrict(s _dafny.Sequence) m_Std_Wrappers.Option {", """	str := _dafny.NativeString(s)
+	out, err := base64.StdEncoding.Strict().DecodeString(str)
+	// Strict still skips newlines: canonical iff the bytes re-encode to the input.
+	if err != nil || base64.StdEncoding.EncodeToString(out) != str {
+		return m_Std_Wrappers.Companion_Option_.Create_None_()
+	}
+	return m_Std_Wrappers.Companion_Option_.Create_Some_(_dafny.SeqOfBytes(out))"""),
+    ("Kit_Hex", ["encoding/hex"], "func (_static *CompanionStruct_Default___) DecodeHex(s _dafny.Sequence) m_Std_Wrappers.Option {", """	out, err := hex.DecodeString(_dafny.NativeString(s))
+	if err != nil {
+		return m_Std_Wrappers.Companion_Option_.Create_None_()
+	}
+	return m_Std_Wrappers.Companion_Option_.Create_Some_(_dafny.SeqOfBytes(out))"""),
+    ("Kit_Hex", [], "func (_static *CompanionStruct_Default___) EncodeHex(b _dafny.Sequence) _dafny.Sequence {", """	return _dafny.UnicodeSeqOfUtf8Bytes(hex.EncodeToString(_dafny.ToByteArray(b)))"""),
+]
+
+
+def substitute(text: str, header: str, body: str, close: str, decorator: str = "") -> str:
+    """Gives the function at header the native body and keeps its translation as <Name>__dafny."""
+    name = re.search(r"(\w+)\(", header.split("CompanionStruct_Default___) ")[-1]).group(1)
+    renamed = decorator + header.replace(f"{name}(", f"{name}__dafny(", 1)
+    new = f"{header}\n{body}\n{close}\n{renamed}"
+    if text.count(new) == 1:
+        return text
+    if text.count(header) != 1:
+        sys.exit(f"--native-codecs: {header!r} not found exactly once; the Dafny backend changed, update build/patch-runtime.py")
+    return text.replace(header, new)
+
+
+def native_codecs_py(gen: Path) -> None:
+    """The Python substitutions on one translated bundle (the port's, or a fixture runner's copy)."""
+    patch(gen / "_dafny/__init__.py", PY_NATIVE_RUNTIME)
+    for module, header, body in PY_NATIVE:
+        path = gen / f"{module}.py"
+        if path.exists():  # a fixture runner's copy of the Sigstore core has no Verifier
+            path.write_text(substitute(path.read_text(), header, body, "", "    @staticmethod\n"))
+
+
+def native_codecs(here: Path) -> None:
+    js = here / "js/generated/ehbp.js"
+    if js.exists():
+        patch(js, JS_NATIVE_RUNTIME)
+        text = js.read_text()
+        for module, header, body in JS_NATIVE:
+            start = text.index(f"let {module} = (function() {{\n")
+            end = text.index("\nlet ", start + 1)
+            text = text[:start] + substitute(text[start:end], header, body, "    }") + text[end:]
+        if JS_NATIVE_EXPORTS not in text:
+            text += JS_NATIVE_EXPORTS
+        js.write_text(text)
+    if (here / "python/generated").exists():
+        native_codecs_py(here / "python/generated")
+    go = here / "go/generated"
+    if go.exists():
+        patch(go / "dafny/dafny.go", GO_NATIVE_RUNTIME)
+        for module, imports, header, body in GO_NATIVE:
+            path = go / module / f"{module}.go"
+            text = substitute(path.read_text(), header, body, "}")
+            for imp in imports:
+                if f'\t"{imp}"\n' not in text:
+                    text = text.replace("import (\n", f'import (\n\t"{imp}"\n', 1)
+            path.write_text(text)
+    print("native-codecs: substituted", len(JS_NATIVE), "JS,", len(PY_NATIVE), "Python and", len(GO_NATIVE), "Go functions")
+
+
 if __name__ == "__main__":
     here = Path(__file__).resolve().parent.parent / "ports"
     patch(here / "js/generated/ehbp.js", JS)
@@ -656,3 +890,5 @@ if __name__ == "__main__":
     patch(here / "go/generated/dafny/dafny.go", GO)
     patch(here / "go/generated/dafny/dafnyFromDafny.go", GO_FROM_DAFNY)
     redact_all(here)
+    if "--native-codecs" in sys.argv[1:]:
+        native_codecs(here)

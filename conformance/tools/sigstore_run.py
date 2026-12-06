@@ -36,10 +36,12 @@ def translate() -> None:
                    check=True, cwd=ROOT, stdout=subprocess.DEVNULL)
 
 
-def load():
+def load(native_codecs=False):
     translate()
     # The port's crypto imports ehbp, whose core needs the patched runtime (SeqOfStr); patch this copy the same way.
     patch_runtime.patch(OUT / "_dafny/__init__.py", patch_runtime.PY)
+    if native_codecs:  # the experimental --native-codecs substitution (docs/generated.md)
+        patch_runtime.native_codecs_py(OUT)
     sys.path.insert(0, str(OUT))
     sys.setrecursionlimit(100000)
     import _dafny  # noqa: E402
@@ -77,8 +79,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", default="")
     ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--native-codecs", action="store_true", help="run the translation with the native codec substitution (experimental)")
     a = ap.parse_args()
-    _dafny, Sigstore, Std_Wrappers = load()
+    _dafny, Sigstore, Std_Wrappers = load(a.native_codecs)
     crypto = make_crypto()
     counts, bad = collections.Counter(), []
     for fx in fixtures():
