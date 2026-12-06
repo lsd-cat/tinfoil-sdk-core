@@ -246,7 +246,7 @@ func TestClientSessionRecoveryToken(t *testing.T) {
 	token := tr.SessionRecoveryToken()
 	require.NotNil(t, token)
 	assert.Len(t, token.ExportedSecret, 32)
-	assert.Len(t, token.RequestEnc, 32)
+	assert.Len(t, token.RequestEnc, 1120) // MLKEM768-X25519 (SPEC 3.2)
 	_, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()
 	assert.Nil(t, tr.SessionRecoveryToken(), "cleared after full consumption")

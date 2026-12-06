@@ -7,7 +7,6 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -80,13 +79,11 @@ func decryptRequest(fx *fixture, r *result) error {
 	if mutation == "duplicate_encapsulated_key" {
 		req.Header.Add(protocol.EncapsulatedKeyHeader, strings.Repeat("0", 64))
 	}
-	var keys identity.IdentityStore
-	if exported, err := id.Export(); err != nil {
-		return err
-	} else if err := json.Unmarshal(exported, &keys); err != nil {
+	keys, err := id.KeyPairs()
+	if err != nil {
 		return err
 	}
-	x := native.NewServer(keys.SecretKey, keys.PublicKey, req.Body, httptest.NewRecorder())
+	x := native.NewServer(keys, req.Body, httptest.NewRecorder())
 	x.Start(req.Header, true)
 	if x.Failure != nil {
 		return x.Failure

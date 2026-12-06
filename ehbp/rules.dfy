@@ -26,48 +26,103 @@ module SpecRules {
     ensures ClassifyDiscovery(head).Failure? ==> ClassifyDiscovery(head).error.code == InvalidKeyConfig
   {}
 
-  /** 3.1 "Bytes after the first key_config are ignored." */
-  lemma Spec_3_1_TrailingBytesIgnored(pk: bytes, extra: bytes)
-    requires |pk| == PublicKeyLength
+  /** 3.1 "Clients SHOULD bound the discovery body they read; 64 KiB holds any set of configs from Section 3.2": a body past the bound is parsed as read, never read on. */
+  lemma Spec_3_1_DiscoveryBodyBounded(s: EV.State, e: EV.Event)
+    requires s.phase.DiscReading? && e.Chunk? && e.stream.ResponseBody? && |s.phase.data + e.data| > MaxKeyConfigBytes
+    ensures var r := EV.Step(s, e); EV.Ends(r.1) && (r.1[|r.1| - 1].Discovered? || r.1[|r.1| - 1].Fail?) && r.0.phase.Ended?
+    ensures MaxKeyConfigBytes >= 64 * 1024
+  {}
+
+  /** 3.2 the KEM table: "MLKEM768-X25519 (X-Wing) 0x647a 1216 1120; DHKEM(X25519, HKDF-SHA256) 0x0020 32 32", with distinct Npk and Nenc. */
+  lemma Spec_3_2_SupportedKems()
+    ensures KemId(XWing) == 0x647a && Npk(XWing) == 1216 && Nenc(XWing) == 1120
+    ensures KemId(DhKemX25519) == 0x0020 && Npk(DhKemX25519) == 32 && Nenc(DhKemX25519) == 32
+    ensures Npk(XWing) != Npk(DhKemX25519) && Nenc(XWing) != Nenc(DhKemX25519)
+    ensures KemOfId(0x0020) == Some(DhKemX25519) && KemOfId(0x647a) == Some(XWing) && KemOfId(0x0010).None?
+  {}
+
+  /** 3.2 "a client parses configs in sequence from the start of the body. It stops at the end of the body, or at a config whose kem_id is not in the table ... everything from that point on is ignored." */
+  lemma Spec_3_2_ParsingStopsAtUnknownKem(pk: bytes, extra: bytes)
+    requires |pk| == Npk(XWing) && MlKemKeyValid(pk) && |extra| >= 3 && KemOfId(U16(extra, 1)).None?
     ensures ParseConfig(MarshalConfig(pk).value + extra) == Success(pk)
   {
-    var cfg := MarshalConfig(pk).value + extra;
-    assert cfg[3 .. 3 + PublicKeyLength] == pk;
-    var suites := cfg[37 .. 41];
-    assert suites == [0, 1, 0, 2];
-    assert U16(suites, 0) == KdfHkdfSha256 && U16(suites, 2) == AeadAes256Gcm;
-    assert [] + [(KdfHkdfSha256, AeadAes256Gcm)] == [(KdfHkdfSha256, AeadAes256Gcm)];
-    assert ParseSuitesFrom(suites, 0, []) == ParseSuitesFrom(suites, 4, [(KdfHkdfSha256, AeadAes256Gcm)]);
+    var cfg := MarshalConfig(pk).value;
+    var data := cfg + extra;
+    MarshalParseOne(pk, [], extra);
+    assert [] + cfg + extra == data;
+    assert KemOf(pk) == XWing && KemOfId(U16(data, 1)) == Some(XWing);
+    assert ParseOne(data, 0, XWing) == Success((pk, |cfg|));
+    assert ParseConfigsFrom(data, 0, None) == ParseConfigsFrom(data, |cfg|, Some(pk));
+    assert data[|cfg| + 1] == extra[1] && data[|cfg| + 2] == extra[2];
+    assert U16(data, |cfg| + 1) == U16(extra, 1);
+    assert ParseConfigsFrom(data, |cfg|, Some(pk)) == Selected(Some(pk));
   }
 
-  /** 3.2 "A key_config MUST advertise exactly one cipher suite. Clients MUST reject a key_config whose cipher_suites list contains more than one entry, or whose KEM, KDF, or AEAD differ from those listed above (UNSUPPORTED_SUITE)." */
-  lemma Spec_3_2_ExactlyOneSupportedSuite(data: bytes)
-    ensures ParseConfig(data).Success? ==> (U16(data, 1) == KemX25519 && |data| >= 37
-      && ParseSuites(data[37 .. 37 + U16(data, 35) as nat]) == Success([(KdfHkdfSha256, AeadAes256Gcm)]))
-    ensures |data| >= 3 && U16(data, 1) != KemX25519 ==> ParseConfig(data) == Failure(Fault(UnsupportedSuite, "unsupported KEM"))
-    ensures (|data| >= 37 && U16(data, 1) == KemX25519 && |data| >= 37 + U16(data, 35) as nat && ParseSuites(data[37 .. 37 + U16(data, 35) as nat]).Success?
-      && |ParseSuites(data[37 .. 37 + U16(data, 35) as nat]).value| > 1) ==> ParseConfig(data) == Failure(Fault(UnsupportedSuite, "expected exactly one cipher suite"))
+  /** 3.2 "A client that implements MLKEM768-X25519 MUST select the first MLKEM768-X25519 config and MUST fail with UNSUPPORTED_SUITE when none was parsed; it validates X25519 configs but never selects one": in either order the hybrid key is selected, alone the X25519 key is refused. */
+  lemma Spec_3_2_HybridKeySelected(data: bytes, pk32: bytes, pkH: bytes)
+    requires |pk32| == Npk(DhKemX25519) && |pkH| == Npk(XWing) && MlKemKeyValid(pkH)
+    ensures ParseConfig(data).Success? ==> |ParseConfig(data).value| == Npk(XWing)
+    ensures ParseConfig(MarshalConfig(pk32).value) == Failure(Fault(UnsupportedSuite, "no MLKEM768-X25519 key config"))
+    ensures ParseConfig(MarshalConfig(pk32).value + MarshalConfig(pkH).value) == Success(pkH)
+    ensures ParseConfig(MarshalConfig(pkH).value + MarshalConfig(pk32).value) == Success(pkH)
   {
-    if ParseConfig(data).Success? {
-      var suites := ParseSuites(data[37 .. 37 + U16(data, 35) as nat]).value;
+    MarshalParseRoundTrip(pk32);
+    var c32, cH := MarshalConfig(pk32).value, MarshalConfig(pkH).value;
+    var d1 := c32 + cH;
+    MarshalParseOne(pk32, [], cH);
+    MarshalParseOne(pkH, c32, []);
+    assert [] + c32 + cH == d1 && c32 + cH + [] == d1;
+    assert KemOfId(U16(d1, 1)) == Some(DhKemX25519) && ParseOne(d1, 0, DhKemX25519) == Success((pk32, |c32|));
+    assert KemOfId(U16(d1, |c32| + 1)) == Some(XWing) && ParseOne(d1, |c32|, XWing) == Success((pkH, |d1|));
+    assert ParseConfigsFrom(d1, 0, None) == ParseConfigsFrom(d1, |c32|, None) == Selected(Some(pkH));
+    var d2 := cH + c32;
+    MarshalParseOne(pkH, [], c32);
+    MarshalParseOne(pk32, cH, []);
+    assert [] + cH + c32 == d2 && cH + c32 + [] == d2;
+    assert KemOfId(U16(d2, 1)) == Some(XWing) && ParseOne(d2, 0, XWing) == Success((pkH, |cH|));
+    assert KemOfId(U16(d2, |cH| + 1)) == Some(DhKemX25519) && ParseOne(d2, |cH|, DhKemX25519) == Success((pk32, |d2|));
+    assert ParseConfigsFrom(d2, 0, None) == ParseConfigsFrom(d2, |cH|, Some(pkH)) == Selected(Some(pkH));
+  }
+
+  /** 3.2 "Every parsed config MUST advertise exactly one cipher suite. A client MUST reject the whole key configuration (UNSUPPORTED_SUITE) when a parsed config lists more than one cipher suite or a KDF or AEAD other than the ones above": a config the loop reaches that fails, fails the whole parse. */
+  lemma Spec_3_2_ExactlyOneSupportedSuite(data: bytes, i: nat, kem: Kem, found: Option<bytes>)
+    requires i + 3 <= |data| && KemOfId(U16(data, i + 1)) == Some(kem) && (found.Some? ==> |found.value| == Npk(XWing))
+    ensures var keyEnd := i + 3 + Npk(kem); ParseOne(data, i, kem).Success? ==>
+      |data| >= keyEnd + 2 + U16(data, keyEnd) as nat && ParseSuites(data[keyEnd + 2 .. keyEnd + 2 + U16(data, keyEnd) as nat]) == Success([(KdfHkdfSha256, AeadAes256Gcm)])
+    ensures var keyEnd := i + 3 + Npk(kem); (|data| >= keyEnd + 2 && |data| >= keyEnd + 2 + U16(data, keyEnd) as nat && ParseSuites(data[keyEnd + 2 .. keyEnd + 2 + U16(data, keyEnd) as nat]).Success?
+      && |ParseSuites(data[keyEnd + 2 .. keyEnd + 2 + U16(data, keyEnd) as nat]).value| > 1) ==> ParseOne(data, i, kem) == Failure(Fault(UnsupportedSuite, "expected exactly one cipher suite"))
+    ensures ParseOne(data, i, kem).Failure? ==> ParseConfigsFrom(data, i, found) == Failure(ParseOne(data, i, kem).error)
+  {
+    if ParseOne(data, i, kem).Success? {
+      var keyEnd := i + 3 + Npk(kem);
+      var suites := ParseSuites(data[keyEnd + 2 .. keyEnd + 2 + U16(data, keyEnd) as nat]).value;
       assert suites == [suites[0]];
     }
   }
 
-  /** 3.2 "Clients MUST parse the first key_config and use its public key": the key is the 32 bytes after key_id and kem_id. */
-  lemma Spec_3_2_PublicKeyIs32Bytes(data: bytes)
-    ensures ParseConfig(data).Success? ==> ParseConfig(data).value == data[3 .. 3 + PublicKeyLength] && |ParseConfig(data).value| == 32
-    ensures forall b: bytes :: CheckPublicKey(b).Success? <==> |b| == 32
-  {}
+  /** 3.2 "For MLKEM768-X25519 a valid key is one whose first 1184 bytes pass the ML-KEM-768 encapsulation key check of FIPS 203 Section 7.2 (every 12-bit coefficient below q = 3329) ... Clients MUST perform the ML-KEM check themselves": a parsed or supplied hybrid key is INVALID_KEY_CONFIG unless every coefficient is below q; 0xff bytes fail. */
+  lemma Spec_3_2_MlKemKeyCheck(pk: bytes)
+    requires |pk| == Npk(XWing)
+    ensures MlKemKeyValid(pk) <==> forall j :: 0 <= j < 768 ==> MlKemCoeff(pk, j) < 3329
+    ensures CheckPublicKey(pk).Success? <==> MlKemKeyValid(pk)
+    ensures !MlKemKeyValid(pk) ==> CheckPublicKey(pk) == Failure(Fault(InvalidKeyConfig, "invalid ML-KEM-768 public key"))
+    ensures !MlKemKeyValid(pk) ==> ParseConfig(MarshalConfig(pk).value) == Failure(Fault(InvalidKeyConfig, "invalid ML-KEM-768 public key"))
+    ensures forall b: bytes :: CheckPublicKey(b).Success? <==> |b| == 32 || (|b| == 1216 && MlKemKeyValid(b))
+    ensures !MlKemKeyValid(seq(1216, i => 0xff))
+  {
+    MarshalParseOne(pk, [], []);
+    assert [] + MarshalConfig(pk).value + [] == MarshalConfig(pk).value;
+    assert MlKemCoeff(seq(1216, i => 0xff), 0) == 4095;
+  }
 
   // ---------------------------------------------------------------------------
   // 4. Protocol messages
 
-  /** 4.1 "Ehbp-Encapsulated-Key: hex (lowercase, no prefix) of the HPKE encapsulated key ... Required if and only if the request body is encrypted." */
+  /** 4.1 "Ehbp-Encapsulated-Key: hex (lowercase, no prefix) of the HPKE encapsulated key ...; its length is the Nenc of the selected KEM (Section 3.2). Required if and only if the request body is encrypted." */
   lemma Spec_4_1_EncapsulatedKeyIffEncrypted(s: EV.State, e: EV.Event)
     requires EV.Inv(s)
     ensures var r := EV.Step(s, e); forall k :: 0 <= k < |r.1| && r.1[k].Send? ==>
-      && (r.1[k].hasBody ==> s.phase.AwaitExport? && |r.1[k].headers| > 0 && r.1[k].headers[|r.1[k].headers| - 1] == (EncapsulatedKeyHeader, EncodeHex(s.phase.enc)) && |s.phase.enc| == RequestEncLength)
+      && (r.1[k].hasBody ==> s.phase.AwaitExport? && |r.1[k].headers| > 0 && r.1[k].headers[|r.1[k].headers| - 1] == (EncapsulatedKeyHeader, EncodeHex(s.phase.enc)) && |s.phase.enc| == Nenc(KemOf(s.publicKey)))
       && (!r.1[k].hasBody ==> HeaderValues(r.1[k].headers, EncapsulatedKeyHeader) == [])
   {
     var r := EV.Step(s, e);
@@ -211,7 +266,7 @@ module SpecRules {
     requires EV.Inv(s)
     ensures var r := EV.Step(s, e); forall k :: 0 <= k < |r.1| && r.1[k].PublishToken? ==>
       s.phase.AwaitExport? && Continues(s.phase.job, EV.ExportJob(s.ctx, Ascii(ExportLabel), ExportLength)) && e.HmacResult? && JobStep(s.phase.job, e.mac) == Output(r.1[k].exportedSecret) && |r.1[k].exportedSecret| == 32
-    ensures EV.ExportJob(ctx, Ascii(ExportLabel), ExportLength) == EV.LabeledExpand(EV.HpkeSuiteId, ctx.exporterSecret, "sec", Ascii("ehbp response"), 32)
+    ensures EV.ExportJob(ctx, Ascii(ExportLabel), ExportLength) == EV.LabeledExpand(EV.HpkeSuiteId(ctx.kem), ctx.exporterSecret, "sec", Ascii("ehbp response"), 32)
   {
     EV.StepPublishShape(s, e);
   }
@@ -228,7 +283,7 @@ module SpecRules {
   lemma Spec_4_4_1_ResponseKeyDerivation(s: EV.State, t: SV.SState)
     requires EV.Inv(s) && SV.SInv(t)
     ensures s.phase.Exchanging? && s.phase.response.AwaitKeys? ==> var k := s.phase.response.kdf;
-      && (k.stage == 0 ==> k.job == Extract(s.token.requestEnc + k.job.salt[RequestEncLength..], s.token.exportedSecret) && |k.job.salt[RequestEncLength..]| == ResponseNonceLength)
+      && (k.stage == 0 ==> k.job == Extract(s.token.requestEnc + k.job.salt[|s.token.requestEnc|..], s.token.exportedSecret) && |k.job.salt[|s.token.requestEnc|..]| == ResponseNonceLength)
       && (k.stage == 1 ==> Continues(k.job, Expand(k.prk, Ascii("key"), 32)))
       && (k.stage == 2 ==> Continues(k.job, Expand(k.prk, Ascii("nonce"), 12)))
     ensures t.phase.Deriving? ==> var k := t.phase.keys;
@@ -276,13 +331,50 @@ module SpecRules {
   }
 
   /** 4.4.1 "Request encryption uses HPKE directly. Response encryption uses keys derived from the request's HPKE shared secret via HKDF": the two directions' keys come from different HKDF invocations (the response "key" expansion is never the HPKE key schedule's). */
-  lemma Spec_4_4_1_DirectionsUseDistinctDerivations(prk: bytes, secret: bytes, ksc: bytes)
-    ensures EV.JobAction(Expand(prk, Ascii(ResponseKeyLabel), KeyLength)) != EV.JobAction(EV.LabeledExpand(EV.HpkeSuiteId, secret, "key", ksc, KeyLength))
+  lemma Spec_4_4_1_DirectionsUseDistinctDerivations(prk: bytes, secret: bytes, ksc: bytes, kem: Kem)
+    ensures EV.JobAction(Expand(prk, Ascii(ResponseKeyLabel), KeyLength)) != EV.JobAction(EV.LabeledExpand(EV.HpkeSuiteId(kem), secret, "key", ksc, KeyLength))
   {
     var a := EV.JobAction(Expand(prk, Ascii(ResponseKeyLabel), KeyLength));
-    var b := EV.JobAction(EV.LabeledExpand(EV.HpkeSuiteId, secret, "key", ksc, KeyLength));
+    var b := EV.JobAction(EV.LabeledExpand(EV.HpkeSuiteId(kem), secret, "key", ksc, KeyLength));
     assert |a.data| == 4 && |b.data| >= 2 + 7 + 10 + 3 + 1;
   }
+
+  /** 4.4.1 and 5.2 "the KEM is also bound into the HPKE key schedule": every derivation of the schedule and the export carries the suite_id of the context's KEM, and the two KEMs' suite_ids differ; under MLKEM768-X25519 the combiner's output is the shared secret the schedule starts from. */
+  lemma Spec_4_4_1_KemBoundIntoSchedule(ctx: EV.Ctx, enc: bytes, pkR: bytes, info: bytes, ss: bytes)
+    requires |ss| == 32
+    ensures EV.HpkeSuiteId(XWing) != EV.HpkeSuiteId(DhKemX25519)
+    ensures EV.HpkeSuiteId(XWing)[4..6] == BE16(0x647a) && EV.HpkeSuiteId(DhKemX25519)[4..6] == BE16(0x0020)
+    ensures EV.ExportJob(ctx, Ascii(ExportLabel), ExportLength) == EV.LabeledExpand(EV.HpkeSuiteId(ctx.kem), ctx.exporterSecret, "sec", Ascii(ExportLabel), ExportLength)
+    ensures var o := EV.HpkeStep(EV.HCombine(enc, pkR, info), EV.Sha3Result(ss));
+      o.HContinue? && o.h.HSchedule? && o.h.stage == 2 && o.h.shared == ss && o.h.enc == enc
+      && o.action == EV.JobAction(EV.LabeledExtract(EV.HpkeSuiteId(XWing), [], "psk_id_hash", []))
+    ensures forall h: EV.Hpke, e :: h.HSchedule? && EV.HpkeStep(h, e).HReady? ==> EV.HpkeStep(h, e).ctx.kem == KemOf(h.pkR)
+  {
+    U16BE16(0x647a, []); U16BE16(0x0020, []);
+    assert BE16(0x647a) + [] == BE16(0x647a) && BE16(0x0020) + [] == BE16(0x0020);
+    assert EV.HpkeSuiteId(XWing)[4..6] == BE16(0x647a) && EV.HpkeSuiteId(DhKemX25519)[4..6] == BE16(0x0020);
+  }
+
+  /** 3.2 and 4.4.1, Encapsulate() of draft-connolly-cfrg-xwing-kem section 5.4: "ct_X = X25519(ek_X, X25519_BASE); ss_X = X25519(ek_X, pk_X); (ss_M, ct_M) = ML-KEM-768.Encaps(pk_M); ss = SHA3-256(ss_M || ss_X || ct_X || pk_X || XWingLabel); ct = ct_M || ct_X": the sender's five steps over the native primitives, in that order. */
+  lemma Spec_4_4_1_XWingEncapsulation(pkR: bytes, info: bytes, ekX: bytes, ctX: bytes, ssX: bytes, ssM: bytes, ctM: bytes, ss: bytes)
+    requires |pkR| == Npk(XWing) && |ekX| == 32 && |ctX| == 32 && !EV.AllZero(ctX) && |ssX| == 32 && !EV.AllZero(ssX)
+    requires |ssM| == 32 && |ctM| == MlKemCtLength && |ss| == 32
+    ensures EV.XWingLabel == [0x5c, 0x2e, 0x2f, 0x2f, 0x5e, 0x5c]
+    ensures EV.SenderStart(pkR, info) == (EV.HRandom(pkR, info), EV.RandomBytes(32))
+    ensures EV.HpkeStep(EV.HRandom(pkR, info), EV.RandomResult(ekX)) == EV.HContinue(EV.HEnc(ekX, pkR, info), EV.X25519(ekX, EV.BasePoint))
+    ensures EV.HpkeStep(EV.HEnc(ekX, pkR, info), EV.X25519Result(ctX)) == EV.HContinue(EV.HDh(ctX, pkR, info), EV.X25519(ekX, pkR[1184..]))
+    ensures EV.HpkeStep(EV.HDh(ctX, pkR, info), EV.X25519Result(ssX)) == EV.HContinue(EV.HEncaps(ctX, ssX, pkR, info), EV.MlKem768Encaps(pkR[..1184]))
+    ensures EV.HpkeStep(EV.HEncaps(ctX, ssX, pkR, info), EV.MlKemEncapsResult(ssM, ctM)) == EV.HContinue(EV.HCombine(ctM + ctX, pkR, info), EV.Sha3(ssM + ssX + ctX + pkR[1184..] + EV.XWingLabel))
+    ensures var o := EV.HpkeStep(EV.HCombine(ctM + ctX, pkR, info), EV.Sha3Result(ss)); o.HContinue? && o.h.HSchedule? && o.h.shared == ss && o.h.enc == ctM + ctX && |o.h.enc| == Nenc(XWing)
+  {}
+
+  /** 5.2 and Decapsulate() of draft-connolly-cfrg-xwing-kem section 5.5: "ss_M = ML-KEM-768.Decapsulate(ct_M, sk_M); ss_X = X25519(sk_X, ct_X); return Combiner(ss_M, ss_X, ct_X, pk_X)": the recipient's steps over the native primitives. */
+  lemma Spec_4_4_1_XWingDecapsulation(ssM: bytes, skX: bytes, pkR: bytes, enc: bytes, info: bytes, ssX: bytes, ss: bytes)
+    requires |pkR| == Npk(XWing) && |enc| == Nenc(XWing) && |ssX| == 32 && !EV.AllZero(ssX) && |ss| == 32
+    ensures EV.RecipientHybrid(ssM, skX, pkR, enc, info) == (EV.HDecaps(ssM, enc, pkR, info), EV.X25519(skX, enc[1088..]))
+    ensures EV.HpkeStep(EV.HDecaps(ssM, enc, pkR, info), EV.X25519Result(ssX)) == EV.HContinue(EV.HCombine(enc, pkR, info), EV.Sha3(ssM + ssX + enc[1088..] + pkR[1184..] + EV.XWingLabel))
+    ensures var o := EV.HpkeStep(EV.HCombine(enc, pkR, info), EV.Sha3Result(ss)); o.HContinue? && o.h.HSchedule? && o.h.shared == ss && o.h.enc == enc
+  {}
 
   /** 4.4.1 and 6.2.1 "MUST begin the frame sequence number at zero": every context and decoder starts at zero. */
   lemma Spec_4_4_1_SequenceStartsAtZero(s: EV.State, e: EV.Event, t: SV.SState, se: SV.SEvent)
@@ -293,7 +385,7 @@ module SpecRules {
     ensures var r := SV.ServerStep(t, se);
       && (r.0.ctx != t.ctx ==> r.0.ctx.seqNo == 0)
       && (SV.RespKeys(r.0).Some? && SV.RespKeys(r.0) != SV.RespKeys(t) && !t.phase.Running? ==> SV.RespKeys(r.0).value.seqNo == 0)
-    ensures forall sk, pk :: SV.ServerInitial(sk, pk).dec.next == 0
+    ensures forall keys :: SV.ServerInitial(keys).dec.next == 0
   {
     EV.StepCtxSetOnce(s, e);
     EV.StepRespCtxOnce(s, e);
@@ -385,12 +477,30 @@ module SpecRules {
     ensures SV.ServerStep(s, e).1 == [SV.PassRequest]
   {}
 
-  /** 5.2 "If Ehbp-Encapsulated-Key is malformed or decapsulation fails, the server MUST reject the request before any application processing with the status in Section 5.4.2." */
+  /** 5.2 "If Ehbp-Encapsulated-Key is malformed or decapsulation fails, the server MUST reject the request before any application processing with the status in Section 5.4.2" (5.4.2: "not hex or not the Nenc of any advertised KEM" is a 400). */
   lemma Spec_5_2_MalformedKeyRejectedBeforeDispatch(s: SV.SState, e: SV.SEvent)
     requires s.phase.Idle? && e.RequestStart?
-    requires var keys := HeaderValues(e.headers, EncapsulatedKeyHeader); |keys| > 1 || (|keys| == 1 && (DecodeHex(keys[0]).None? || |DecodeHex(keys[0]).value| != RequestEncLength))
+    requires var keys := HeaderValues(e.headers, EncapsulatedKeyHeader); |keys| > 1 || (|keys| == 1 && (DecodeHex(keys[0]).None? || SV.KeyFor(s.keys, DecodeHex(keys[0]).value).None?))
     ensures var r := SV.ServerStep(s, e); |r.1| == 1 && r.1[0].Respond? && r.1[0].status == 400 && r.1[0].code == InvalidEncapsulatedKey && !SV.Dispatches(r.1) && r.0.phase.Ended?
   {}
+
+  /** 5.2 "A server that advertises several key_configs holds one private key per config and selects the key whose KEM has Nenc equal to the decoded length of Ehbp-Encapsulated-Key. The supported KEMs have distinct Nenc values, so this selection is unambiguous": a 32-byte key starts the X25519 decapsulation, a 1120-byte one the ML-KEM-768 decapsulation then X25519 on ct_X. */
+  lemma {:isolate_assertions} Spec_5_2_PrivateKeyByEncapsulatedLength(s: SV.SState, e: SV.SEvent, skX: bytes, pkX: bytes, skH: bytes, pkH: bytes, enc: bytes, ssM: bytes)
+    requires s.phase.Idle? && s.keys == [SV.KeyPair(skX, pkX), SV.KeyPair(skH, pkH)] && |pkX| == 32 && |pkH| == 1216 && |skH| == 96 && |ssM| == 32
+    requires e.RequestStart? && e.hasBody && HeaderValues(e.headers, EncapsulatedKeyHeader) == [EncodeHex(enc)]
+    ensures Nenc(DhKemX25519) == 32 && Nenc(XWing) == 1120
+    ensures |enc| == 32 ==> SV.ServerStep(s, e) == (s.(phase := SV.Decap(EV.HDh(enc, pkX, Ascii(HpkeRequestInfo))), enc := enc), [SV.X25519(skX, enc)])
+    ensures |enc| == 1120 ==> SV.ServerStep(s, e) == (s.(phase := SV.DecapHybrid(skH[64..], pkH), enc := enc), [SV.MlKem768Decaps(skH[..64], enc[..1088])])
+    ensures |enc| == 1120 ==>
+      SV.ServerStep(s.(phase := SV.DecapHybrid(skH[64..], pkH), enc := enc), SV.MlKemDecapsResult(ssM)) == (s.(phase := SV.Decap(EV.HDecaps(ssM, enc, pkH, Ascii(HpkeRequestInfo))), enc := enc), [SV.X25519(skH[64..], enc[1088..])])
+    ensures |enc| != 32 && |enc| != 1120 ==> var r := SV.ServerStep(s, e); |r.1| == 1 && r.1[0].Respond? && r.1[0].status == 400 && r.1[0].code == InvalidEncapsulatedKey
+  {
+    DecodeEncodeHex(enc);
+    assert s.keys[1..] == [SV.KeyPair(skH, pkH)] && KemOf(pkX).DhKemX25519? && KemOf(pkH).XWing?;
+    if |enc| == 32 { assert SV.KeyFor(s.keys, enc) == Some(SV.KeyPair(skX, pkX)); }
+    if |enc| == 1120 { assert SV.KeyFor(s.keys, enc) == Some(SV.KeyPair(skH, pkH)); }
+    assert SV.ServerStep(s, e) == SV.StepStart(s, e);
+  }
 
   /** 5.2 "If a chunk fails to authenticate or the framing is invalid after application processing has begun, the server MUST stop delivering plaintext ... if the response has not started, the server responds with the status in Section 5.4.2; if it has, the server MUST abort the response." */
   lemma Spec_5_2_FailureAfterDispatch(s: SV.SState, status: int, code: Code, message: string)
@@ -543,7 +653,14 @@ module SpecRules {
     EV.StepPublishShape(s, e);
   }
 
-  /** 6.1.1 "both fields MUST be encoded as lowercase hex strings" and the token fields are validated as 32 bytes (5.5 INVALID_TOKEN). */
+  /** 6.1 "request_enc: the HPKE encapsulated key (enc) from the request, Nenc bytes for the request's KEM": a token's enc is 32 or 1120 bytes, any other length INVALID_TOKEN. */
+  lemma Spec_6_1_TokenEncIsNenc(a: Option<string>, b: Option<string>, t: Token)
+    ensures ValidToken(t) <==> |t.exportedSecret| == 32 && (|t.requestEnc| == Nenc(DhKemX25519) || |t.requestEnc| == Nenc(XWing))
+    ensures ValidateTokenFields(a, b).Success? ==> IsEncLength(|ValidateTokenFields(a, b).value.requestEnc|)
+    ensures a.Some? && b.Some? && DecodeHex(a.value).Some? && DecodeHex(b.value).Some? && !IsEncLength(|DecodeHex(b.value).value|) ==> ValidateTokenFields(a, b) == Failure(Fault(InvalidToken, "token field has wrong length"))
+  {}
+
+  /** 6.1.1 "both fields MUST be encoded as lowercase hex strings" and the token fields are validated by length (5.5 INVALID_TOKEN). */
   lemma Spec_6_1_1_TokenJsonIsLowercaseHex(secret: bytes, enc: bytes, a: Option<string>, b: Option<string>)
     ensures forall i :: 0 <= i < |EncodeHex(secret)| ==> EncodeHex(secret)[i] in HexDigits
     ensures EV.FormatToken(EncodeHex(secret), EncodeHex(enc)) == "{\"exportedSecret\":\"" + EncodeHex(secret) + "\",\"requestEnc\":\"" + EncodeHex(enc) + "\"}"

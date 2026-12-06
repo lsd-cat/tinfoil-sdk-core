@@ -8,7 +8,7 @@ import org.bouncycastle.crypto.hpke.HPKEContext
 import org.bouncycastle.crypto.modes.GCMBlockCipher
 import org.bouncycastle.crypto.params.AEADParameters
 import org.bouncycastle.crypto.params.KeyParameter
-import org.bouncycastle.crypto.params.X25519PrivateKeyParameters
+import org.bouncycastle.pqc.crypto.xwing.XWingPublicKeyParameters
 import sh.tinfoil.ehbp.protocol.EncapsulatedKeyHeader
 import sh.tinfoil.ehbp.protocol.ResponseNonceHeader
 import java.io.ByteArrayOutputStream
@@ -23,15 +23,15 @@ const val HPKERequestInfo = "ehbp request"
 const val ExportLabel = "ehbp response"
 const val ExportLength = 32
 
-// The test server's HPKE recipient is BouncyCastle's; the library has no HPKE library (the core schedules it).
-fun newHpke() = HPKE(HPKE.mode_base, HPKE.kem_X25519_SHA256, HPKE.kdf_HKDF_SHA256, HPKE.aead_AES_GCM256)
+// The test server's HPKE recipient is BouncyCastle's X-Wing; the library has no HPKE library (the core schedules it).
+fun newHpke() = HPKE(HPKE.mode_base, HPKE.kem_X_WING, HPKE.kdf_HKDF_SHA256, HPKE.aead_AES_GCM256)
 
 fun hex(s: String): ByteArray = HexFormat.of().parseHex(s)
 fun ByteArray.toHex(): String = HexFormat.of().formatHex(this)
 
 /** A fresh server key pair; the test server is the only holder of a private key. */
-fun newKeyPair(): AsymmetricCipherKeyPair = X25519PrivateKeyParameters(SecureRandom()).let { AsymmetricCipherKeyPair(it.generatePublicKey(), it) }
-fun AsymmetricCipherKeyPair.config(): ByteArray = Core.marshalConfig((public as org.bouncycastle.crypto.params.X25519PublicKeyParameters).encoded)
+fun newKeyPair(): AsymmetricCipherKeyPair = newHpke().generatePrivateKey()
+fun AsymmetricCipherKeyPair.config(): ByteArray = Core.marshalConfig((public as XWingPublicKeyParameters).encoded)
 
 fun frame(ct: ByteArray): ByteArray = ByteBuffer.allocate(4 + ct.size).putInt(ct.size).put(ct).array()
 

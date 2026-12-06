@@ -8,6 +8,7 @@ pub const KEY_CONFIG_PROBLEM_TYPE: &str = "urn:ietf:params:ehbp:error:key-config
 
 pub const KEY_ID: u8 = 0;
 pub const KEM_X25519_HKDF_SHA256: u16 = 32;
+pub const KEM_MLKEM768_X25519: u16 = 25722;
 pub const KDF_HKDF_SHA256: u16 = 1;
 pub const AEAD_AES_256_GCM: u16 = 2;
 

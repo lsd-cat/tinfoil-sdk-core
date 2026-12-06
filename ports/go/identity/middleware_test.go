@@ -34,7 +34,11 @@ type testClient struct {
 // encryptRequest seals the body (if any) as one frame to serverPubKey and sets the key header.
 func (c *testClient) encryptRequest(t *testing.T, req *http.Request, serverPubKey []byte) {
 	t.Helper()
-	pk, err := hpke.DHKEM(ecdh.X25519()).NewPublicKey(serverPubKey)
+	kem := hpke.DHKEM(ecdh.X25519())
+	if len(serverPubKey) == 1216 {
+		kem = hpke.MLKEM768X25519() // the stdlib's X-Wing against the core's recipient
+	}
+	pk, err := kem.NewPublicKey(serverPubKey)
 	require.NoError(t, err)
 	encapKey, sender, err := hpke.NewSender(pk, hpke.HKDFSHA256(), hpke.AES256GCM(), []byte(identity.HPKERequestInfo))
 	require.NoError(t, err)

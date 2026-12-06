@@ -107,7 +107,7 @@ A bounded RFC 8259 parser and the string escaper.
 | `SkipWs` | `(s: string, i: nat): (j: nat)` | The index of the first non-whitespace character at or after i. |
 | `Digits` | `(s: string, i: nat): (j: nat)` | The index just past the run of digits starting at i. |
 | `Hex4` | `(s: string, i: nat): Option<int>` | The value of the four hex digits at i, as in a \uXXXX escape; None if absent or not hex. |
-| `MaxJsonStringChars` | `: nat := 1024` | Decoded characters kept per string (1,024): longer strings are cut by Keep, so a hostile document cannot make the parser copy quadratically. |
+| `MaxJsonStringChars` | `: nat := 2560` | Decoded characters kept per string (2,560, room for a 1120-byte `requestEnc` in hex): longer strings are cut by Keep, so a hostile document cannot make the parser copy quadratically. |
 | `Keep` | `(acc: string, add: string): string` | Appends add to acc, cut to MaxJsonStringChars characters in all. |
 | `LiteralEnd` | `(s: string, i: nat): (j: nat)` | The end of the run of unescaped characters from i: the index of the next quote, backslash, control character, or the end of input; compiled as a loop. |
 | `ParseString` | `(s: string, i: nat, acc: string): (r: Option<(string, nat)>)` | Parses a string body from i (just after the opening quote): the decoded text and the index after the closing quote; an invalid surrogate escape decodes to U+FFFD. |
@@ -135,7 +135,7 @@ A bounded RFC 8259 parser and the string escaper.
 
 **Used by** `EHBPEvents`, `EHBPServer`, `Sigstore`, `Kit.Jcs`; the programs `ehbp/fixtures.dfy`, `ehbp/rules.dfy`, `ehbp/tests.dfy`, `sigstore/fixtures.dfy`, `sigstore/rules.dfy`, `sigstore/tests.dfy`, `shared/kit/tests.dfy`.
 
-**Bounds** `MaxJsonDepth` = 64: Nesting deeper than this (64) is rejected. `MaxJsonStringChars` = 1024: Decoded characters kept per string (1,024): longer strings are cut by Keep, so a hostile document cannot make the parser copy quadratically.
+**Bounds** `MaxJsonDepth` = 64: Nesting deeper than this (64) is rejected. `MaxJsonStringChars` = 2560: Decoded characters kept per string (2,560, room for a 1120-byte `requestEnc` in hex): longer strings are cut by Keep, so a hostile document cannot make the parser copy quadratically.
 
 ## Kit.Hkdf (Hkdf.dfy)
 

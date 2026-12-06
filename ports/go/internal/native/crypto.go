@@ -7,6 +7,8 @@
 //
 // | method              | used by  | library                                                                 |
 // | X25519              | EHBP     | crypto/ecdh                                                             |
+// | MlKem768Encaps      | EHBP     | crypto/mlkem                                                            |
+// | Sha3                | EHBP     | crypto/sha3                                                             |
 // | HmacSha256          | EHBP     | crypto/hmac                                                             |
 // | AeadSeal            | EHBP     | crypto/aes with crypto/cipher                                           |
 // | AeadOpen            | EHBP     | crypto/aes with crypto/cipher                                           |
@@ -18,6 +20,7 @@
 // | VerifyEcdsaSha384   | Sigstore | crypto/sha512 then VerifyEcdsa                                          |
 // | VerifyEd25519       | Sigstore | crypto/ed25519                                                          |
 // | VerifyRsaPssSha384  | Verifier | crypto/rsa RSASSA-PSS SHA-384, MGF1-SHA-384, salt 48, over the message  |
+// | MlKem768Decaps      | server   | crypto/mlkem (EHBPServer.ServerCrypto, the Go middleware only)          |
 package native
 
 import (
@@ -28,9 +31,11 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/hmac"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/sha3"
 	"crypto/sha512"
 	"crypto/x509"
 	"errors"
@@ -41,8 +46,8 @@ import (
 
 // crypto: one native call each, bytes in, bytes out. A failure is an empty
 // result (or ok false for AeadOpen), which the core rejects by length.
-// The stdlib: crypto/ecdh (its raw output; the core refuses an all-zero one), crypto/hmac,
-// crypto/aes with crypto/cipher, crypto/rand.
+// The stdlib: crypto/ecdh (its raw output; the core refuses an all-zero one), crypto/mlkem, crypto/sha3,
+// crypto/hmac, crypto/aes with crypto/cipher, crypto/rand.
 
 // gcm is AES-256-GCM under key; the nonce must be the standard 12 bytes.
 func gcm(key, nonce []byte) (cipher.AEAD, error) {
@@ -74,6 +79,26 @@ func X25519(scalar []byte, point []byte) []byte {
 		return nil
 	}
 	return orNil(priv.ECDH(pub))
+}
+
+// MlKem768Encaps is ML-KEM-768 encapsulation to pk: the shared secret and the ciphertext.
+func MlKem768Encaps(pk []byte) ([]byte, []byte) {
+	ek, err := mlkem.NewEncapsulationKey768(pk)
+	if err != nil {
+		return nil, nil
+	}
+	return ek.Encapsulate()
+}
+
+func Sha3(data []byte) []byte { h := sha3.Sum256(data); return h[:] }
+
+// MlKem768Decaps is ML-KEM-768 decapsulation of ct under the 64-byte seed sk (the server's).
+func MlKem768Decaps(sk []byte, ct []byte) []byte {
+	dk, err := mlkem.NewDecapsulationKey768(sk)
+	if err != nil {
+		return nil
+	}
+	return orNil(dk.Decapsulate(ct))
 }
 
 func HmacSha256(key []byte, data []byte) []byte {
@@ -142,6 +167,16 @@ type Native struct{}
 func (Native) String() string { return "Native" }
 func (Native) X25519(scalar, point _dafny.Sequence) _dafny.Sequence {
 	return _dafny.SeqOfBytes(X25519(_dafny.ToByteArray(scalar), _dafny.ToByteArray(point)))
+}
+func (Native) MlKem768Encaps(pk _dafny.Sequence) (_dafny.Sequence, _dafny.Sequence) {
+	ss, ct := MlKem768Encaps(_dafny.ToByteArray(pk))
+	return _dafny.SeqOfBytes(ss), _dafny.SeqOfBytes(ct)
+}
+func (Native) Sha3(data _dafny.Sequence) _dafny.Sequence {
+	return _dafny.SeqOfBytes(Sha3(_dafny.ToByteArray(data)))
+}
+func (Native) MlKem768Decaps(sk, ct _dafny.Sequence) _dafny.Sequence {
+	return _dafny.SeqOfBytes(MlKem768Decaps(_dafny.ToByteArray(sk), _dafny.ToByteArray(ct)))
 }
 func (Native) HmacSha256(key, data _dafny.Sequence) _dafny.Sequence {
 	return _dafny.SeqOfBytes(HmacSha256(_dafny.ToByteArray(key), _dafny.ToByteArray(data)))

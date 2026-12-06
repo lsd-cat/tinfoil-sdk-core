@@ -4,6 +4,8 @@
 //
 // | method             | used by  | library                                                                |
 // | x25519             | EHBP     | BouncyCastle X25519 (the JDK's needs Android 33)                       |
+// | mlKem768Encaps     | EHBP     | BouncyCastle MLKEMGenerator                                            |
+// | sha3               | EHBP     | BouncyCastle SHA3Digest                                                |
 // | hmacSha256         | EHBP     | BouncyCastle HMac (the JDK's rejects the empty key)                    |
 // | aeadSeal           | EHBP     | JDK Cipher AES/GCM                                                     |
 // | aeadOpen           | EHBP     | JDK Cipher AES/GCM                                                     |
@@ -19,6 +21,7 @@ package sh.tinfoil.ehbp.native
 
 import Native.Native as NativeTrait
 import org.bouncycastle.crypto.digests.SHA256Digest
+import org.bouncycastle.crypto.digests.SHA3Digest
 import org.bouncycastle.crypto.digests.SHA384Digest
 import org.bouncycastle.crypto.engines.RSAEngine
 import org.bouncycastle.crypto.macs.HMac
@@ -28,6 +31,9 @@ import org.bouncycastle.crypto.params.RSAKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
 import org.bouncycastle.crypto.signers.PSSSigner
 import org.bouncycastle.crypto.util.PublicKeyFactory
+import org.bouncycastle.crypto.kems.MLKEMGenerator
+import org.bouncycastle.crypto.params.MLKEMParameters
+import org.bouncycastle.crypto.params.MLKEMPublicKeyParameters
 import org.bouncycastle.math.ec.rfc7748.X25519
 import dafny.DafnySequence
 import dafny.Tuple2
@@ -45,8 +51,9 @@ import sh.tinfoil.ehbp.bytes
 
 // crypto: one native call each, bytes in, bytes out. A failure is an empty
 // result (or ok false for aeadOpen), which the core rejects by length.
-// X25519 (raw output; the core refuses an all-zero one) and HMAC are BouncyCastle's: the JDK's X25519 needs
-// Android 33 and its HMAC rejects the empty key HPKE extracts with; AES-GCM and randomness are the JDK's.
+// X25519 (raw output; the core refuses an all-zero one), ML-KEM-768, SHA3-256 and HMAC are BouncyCastle's: the
+// JDK's X25519 needs Android 33, it has no ML-KEM below 24, and its HMAC rejects the empty key HPKE extracts
+// with; AES-GCM and randomness are the JDK's.
 
 // One Cipher per mode and thread, re-initialised per call: Cipher.getInstance is
 // a provider lookup that costs more than sealing a frame until the JIT has warmed up.
@@ -66,6 +73,14 @@ private val random = SecureRandom()
 internal fun x25519(scalar: ByteArray, point: ByteArray): ByteArray {
     val out = ByteArray(32)
     return try { out.takeIf { scalar.size == 32 && point.size == 32 && X25519.calculateAgreement(scalar, 0, point, 0, out, 0) } } catch (e: Exception) { null } ?: ByteArray(0)
+}
+
+internal fun mlKem768Encaps(pk: ByteArray): Pair<ByteArray, ByteArray> {
+    return try { MLKEMGenerator(random).generateEncapsulated(MLKEMPublicKeyParameters(MLKEMParameters.ml_kem_768, pk)).let { it.secret to it.encapsulation } } catch (e: Exception) { ByteArray(0) to ByteArray(0) }
+}
+
+internal fun sha3(data: ByteArray): ByteArray {
+    return SHA3Digest(256).let { d -> d.update(data, 0, data.size); ByteArray(d.digestSize).also { d.doFinal(it, 0) } }
 }
 
 internal fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {
@@ -117,6 +132,8 @@ internal fun verifyRsaPssSha384(spki: ByteArray, msg: ByteArray, sig: ByteArray)
 /** The Native trait (shared/native.dfy): each method converts at the runtime boundary and calls one binding; the one object every core takes. */
 internal object Native : NativeTrait {
     override fun X25519(scalar: Bytes, point: Bytes): Bytes = DafnySequence.fromBytes(x25519(bytes(scalar), bytes(point)))
+    override fun MlKem768Encaps(pk: Bytes): Tuple2<Bytes, Bytes> = mlKem768Encaps(bytes(pk)).let { (ss, ct) -> Tuple2.create(DafnySequence.fromBytes(ss), DafnySequence.fromBytes(ct)) }
+    override fun Sha3(data: Bytes): Bytes = DafnySequence.fromBytes(sha3(bytes(data)))
     override fun HmacSha256(key: Bytes, data: Bytes): Bytes = DafnySequence.fromBytes(hmacSha256(bytes(key), bytes(data)))
     override fun AeadSeal(key: Bytes, nonce: Bytes, plaintext: Bytes): Bytes = DafnySequence.fromBytes(aeadSeal(bytes(key), bytes(nonce), bytes(plaintext)))
     override fun AeadOpen(key: Bytes, nonce: Bytes, ciphertext: Bytes): Tuple2<Boolean, Bytes> = aeadOpen(bytes(key), bytes(nonce), bytes(ciphertext)).let { (ok, plaintext) -> Tuple2.create(ok, DafnySequence.fromBytes(plaintext)) }

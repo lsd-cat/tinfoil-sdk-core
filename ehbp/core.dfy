@@ -19,13 +19,13 @@ module EHBP {
   import opened Kit.Bytes
   import opened Kit.Hex
 
-  /** A 32-byte X25519 public key (SPEC 3.2). */
-  type PublicKey = b: bytes | |b| == 32 witness seq(32, i => 0)
-
-  /** Checks a public key handed in from outside the core: 32 bytes, else INVALID_KEY_CONFIG (SPEC 3.2). */
-  function CheckPublicKey(b: bytes): Result<PublicKey, Fault>
+  /** Checks a public key handed in from outside the core (SPEC 3.2): 32 bytes (X25519), or 1216 bytes whose
+      ML-KEM-768 half passes the FIPS 203 check (MLKEM768-X25519); else INVALID_KEY_CONFIG. */
+  function CheckPublicKey(b: bytes): Result<bytes, Fault>
   {
-    if |b| == 32 then var key: PublicKey := b; Success(key) else Failure(Fault(InvalidKeyConfig, "public key must be 32 bytes"))
+    if |b| != Npk(KemOf(b)) then Failure(Fault(InvalidKeyConfig, "public key must be 32 or 1216 bytes"))
+    else if KemOf(b).XWing? && !MlKemKeyValid(b) then Failure(Fault(InvalidKeyConfig, "invalid ML-KEM-768 public key"))
+    else Success(b)
   }
 
   /** The error classes of SPEC 5.5, plus Transport for what SPEC 5.5 leaves to the native side: an I/O failure
@@ -89,20 +89,52 @@ module EHBP {
   // ---------------------------------------------------------------------------
   // Constants (SPEC 3.2, 4.1, 4.3, 4.4).
 
-  /** The KEM identifier of DHKEM(X25519, HKDF-SHA256), the only KEM accepted (SPEC 3.2). */
+  /** The two KEMs of SPEC 3.2: DHKEM(X25519, HKDF-SHA256) of RFC 9180 and MLKEM768-X25519, the X-Wing hybrid of
+      draft-connolly-cfrg-xwing-kem registered by draft-ietf-hpke-pq. */
+  datatype Kem = DhKemX25519 | XWing
+
+  /** The KEM identifier of DHKEM(X25519, HKDF-SHA256) (RFC 9180). */
   const KemX25519: uint16 := 0x0020
+
+  /** The KEM identifier of MLKEM768-X25519 (draft-ietf-hpke-pq). */
+  const KemMlKem768X25519: uint16 := 0x647a
+
+  /** The KEM identifier (SPEC 3.2). */
+  function KemId(k: Kem): uint16 { match k case DhKemX25519 => KemX25519 case XWing => KemMlKem768X25519 }
+
+  /** Npk, the public key length (SPEC 3.2): 32, or the 1184 bytes of an ML-KEM-768 encapsulation key then 32. */
+  function Npk(k: Kem): nat { match k case DhKemX25519 => 32 case XWing => MlKemKeyLength + 32 }
+
+  /** The X25519 encapsulated key length, 32 (SPEC 4.1); MLKEM768-X25519's is MlKemCtLength + 32. */
+  const RequestEncLength: nat := 32
+
+  /** Nenc, the encapsulated key length (SPEC 3.2, 4.1): 32, or the 1088 bytes of an ML-KEM-768 ciphertext then 32. */
+  function Nenc(k: Kem): nat { match k case DhKemX25519 => RequestEncLength case XWing => MlKemCtLength + 32 }
+
+  /** The KEM an identifier names; None for one the table does not list. */
+  function KemOfId(id: uint16): Option<Kem>
+  {
+    if id == KemId(DhKemX25519) then Some(DhKemX25519) else if id == KemId(XWing) then Some(XWing) else None
+  }
+
+  /** The KEM a public key belongs to, by its length: the two Npk differ, so 1216 bytes are MLKEM768-X25519 and
+      anything else X25519 (CheckPublicKey and MarshalConfig refuse a length that is neither). */
+  function KemOf(pk: bytes): Kem { if |pk| == Npk(XWing) then XWing else DhKemX25519 }
+
+  /** Holds for the Nenc of a supported KEM: the lengths an encapsulated key may have (SPEC 4.1, 6.1). */
+  predicate IsEncLength(n: nat) { n == Nenc(DhKemX25519) || n == Nenc(XWing) }
+
+  /** The ML-KEM-768 encapsulation key, the first 1184 bytes of an MLKEM768-X25519 public key; pk_X follows. */
+  const MlKemKeyLength: nat := 1184
+
+  /** The ML-KEM-768 ciphertext, the first 1088 bytes of an MLKEM768-X25519 encapsulated key; ct_X follows. */
+  const MlKemCtLength: nat := 1088
 
   /** The KDF identifier of HKDF-SHA256, the only KDF accepted (SPEC 3.2). */
   const KdfHkdfSha256: uint16 := 0x0001
 
   /** The AEAD identifier of AES-256-GCM, the only AEAD accepted (SPEC 3.2). */
   const AeadAes256Gcm: uint16 := 0x0002
-
-  /** The X25519 public key length, 32. */
-  const PublicKeyLength: nat := 32
-
-  /** The encapsulated key length, 32 (SPEC 4.1). */
-  const RequestEncLength: nat := 32
 
   /** The exported secret length Nk, 32 (SPEC 4.4.1). */
   const ExportLength: nat := 32
@@ -159,7 +191,7 @@ module EHBP {
   /** A 422 body larger than this (64 KiB) is not a key-config problem (SPEC 5.4.2). */
   const MaxProblemBytes: nat := 64 * 1024
 
-  /** The most a key config can take: 37 bytes plus a uint16 of suites (SPEC 3.1). */
+  /** The most of a discovery body a client reads, 64 KiB: room for every key config of SPEC 3.2 (SPEC 3.1). */
   const MaxKeyConfigBytes: nat := 37 + 65535
 
   /** Reads returning no bytes and no end before the source is reported rather than waited on. */
@@ -250,10 +282,41 @@ module EHBP {
   }
 
   // ---------------------------------------------------------------------------
-  // Key config (RFC 9458 application/ohttp-keys), SPEC 3.2.
+  // The ML-KEM-768 encapsulation key check of FIPS 203 section 7.2 (SPEC 3.2):
+  // the key is 768 twelve-bit coefficients, two per three bytes (ByteDecode_12),
+  // then a 32-byte seed; every coefficient must be below q. The check is here
+  // because two of the ports' libraries accept a key that fails it.
+
+  /** The ML-KEM modulus q (FIPS 203). */
+  const MlKemQ: nat := 3329
+
+  /** The coefficients of an ML-KEM-768 encapsulation key, 3 * 256. */
+  const MlKemCoeffs: nat := 768
+
+  /** Coefficient j of an ML-KEM-768 encapsulation key (FIPS 203 ByteDecode_12): bytes 3j/2 to 3j/2 + 2 hold
+      coefficients j and j + 1 as twelve bits each, little-endian. */
+  function MlKemCoeff(pk: bytes, j: nat): nat
+    requires j < MlKemCoeffs && |pk| >= 3 * MlKemCoeffs / 2
+  {
+    var i := 3 * (j / 2);
+    if j % 2 == 0 then pk[i] as nat + 256 * (pk[i + 1] as nat % 16) else pk[i + 1] as nat / 16 + 16 * pk[i + 2] as nat
+  }
+
+  /** Holds when every coefficient of the ML-KEM-768 encapsulation key at the front of pk is below q (FIPS 203
+      section 7.2), the check SPEC 3.2 requires of a client whose library does not perform it. */
+  predicate MlKemKeyValid(pk: bytes)
+    requires |pk| >= 3 * MlKemCoeffs / 2
+  {
+    forall j :: 0 <= j < MlKemCoeffs ==> MlKemCoeff(pk, j) < MlKemQ
+  }
+
+  // ---------------------------------------------------------------------------
+  // Key config (RFC 9458 application/ohttp-keys), SPEC 3.1, 3.2.
   //
-  // Layout: key_id(1) kem_id(2) public_key(32) suites_len(2) {kdf_id(2) aead_id(2)}*
-  // Bytes after the first config are ignored (SPEC 3.1).
+  // Layout, one config after another with no length prefix:
+  //   key_id(1) kem_id(2) public_key(Npk) suites_len(2) {kdf_id(2) aead_id(2)}*
+  // Parsing stops at the end of the body or at a KEM the table does not
+  // list (its Npk is unknown); the first MLKEM768-X25519 key is selected.
 
   /** Holds for a KDF identifier Go's crypto/hpke knows (0x0001 to 0x0003). */
   predicate KnownKdf(id: uint16) { id == 0x0001 || id == 0x0002 || id == 0x0003 }
@@ -261,19 +324,54 @@ module EHBP {
   /** Holds for an AEAD identifier Go's crypto/hpke knows (0x0001 to 0x0003). */
   predicate KnownAead(id: uint16) { id == 0x0001 || id == 0x0002 || id == 0x0003 }
 
-  /** The public key of the first key config in data (RFC 9458 application/ohttp-keys, SPEC 3.2): KEM X25519 and
-      exactly one suite, HKDF-SHA256 with AES-256-GCM; bytes after the first config are ignored (SPEC 3.1). A
-      truncated config is INVALID_KEY_CONFIG, any other suite UNSUPPORTED_SUITE. */
+  /** The public key a client selects from a discovery body (SPEC 3.2): the configs are parsed in sequence up to
+      the end or an unknown KEM; each must carry exactly one suite, HKDF-SHA256 with AES-256-GCM (else
+      UNSUPPORTED_SUITE), and a complete, valid key (else INVALID_KEY_CONFIG); the first MLKEM768-X25519 key is
+      the result, and a body with none is UNSUPPORTED_SUITE: an X25519 key is validated but never selected. */
   function ParseConfig(data: bytes): Result<bytes, Fault>
-    ensures ParseConfig(data).Success? ==> |ParseConfig(data).value| == PublicKeyLength
+    ensures ParseConfig(data).Success? ==> |ParseConfig(data).value| == Npk(XWing)
   {
-    if |data| < 3 then Failure(Fault(InvalidKeyConfig, "invalid config"))
-    else if U16(data, 1) != KemX25519 then Failure(Fault(UnsupportedSuite, "unsupported KEM"))
-    else if |data| < 3 + PublicKeyLength + 2 then Failure(Fault(InvalidKeyConfig, "invalid config"))
+    ParseConfigsFrom(data, 0, None)
+  }
+
+  /** Helper for ParseConfig: the configs from offset i, the first hybrid key parsed so far in found. */
+  function ParseConfigsFrom(data: bytes, i: nat, found: Option<bytes>): Result<bytes, Fault>
+    requires i <= |data| && (found.Some? ==> |found.value| == Npk(XWing))
+    ensures ParseConfigsFrom(data, i, found).Success? ==> |ParseConfigsFrom(data, i, found).value| == Npk(XWing)
+    decreases |data| - i
+  {
+    if |data| - i < 3 then Failure(Fault(InvalidKeyConfig, "invalid config"))
+    else match KemOfId(U16(data, i + 1)) {
+      case None => Selected(found)
+      case Some(kem) =>
+        match ParseOne(data, i, kem) {
+          case Failure(f) => Failure(f)
+          case Success((pk, next)) =>
+            var hybrid := if found.None? && kem.XWing? then Some(pk) else found;
+            if next == |data| then Selected(hybrid) else ParseConfigsFrom(data, next, hybrid)
+        }
+    }
+  }
+
+  /** The selected key, or UNSUPPORTED_SUITE when no parsed config carried an MLKEM768-X25519 key (SPEC 3.2). */
+  function Selected(found: Option<bytes>): Result<bytes, Fault>
+  {
+    match found case Some(pk) => Success(pk) case None => Failure(Fault(UnsupportedSuite, "no MLKEM768-X25519 key config"))
+  }
+
+  /** One config at offset i under kem (its kem_id already read): the public key and the offset after it. A
+      truncated config, or an MLKEM768-X25519 key that fails the ML-KEM check, is INVALID_KEY_CONFIG; a suites
+      list other than the one pair is UNSUPPORTED_SUITE. */
+  function ParseOne(data: bytes, i: nat, kem: Kem): (r: Result<(bytes, nat), Fault>)
+    requires i + 3 <= |data|
+    ensures r.Success? ==> |r.value.0| == Npk(kem) && i < r.value.1 <= |data|
+  {
+    var keyEnd := i + 3 + Npk(kem);
+    if |data| < keyEnd + 2 then Failure(Fault(InvalidKeyConfig, "invalid config"))
     else
-      var pk := data[3 .. 3 + PublicKeyLength];
-      var suitesLen := U16(data, 3 + PublicKeyLength) as nat;
-      var start := 3 + PublicKeyLength + 2;
+      var pk := data[i + 3 .. keyEnd];
+      var suitesLen := U16(data, keyEnd) as nat;
+      var start := keyEnd + 2;
       if |data| < start + suitesLen then Failure(Fault(InvalidKeyConfig, "invalid config"))
       else
         match ParseSuites(data[start .. start + suitesLen])
@@ -282,7 +380,8 @@ module EHBP {
           if |suites| == 0 then Failure(Fault(InvalidKeyConfig, "no cipher suites found in config"))
           else if |suites| != 1 then Failure(Fault(UnsupportedSuite, "expected exactly one cipher suite"))
           else if suites[0] != (KdfHkdfSha256, AeadAes256Gcm) then Failure(Fault(UnsupportedSuite, "unsupported cipher suite"))
-          else Success(pk)
+          else if kem.XWing? && !MlKemKeyValid(pk) then Failure(Fault(InvalidKeyConfig, "invalid ML-KEM-768 public key"))
+          else Success((pk, start + suitesLen))
   }
 
   /** The (kdf, aead) pairs of a suites list. An unknown identifier fails as soon as it is read, a
@@ -308,27 +407,47 @@ module EHBP {
       else ParseSuitesFrom(s, i + 4, acc + [(kdf, aead)])
   }
 
-  /** The key config advertising publicKey with the one supported suite (SPEC 3.2). */
+  /** The key config advertising publicKey under the KEM its length names, with the one supported suite (SPEC 3.2). */
   function MarshalConfig(publicKey: bytes): Result<bytes, Fault>
   {
-    if |publicKey| != PublicKeyLength then Failure(Fault(InvalidKeyConfig, "invalid public key"))
-    else Success([0] + BE16(KemX25519) + publicKey + BE16(4) + BE16(KdfHkdfSha256) + BE16(AeadAes256Gcm))
+    if |publicKey| != Npk(KemOf(publicKey)) then Failure(Fault(InvalidKeyConfig, "invalid public key"))
+    else Success([0] + BE16(KemId(KemOf(publicKey))) + publicKey + BE16(4) + BE16(KdfHkdfSha256) + BE16(AeadAes256Gcm))
   }
 
-  /** Parsing what MarshalConfig wrote gives the key back. */
-  lemma MarshalParseRoundTrip(pk: bytes)
-    requires |pk| == PublicKeyLength
-    ensures ParseConfig(MarshalConfig(pk).value) == Success(pk)
+  /** Parsing one config MarshalConfig wrote, wherever it sits in a body, yields its key and the offset after it,
+      unless its MLKEM768-X25519 key fails the ML-KEM check. */
+  lemma MarshalParseOne(pk: bytes, pre: bytes, post: bytes)
+    requires |pk| == Npk(KemOf(pk))
+    ensures var cfg := MarshalConfig(pk).value; var data := pre + cfg + post; var i := |pre|;
+      && U16(data, i + 1) == KemId(KemOf(pk)) && |data| - i >= 3
+      && (KemOf(pk).XWing? && !MlKemKeyValid(pk) ==> ParseOne(data, i, KemOf(pk)) == Failure(Fault(InvalidKeyConfig, "invalid ML-KEM-768 public key")))
+      && ((KemOf(pk).XWing? && MlKemKeyValid(pk)) || KemOf(pk).DhKemX25519? ==> ParseOne(data, i, KemOf(pk)) == Success((pk, i + |cfg|)))
   {
+    var kem := KemOf(pk);
     var cfg := MarshalConfig(pk).value;
-    assert cfg[3 .. 3 + PublicKeyLength] == pk;
-    var suites := cfg[37 .. 41];
+    var data := pre + cfg + post;
+    var i := |pre|;
+    var keyEnd := i + 3 + Npk(kem);
+    assert data[i + 3 .. keyEnd] == pk;
+    var suites := data[keyEnd + 2 .. keyEnd + 6];
     assert suites == [0, 1, 0, 2];
+    assert U16(data, keyEnd) == 4;
     assert U16(suites, 0) == KdfHkdfSha256 && U16(suites, 2) == AeadAes256Gcm;
     assert KnownKdf(KdfHkdfSha256) && KnownAead(AeadAes256Gcm);
     assert [] + [(KdfHkdfSha256, AeadAes256Gcm)] == [(KdfHkdfSha256, AeadAes256Gcm)];
     assert ParseSuitesFrom(suites, 0, []) == ParseSuitesFrom(suites, 4, [(KdfHkdfSha256, AeadAes256Gcm)]);
     assert ParseSuitesFrom(suites, 4, [(KdfHkdfSha256, AeadAes256Gcm)]) == Success([(KdfHkdfSha256, AeadAes256Gcm)]);
+  }
+
+  /** Parsing what MarshalConfig wrote for a valid MLKEM768-X25519 key gives the key back; for an X25519 key it is
+      UNSUPPORTED_SUITE, since that key is never selected (SPEC 3.2). */
+  lemma MarshalParseRoundTrip(pk: bytes)
+    requires |pk| == Npk(KemOf(pk)) && (KemOf(pk).XWing? ==> MlKemKeyValid(pk))
+    ensures KemOf(pk).XWing? ==> ParseConfig(MarshalConfig(pk).value) == Success(pk)
+    ensures KemOf(pk).DhKemX25519? ==> ParseConfig(MarshalConfig(pk).value) == Failure(Fault(UnsupportedSuite, "no MLKEM768-X25519 key config"))
+  {
+    MarshalParseOne(pk, [], []);
+    assert [] + MarshalConfig(pk).value + [] == MarshalConfig(pk).value;
   }
 
   // ---------------------------------------------------------------------------
@@ -338,8 +457,8 @@ module EHBP {
   /** The session recovery token (SPEC 6.1): the exported secret and the request's encapsulated key. */
   datatype Token = Token(exportedSecret: bytes, requestEnc: bytes)
 
-  /** Holds when both token fields are 32 bytes. */
-  predicate ValidToken(t: Token) { |t.exportedSecret| == ExportLength && |t.requestEnc| == RequestEncLength }
+  /** Holds when the secret is 32 bytes and the encapsulated key the Nenc of a supported KEM (SPEC 6.1). */
+  predicate ValidToken(t: Token) { |t.exportedSecret| == ExportLength && IsEncLength(|t.requestEnc|) }
 
   /** The token from the two hex fields of its JSON document (SPEC 6.1.1); a missing, non-hex or wrong-length
       field is INVALID_TOKEN. */
@@ -350,7 +469,7 @@ module EHBP {
     else
       match (DecodeHex(exportedSecretHex.value), DecodeHex(requestEncHex.value))
       case (Some(secret), Some(enc)) =>
-        if |secret| != ExportLength || |enc| != RequestEncLength then Failure(Fault(InvalidToken, "token field has wrong length"))
+        if |secret| != ExportLength || !IsEncLength(|enc|) then Failure(Fault(InvalidToken, "token field has wrong length"))
         else Success(Token(secret, enc))
       case _ => Failure(Fault(InvalidToken, "token field is not hex"))
   }

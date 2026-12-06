@@ -27,6 +27,9 @@ public enum HPKEConfig {
     /// KEM: X25519 HKDF SHA256
     public static let kem: UInt16 = {{ "0x%04x"|format(k.KemX25519|int) }}
 
+    /// KEM: MLKEM768-X25519 (X-Wing)
+    public static let kemMLKEM768X25519: UInt16 = {{ "0x%04x"|format(k.KemMlKem768X25519|int) }}
+
     /// KDF: HKDF SHA256
     public static let kdf: UInt16 = {{ "0x%04x"|format(k.KdfHkdfSha256|int) }}
 
@@ -54,7 +57,7 @@ public enum EHBPConstants {
     /// AES-GCM nonce length
     public static let aesGCMNonceLength = {{ k.NonceLength }}
 
-    /// X25519 encapsulated key length
+    /// X25519 encapsulated key length; MLKEM768-X25519's is 1120
     public static let requestEncLength = {{ k.RequestEncLength }}
 
     /// Label for deriving response key

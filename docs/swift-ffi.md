@@ -30,7 +30,7 @@ datatypes are generated Swift types (public, the shims' surface), and
 | `int32_t ehbp_self_check(callback, ctx, out, out_len)` | `SelfCheck` over the `Crypto` behind `callback` (`ctx` may be NULL: no other method is called): the encoded `seq<string>` of failed checks, empty on pass. |
 | `int32_t ehbp_call(op, in, len, out, out_len)` | One pure core function by op number (`OPS` in `conformance/tools/gen/ffi.py`), encoded arguments in, encoded result out. |
 | `void ehbp_free_buf(buf, len)` | Releases a buffer the core handed out. |
-| `int32_t ehbp_method(op, in, len, callback, ctx, out, out_len)` | One trait-taking method of the Sigstore or verifier core by op number (`METHODS` in `gen/ffi.py`: 0 `Sigstore.VerifyJson(bundle, root, policyJson, artifact)`, 1 `Verifier.VerifyJson(document, nonce, trustJson, policyJson, now)`, 2 `Verifier.RunStage(stage, document, nonce, trustJson, policyJson, now)`) over the native object behind `callback` (tags 14 to 20 of the table below; `ctx` may be NULL): the arguments encoded in order (the JSON objects of [surface.md](surface.md) section 3 as bytes), the encoded `Result<Verified, SigFault>`, `Result<Outcome, VerFault>` or `Result<string, VerFault>` out. |
+| `int32_t ehbp_method(op, in, len, callback, ctx, out, out_len)` | One trait-taking method of the Sigstore or verifier core by op number (`METHODS` in `gen/ffi.py`: 0 `Sigstore.VerifyJson(bundle, root, policyJson, artifact)`, 1 `Verifier.VerifyJson(document, nonce, trustJson, policyJson, now)`, 2 `Verifier.RunStage(stage, document, nonce, trustJson, policyJson, now)`) over the native object behind `callback` (tags 16 to 22 of the table below; `ctx` may be NULL): the arguments encoded in order (the JSON objects of [surface.md](surface.md) section 3 as bytes), the encoded `Result<Verified, SigFault>`, `Result<Outcome, VerFault>` or `Result<string, VerFault>` out. |
 | `int32_t ehbp_sigstore_load_root(in, len, callback, ctx, root, out, out_len)` | `Sigstore.LoadRoot` over the trusted root bytes: `*root` is the opaque `EhbpRoot` and `out` the byte `0`, or `*root` is NULL and `out` is `1` then the encoded `SigFault`. |
 | `void ehbp_sigstore_root_free(root)` | Releases a root. |
 | `int32_t ehbp_sigstore_verify_with_root(root, in, len, callback, ctx, out, out_len)` | `Sigstore.VerifyJsonWithRoot`: `in` is bytes bundle, bytes policyJson, `ArtifactInput`; `out` as op 0 of `ehbp_method`. |
@@ -57,7 +57,7 @@ Sigstore and verifier entry points run their core call on a thread with an
 Http and Session traits over it: every method encodes its arguments in
 trait declaration order with the coders below, calls back, and decodes the
 result; `ctx` is the Swift `Http` of the exchange, or NULL from the Sigstore
-and verifier entry points, whose methods (tags 14 to 20) carry no state. The result is written to `out` malloc'd by the
+and verifier entry points, whose methods (tags 16 to 22) carry no state. The result is written to `out` malloc'd by the
 callback and released by Rust with `free`; a method without a result returns
 an empty buffer. A status other than `0` fails the run (`-1`); a result the
 Rust reader cannot decode is a codec bug and fails it the same way. The Swift
@@ -66,26 +66,32 @@ side is `callback` in `Native/Http.swift`, a `switch` over `Method`, the same ta
 | Tag | Method | Arguments | Result |
 | --- | --- | --- | --- |
 | 0 | `X25519` | bytes scalar, bytes point | bytes |
-| 1 | `HmacSha256` | bytes key, bytes data | bytes |
-| 2 | `AeadSeal` | bytes key, bytes nonce, bytes plaintext | bytes |
-| 3 | `AeadOpen` | bytes key, bytes nonce, bytes ciphertext | bool ok, bytes plaintext |
-| 4 | `RandomBytes` | int length | bytes |
-| 5 | `Send` | string verb, string url, Headers, bool hasBody | – |
-| 6 | `ReadHead` | – | bool ok, int status, Headers, bool redirected |
-| 7 | `Write` | bytes data, BodyEnd | – |
-| 8 | `Read` | Stream | bool ok, bytes data, bool eof |
-| 9 | `Close` | Stream | – |
-| 10 | `EmitPlaintext` | bytes data | – |
-| 11 | `BeginSession` | – | uint64 generation |
-| 12 | `PublishToken` | uint64 generation, bytes exportedSecret, bytes requestEnc | – |
-| 13 | `ClearToken` | uint64 generation | – |
-| 14 | `Sha256` | bytes | bytes |
-| 15 | `Sha384` | bytes | bytes |
-| 16 | `VerifyEcdsa` | bytes spki, bytes digest, bytes sig | bool |
-| 17 | `VerifyEd25519` | bytes spki, bytes msg, bytes sig | bool |
-| 18 | `VerifyEcdsaSha256` | bytes spki, bytes msg, bytes sig | bool |
-| 19 | `VerifyEcdsaSha384` | bytes spki, bytes msg, bytes sig | bool |
-| 20 | `VerifyRsaPssSha384` | bytes spki, bytes msg, bytes sig | bool |
+| 1 | `MlKem768Encaps` | bytes pk | bytes ss, bytes ct |
+| 2 | `Sha3` | bytes data | bytes |
+| 3 | `HmacSha256` | bytes key, bytes data | bytes |
+| 4 | `AeadSeal` | bytes key, bytes nonce, bytes plaintext | bytes |
+| 5 | `AeadOpen` | bytes key, bytes nonce, bytes ciphertext | bool ok, bytes plaintext |
+| 6 | `RandomBytes` | int length | bytes |
+| 7 | `Send` | string verb, string url, Headers, bool hasBody | – |
+| 8 | `ReadHead` | – | bool ok, int status, Headers, bool redirected |
+| 9 | `Write` | bytes data, BodyEnd | – |
+| 10 | `Read` | Stream | bool ok, bytes data, bool eof |
+| 11 | `Close` | Stream | – |
+| 12 | `EmitPlaintext` | bytes data | – |
+| 13 | `BeginSession` | – | uint64 generation |
+| 14 | `PublishToken` | uint64 generation, bytes exportedSecret, bytes requestEnc | – |
+| 15 | `ClearToken` | uint64 generation | – |
+| 16 | `Sha256` | bytes | bytes |
+| 17 | `Sha384` | bytes | bytes |
+| 18 | `VerifyEcdsa` | bytes spki, bytes digest, bytes sig | bool |
+| 19 | `VerifyEd25519` | bytes spki, bytes msg, bytes sig | bool |
+| 20 | `VerifyEcdsaSha256` | bytes spki, bytes msg, bytes sig | bool |
+| 21 | `VerifyEcdsaSha384` | bytes spki, bytes msg, bytes sig | bool |
+| 22 | `VerifyRsaPssSha384` | bytes spki, bytes msg, bytes sig | bool |
+
+`MlKem768Encaps` and `Sha3` are the two primitives CryptoKit lacks below macOS and iOS 26; the Swift
+native object answers them through `ehbp_mlkem768_encaps` and `ehbp_sha3_256`, exported by the same
+Rust crate (the `ml-kem` and `sha3` crates), so the hybrid KEM works on every OS the package supports.
 
 The tags are the traits' methods in declaration order: EHBP's `Crypto`,
 `Http` and `Session` (`ehbp/events.dfy`), then the rest of the `Native`

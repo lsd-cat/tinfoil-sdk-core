@@ -22,6 +22,24 @@
     }
   },
   {
+    "id": "e2e-hybrid-kem-used",
+    "description": "The client MUST select MLKEM768-X25519 when the server advertises it after X25519 (SPEC 3.2): the oracle answers 400 to a 32-byte enc.",
+    "category": "e2e",
+    "operation": "request",
+    "server_scenario": "require_hybrid",
+    "request": {
+      "method": "POST",
+      "path": "/s/require_hybrid",
+      "body_hex": "68656c6c6f",
+      "headers": {}
+    },
+    "expect": {
+      "outcome": "ok",
+      "status": 200,
+      "body_hex": "68656c6c6f"
+    }
+  },
+  {
     "id": "e2e-echo-large",
     "description": "20 KB round trip; exercises multi-frame request encryption end to end.",
     "category": "e2e",
@@ -842,7 +860,7 @@
   },
   {
     "id": "e2e-request-meta-encrypted",
-    "description": "An encrypted request carries exactly one lowercase 64-hex key header and the caller's own headers.",
+    "description": "An encrypted request carries exactly one lowercase 2240-hex key header (the 1120-byte MLKEM768-X25519 enc, SPEC 3.2) and the caller's own headers.",
     "category": "e2e",
     "operation": "request",
     "server_scenario": "request_meta",
@@ -857,7 +875,7 @@
     "expect": {
       "outcome": "ok",
       "status": 200,
-      "body_hex": "656e633d313a36343a6c6f77657220782d63616c6c65723d7631"
+      "body_hex": "656e633d313a323234303a6c6f77657220782d63616c6c65723d7631"
     }
   },
   {

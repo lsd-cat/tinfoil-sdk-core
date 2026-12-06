@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,11 @@ import (
 
 func requireIdentitiesEqual(t *testing.T, expected, actual *Identity) {
 	t.Helper()
+	if expected.legacy != nil || actual.legacy != nil {
+		require.NotNil(t, expected.legacy)
+		require.NotNil(t, actual.legacy)
+		requireIdentitiesEqual(t, expected.legacy, actual.legacy)
+	}
 	assert.Equal(t, expected.pk.Bytes(), actual.pk.Bytes())
 	expectedSK, err := expected.sk.Bytes()
 	require.NoError(t, err)
@@ -51,6 +57,32 @@ func TestFromFile(t *testing.T) {
 	loaded, err := FromFile(identityFile)
 	require.NoError(t, err)
 	requireIdentitiesEqual(t, created, loaded)
+}
+
+// The config advertises the X25519 key first and the hybrid key second (SPEC 7.3); the core's key pairs
+// are the X25519 scalar and the expanded X-Wing seed (draft-connolly-cfrg-xwing-kem section 5.2).
+func TestDualKeyIdentity(t *testing.T) {
+	id, err := NewIdentity()
+	require.NoError(t, err)
+	assert.Equal(t, uint16(0x647a), id.kem.ID())
+	assert.Len(t, id.MarshalPublicKey(), 1216)
+	cfg, err := id.MarshalConfig()
+	require.NoError(t, err)
+	assert.Len(t, cfg, 41+1225)
+	assert.Equal(t, []byte{0, 0x00, 0x20}, cfg[:3])
+	assert.Equal(t, append([]byte{0, 0x64, 0x7a}, id.MarshalPublicKey()...), cfg[41:41+1219])
+	keys, err := id.KeyPairs()
+	require.NoError(t, err)
+	require.Len(t, keys, 2)
+	assert.Len(t, keys[0].Private, 32)
+	assert.Len(t, keys[1].Private, 96)
+	assert.Equal(t, id.MarshalPublicKey(), keys[1].Public)
+	// An identity file without a legacy key still loads, with one key pair.
+	single, err := Import([]byte(`{"PublicKey":"` + base64.StdEncoding.EncodeToString(id.legacy.pk.Bytes()) + `","SecretKey":"` + base64.StdEncoding.EncodeToString(keys[0].Private) + `","KEM":32,"KDF":1,"AEAD":2}`))
+	require.NoError(t, err)
+	keys, err = single.KeyPairs()
+	require.NoError(t, err)
+	assert.Len(t, keys, 1)
 }
 
 func TestConfigHandler(t *testing.T) {

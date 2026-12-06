@@ -5,6 +5,8 @@
 //
 // | method              | used by  | library                                                                 |
 // | x25519              | EHBP     | CryptoKit Curve25519.KeyAgreement                                       |
+// | mlKem768Encaps      | EHBP     | the Rust ml-kem crate behind ehbp_mlkem768_encaps (CryptoKit's needs OS 26) |
+// | sha3                | EHBP     | the Rust sha3 crate behind ehbp_sha3_256 (CryptoKit has no SHA3)        |
 // | hmacSha256          | EHBP     | CryptoKit HMAC<SHA256>                                                  |
 // | aeadSeal            | EHBP     | CryptoKit AES.GCM                                                       |
 // | aeadOpen            | EHBP     | CryptoKit AES.GCM                                                       |
@@ -24,13 +26,25 @@ import Security
 
 // crypto: one native call each, bytes in, bytes out. A failure is an empty
 // result (or ok false for aeadOpen), which the core rejects by length.
-// CryptoKit: Curve25519.KeyAgreement (its raw output; the core refuses an all-zero one), HMAC<SHA256>, AES.GCM, SystemRandomNumberGenerator.
+// CryptoKit: Curve25519.KeyAgreement (its raw output; the core refuses an all-zero one), HMAC<SHA256>, AES.GCM,
+// SystemRandomNumberGenerator. ML-KEM-768 and SHA3-256 come from the Rust crate the core is linked with, so the
+// hybrid KEM works on every OS the package supports.
 
 func x25519(_ scalar: Data, _ point: Data) -> Data {
     guard let sk = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: scalar),
           let pk = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: point),
           let shared = try? sk.sharedSecretFromKeyAgreement(with: pk) else { return Data() }
     return shared.withUnsafeBytes { Data($0) }
+}
+
+func mlKem768Encaps(_ pk: Data) -> (Data, Data) {
+    let r = pk.withUnsafeBytes { bytes in Core.buffer { ehbp_mlkem768_encaps(bytes.baseAddress, bytes.count, $0, $1) } }
+    guard r.count == 32 + 1088 else { return (Data(), Data()) }
+    return (r.prefix(32), r.suffix(1088))
+}
+
+func sha3(_ data: Data) -> Data {
+    data.withUnsafeBytes { bytes in Core.buffer { ehbp_sha3_256(bytes.baseAddress, bytes.count, $0, $1) } }
 }
 
 func hmacSha256(_ key: Data, _ data: Data) -> Data {

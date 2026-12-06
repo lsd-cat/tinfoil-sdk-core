@@ -30,7 +30,7 @@ type TestPrivateKey = <X25519HkdfSha256 as hpke::kem::Kem>::PrivateKey;
 async fn client_at(addr: impl std::fmt::Display, public_key: [u8; 32]) -> Client {
     Client::new(
         format!("http://{addr}/"),
-        KeySource::PublicKey(public_key),
+        KeySource::PublicKey(public_key.to_vec()),
         Some(reqwest::Client::new()),
     )
     .await

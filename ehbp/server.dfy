@@ -23,6 +23,8 @@ module EHBPServer {
     | RequestStart(headers: Headers, hasBody: bool)
     | RandomResult(data: bytes)
     | X25519Result(point: bytes)
+    | MlKemDecapsResult(ss: bytes)
+    | Sha3Result(digest: bytes)
     | HmacResult(mac: bytes)
     | AeadSealResult(ciphertext: bytes)
     | AeadOpenResult(ok: bool, plaintext: bytes)
@@ -35,13 +37,16 @@ module EHBPServer {
     | HandlerChunk(data: bytes)
     | HandlerDone
 
-  /** What the middleware performs: the five crypto primitives, PassRequest (the client's Passthrough names a
+  /** What the middleware performs: the crypto primitives (the client's seven less the encapsulation, plus the
+      ML-KEM-768 decapsulation), PassRequest (the client's Passthrough names a
       response handed to the caller as is; this hands the plaintext request on to the next handler), a plaintext
       Respond, Read, EmitPlaintext, Close, Dispatch the handler, StartResponse, Write a frame, or Fail the
       handler's next read. */
   datatype SAction =
     | RandomBytes(length: nat)
     | X25519(scalar: bytes, point: bytes)
+    | MlKem768Decaps(sk: bytes, ct: bytes)
+    | Sha3(data: bytes)
     | HmacSha256(key: bytes, data: bytes)
     | AeadSeal(key: bytes, nonce: bytes, plaintext: bytes)
     | AeadOpen(key: bytes, nonce: bytes, ciphertext: bytes)
@@ -69,6 +74,7 @@ module EHBPServer {
     match e
     case RandomResult(d) => EV.RandomResult(d)
     case X25519Result(p) => EV.X25519Result(p)
+    case Sha3Result(d) => EV.Sha3Result(d)
     case HmacResult(m) => EV.HmacResult(m)
     case AeadSealResult(c) => EV.AeadSealResult(c)
     case AeadOpenResult(ok, p) => EV.AeadOpenResult(ok, p)
@@ -81,6 +87,7 @@ module EHBPServer {
     match a
     case RandomBytes(n) => RandomBytes(n)
     case X25519(s, p) => X25519(s, p)
+    case Sha3(d) => Sha3(d)
     case HmacSha256(k, d) => HmacSha256(k, d)
     case AeadSeal(k, n, p) => AeadSeal(k, n, p)
     case AeadOpen(k, n, c) => AeadOpen(k, n, c)
@@ -111,11 +118,13 @@ module EHBPServer {
       whether a frame was sent, and the outstanding seal. */
   datatype Resp = Resp(keys: EV.Ctx, nonce: bytes, started: bool, status: int, framed: bool, seal: Sealing)
 
-  /** Where a request is: Idle; Decap, the HPKE recipient setup; Peek, reading until the first plaintext byte
+  /** Where a request is: Idle; DecapHybrid, the native ML-KEM-768 decapsulation under the MLKEM768-X25519 key
+      (skX its X25519 half); Decap, the HPKE recipient setup; Peek, reading until the first plaintext byte
       (SPEC 5.2); Exporting the response secret; AwaitNonce, the random response nonce; Deriving the response
       keys (RespKdf); Running the handler on two lanes; Ended. */
   datatype Phase =
     | Idle
+    | DecapHybrid(skX: bytes, pk: bytes)
     | Decap(hpke: EV.Hpke)
     | Peek(req: Req)
     | Exporting(job: Job, req: Req)
@@ -124,15 +133,27 @@ module EHBPServer {
     | Running(req: Req, resp: Resp)
     | Ended
 
-  /** The server machine's state: the phase, the server key pair, this request's encapsulated key, the recipient
-      context, the frame decoder, and whether a plaintext byte has authenticated. */
-  datatype SState = SState(phase: Phase, sk: bytes, pk: bytes, enc: bytes, ctx: EV.Ctx, dec: EV.Dec, payload: bool)
+  /** A server key pair: the private key (the X25519 scalar, or the 64-byte ML-KEM-768 seed then the X25519
+      scalar) and the public key of the KEM its length names (SPEC 3.2). */
+  datatype KeyPair = KeyPair(sk: bytes, pk: bytes)
 
-  /** The state of a new request under the server key pair. */
-  function ServerInitial(sk: bytes, pk: bytes): (s: SState)
+  /** The key pair whose KEM has the encapsulated key's Nenc, if any (SPEC 5.2): the two Nenc differ, so the
+      length selects the key. */
+  function KeyFor(keys: seq<KeyPair>, enc: bytes): (r: Option<KeyPair>)
+    ensures r.Some? ==> |enc| == Nenc(KemOf(r.value.pk)) && r.value in keys
+  {
+    if |keys| == 0 then None else if Nenc(KemOf(keys[0].pk)) == |enc| then Some(keys[0]) else KeyFor(keys[1..], enc)
+  }
+
+  /** The server machine's state: the phase, the server key pairs (one per advertised KEM), this request's
+      encapsulated key, the recipient context, the frame decoder, and whether a plaintext byte has authenticated. */
+  datatype SState = SState(phase: Phase, keys: seq<KeyPair>, enc: bytes, ctx: EV.Ctx, dec: EV.Dec, payload: bool)
+
+  /** The state of a new request under the server key pairs. */
+  function ServerInitial(keys: seq<KeyPair>): (s: SState)
     ensures Inv(s)
   {
-    SState(Idle, sk, pk, [], EV.NoCtx, EV.Dec([], 0, false, false), false)
+    SState(Idle, keys, [], EV.NoCtx, EV.Dec([], 0, false, false), false)
   }
 
   /** Holds when keys are derived and the handler runs only once a plaintext byte authenticated (SPEC 5.2, 7.4). */
@@ -182,6 +203,14 @@ module EHBPServer {
     method Fail(code: Code, message: string)
   }
 
+  /** The server's crypto: the client's seven primitives and the ML-KEM-768 decapsulation (Go only). */
+  @AssumeCrossModuleTermination
+  trait ServerCrypto extends EV.Crypto {
+    /** ML-KEM-768 decapsulation (FIPS 203) of the 1088-byte ciphertext under the 64-byte seed sk: the 32-byte
+        shared secret. */
+    method MlKem768Decaps(sk: bytes, ct: bytes) returns (ss: bytes)
+  }
+
   /** Which object performs a server action. */
   datatype SKind = SKCrypto | SKHttp
 
@@ -191,6 +220,8 @@ module EHBPServer {
     match a
     case RandomBytes(_) => SKCrypto
     case X25519(_, _) => SKCrypto
+    case MlKem768Decaps(_, _) => SKCrypto
+    case Sha3(_) => SKCrypto
     case HmacSha256(_, _) => SKCrypto
     case AeadSeal(_, _, _) => SKCrypto
     case AeadOpen(_, _, _) => SKCrypto
@@ -206,7 +237,7 @@ module EHBPServer {
   }
 
   /** Performs a crypto action on c and returns its result event. */
-  method SPerformCrypto(c: EV.Crypto, a: SAction) returns (r: Option<SEvent>)
+  method SPerformCrypto(c: ServerCrypto, a: SAction) returns (r: Option<SEvent>)
     requires SKindOf(a) == SKCrypto
   {
     match a
@@ -216,6 +247,12 @@ module EHBPServer {
     case X25519(scalar, point) =>
       var shared := c.X25519(scalar, point);
       return Some(X25519Result(shared));
+    case MlKem768Decaps(sk, ct) =>
+      var ss := c.MlKem768Decaps(sk, ct);
+      return Some(MlKemDecapsResult(ss));
+    case Sha3(data) =>
+      var digest := c.Sha3(data);
+      return Some(Sha3Result(digest));
     case HmacSha256(key, data) =>
       var mac := c.HmacSha256(key, data);
       return Some(HmacResult(mac));
@@ -262,7 +299,7 @@ module EHBPServer {
   }
 
   /** The whole dispatch for the Go middleware. */
-  method SPerform(c: EV.Crypto, h: SHttp, a: SAction) returns (r: Option<SEvent>)
+  method SPerform(c: ServerCrypto, h: SHttp, a: SAction) returns (r: Option<SEvent>)
   {
     match SKindOf(a)
     case SKCrypto => r := SPerformCrypto(c, a);
@@ -437,6 +474,13 @@ module EHBPServer {
   {
     match s.phase {
       case Idle => if e.RequestStart? then StepStart(s, e) else Answer(s, 500, Transport, "unexpected event", DecryptText)
+      case DecapHybrid(skX, pk) =>
+        if !e.MlKemDecapsResult? then Answer(s, 500, Transport, "unexpected event", DecryptText)
+        // A failed decapsulation recovers like a stale client key: 422 (SPEC 5.4.2).
+        else if |e.ss| != 32 || |s.enc| != Nenc(XWing) then Answer(s, 422, HpkeSetupFailed, "ML-KEM-768 decapsulation failed", DecryptText)
+        else
+          var (h, a) := EV.RecipientHybrid(e.ss, skX, pk, s.enc, Ascii(HpkeRequestInfo));
+          (s.(phase := Decap(h)), [ToAction(a)])
       case Decap(h) =>
         match EV.HpkeStep(h, ToEvent(e)) {
           // A failed decapsulation recovers like a stale client key: 422 (SPEC 5.4.2).
@@ -481,8 +525,9 @@ module EHBPServer {
     }
   }
 
-  /** The request head (SPEC 4.1, 5.2): the encapsulated key must be single-valued, strict hex of the KEM's
-      length, with a body; an absent key passes the request through. */
+  /** The request head (SPEC 4.1, 5.2): the encapsulated key must be single-valued, strict hex of an advertised
+      KEM's Nenc, with a body; an absent key passes the request through. The length selects the key pair; under
+      MLKEM768-X25519 the native ML-KEM-768 decapsulation of ct_M comes first. */
   function StepStart(s: SState, e: SEvent): (r: (SState, seq<SAction>))
     requires e.RequestStart?
     ensures Contract(s, e, r)
@@ -494,11 +539,17 @@ module EHBPServer {
     else match DecodeHex(keys[0]) {
       case None => Refuse(s, InvalidEncapsulatedKey, "invalid encapsulated key")
       case Some(enc) =>
-        if |enc| != RequestEncLength then Refuse(s, InvalidEncapsulatedKey, "encapsulated key has the wrong length")
-        else if !e.hasBody then Refuse(s, FramingTruncated, "encrypted request has no frame")
-        else
-          var (h, a) := EV.RecipientStart(s.sk, s.pk, enc, Ascii(HpkeRequestInfo));
-          (s.(phase := Decap(h), enc := enc), [ToAction(a)])
+        match KeyFor(s.keys, enc) {
+          case None => Refuse(s, InvalidEncapsulatedKey, "encapsulated key has the wrong length")
+          case Some(KeyPair(sk, pk)) =>
+            if !e.hasBody then Refuse(s, FramingTruncated, "encrypted request has no frame")
+            else if KemOf(pk).XWing? then
+              if |sk| != 64 + 32 then Answer(s, 500, HpkeSetupFailed, "server private key has the wrong length", DecryptText)
+              else (s.(phase := DecapHybrid(sk[64..], pk), enc := enc), [MlKem768Decaps(sk[..64], enc[..MlKemCtLength])])
+            else
+              var (h, a) := EV.RecipientStart(sk, pk, enc, Ascii(HpkeRequestInfo));
+              (s.(phase := Decap(h), enc := enc), [ToAction(a)])
+        }
     }
   }
 
@@ -626,7 +677,7 @@ module EHBPServer {
     && Inv(s)
     && (ReqOf(s).Some? && ReqOf(s).value.Opening? ==> var fr := ReqOf(s).value.frames; |fr| > 0 && EV.FramesEndAt(fr, s.dec.next) && (s.payload ==> fr[0].seqNo >= 1))
     && (s.payload ==> s.dec.next >= 1)
-    && (s.phase.Idle? || s.phase.Decap? ==> !s.payload)
+    && (s.phase.Idle? || s.phase.DecapHybrid? || s.phase.Decap? ==> !s.payload)
     // a 422 names a failure before any plaintext (SPEC 5.4.2)
     && (ReqOf(s).Some? && ReqOf(s).value.ReqFailed? && ReqOf(s).value.status == 422 ==> !s.payload)
     && (s.phase.Exporting? ==> Continues(s.phase.job, EV.ExportJob(s.ctx, Ascii(ExportLabel), ExportLength)))
@@ -635,8 +686,8 @@ module EHBPServer {
   }
 
   /** SInv holds of ServerInitial. */
-  lemma ServerInitialInv(sk: bytes, pk: bytes)
-    ensures SInv(ServerInitial(sk, pk))
+  lemma ServerInitialInv(keys: seq<KeyPair>)
+    ensures SInv(ServerInitial(keys))
   {}
 
   /** LaneStep keeps the lane facts of SInv and never moves the decoder back. */
@@ -679,9 +730,9 @@ module EHBPServer {
     ensures SInv(ServerStep(s, e).0)
   { if ForRequest(e) && !e.HandlerRead? { LaneStepInv(s, s.phase.req, e); } }
 
-  /** Proof helper for ServerStepInv: SInv in Idle, Decap and Ended. */
+  /** Proof helper for ServerStepInv: SInv in Idle, DecapHybrid, Decap and Ended. */
   lemma SInvElsewhere(s: SState, e: SEvent)
-    requires SInv(s) && (s.phase.Idle? || s.phase.Decap? || s.phase.Ended?)
+    requires SInv(s) && (s.phase.Idle? || s.phase.DecapHybrid? || s.phase.Decap? || s.phase.Ended?)
     ensures SInv(ServerStep(s, e).0)
   {}
 
@@ -853,7 +904,7 @@ module EHBPServer {
   // ---- Result validation on the server.
 
   /** Holds for a native crypto result event. */
-  ghost predicate IsResult(e: SEvent) { e.RandomResult? || e.X25519Result? || e.HmacResult? || e.AeadSealResult? || e.AeadOpenResult? }
+  ghost predicate IsResult(e: SEvent) { e.RandomResult? || e.X25519Result? || e.MlKemDecapsResult? || e.Sha3Result? || e.HmacResult? || e.AeadSealResult? || e.AeadOpenResult? }
 
   /** The plaintext length of the outstanding seal. */
   ghost function SealLen(seal: Sealing): nat
@@ -865,13 +916,15 @@ module EHBPServer {
   }
 
   /** Holds for a native result of the shape the server may use: a 32-byte nonce, 32 X25519 bytes that are not
-      all zero, a 32-byte MAC, a ciphertext of the outstanding plaintext plus the tag, a successful open of the
-      outstanding ciphertext minus the tag. */
+      all zero, a 32-byte ML-KEM secret, a 32-byte digest, a 32-byte MAC, a ciphertext of the outstanding
+      plaintext plus the tag, a successful open of the outstanding ciphertext minus the tag. */
   ghost predicate WellFormed(s: SState, e: SEvent)
   {
     match e
     case RandomResult(data) => |data| == ResponseNonceLength
     case X25519Result(point) => |point| == 32 && !EV.AllZero(point)
+    case MlKemDecapsResult(ss) => |ss| == 32
+    case Sha3Result(digest) => |digest| == 32
     case HmacResult(mac) => |mac| == HashLength
     case AeadSealResult(ct) => s.phase.Running? && s.phase.resp.seal.Sealing? && |ct| == SealLen(s.phase.resp.seal) + AeadTagLength
     case AeadOpenResult(ok, pt) => ok && ReqOf(s).Some? && ReqOf(s).value.Opening? && |ReqOf(s).value.frames| > 0 && |pt| + AeadTagLength == |ReqOf(s).value.frames[0].ciphertext|
@@ -882,7 +935,7 @@ module EHBPServer {
       derives the response keys so the handler's next read can fail, SPEC 5.2). */
   ghost predicate NoCrypto(acts: seq<SAction>)
   {
-    forall k :: 0 <= k < |acts| ==> !(acts[k].AeadSeal? || acts[k].AeadOpen? || acts[k].X25519? || acts[k].RandomBytes?)
+    forall k :: 0 <= k < |acts| ==> !(acts[k].AeadSeal? || acts[k].AeadOpen? || acts[k].X25519? || acts[k].MlKem768Decaps? || acts[k].Sha3? || acts[k].RandomBytes?)
   }
 
   /** The response context, once Running. */
@@ -902,13 +955,16 @@ module EHBPServer {
   // ---- Key binding on the server.
 
   /** The recipient context is created once, at sequence number 0, by decapsulating this request's enc, which
-      is itself set once, from the request head. */
+      is itself set once, from the request head, under the key pair its length selects (SPEC 5.2). */
   ghost predicate CtxSetOnce(s: SState, e: SEvent)
     requires Inv(s)
   {
     var r := ServerStep(s, e);
     && (r.0.ctx != s.ctx ==> s.phase.Decap? && r.0.phase.Peek? && EV.HpkeStep(s.phase.hpke, ToEvent(e)).HReady? && r.0.ctx == EV.HpkeStep(s.phase.hpke, ToEvent(e)).ctx && r.0.ctx.seqNo == 0)
-    && (r.0.enc != s.enc ==> s.phase.Idle? && r.0.phase.Decap? && |r.0.enc| == RequestEncLength && r.0.phase.hpke == EV.HDh(r.0.enc, s.pk, Ascii(HpkeRequestInfo)))
+    && (r.0.enc != s.enc ==> s.phase.Idle? && KeyFor(s.keys, r.0.enc).Some? && var key := KeyFor(s.keys, r.0.enc).value;
+          && |r.0.enc| == Nenc(KemOf(key.pk))
+          && (KemOf(key.pk).DhKemX25519? ==> r.0.phase == Decap(EV.HDh(r.0.enc, key.pk, Ascii(HpkeRequestInfo))))
+          && (KemOf(key.pk).XWing? ==> r.0.phase == DecapHybrid(key.sk[64..], key.pk) && |key.sk| == 96))
   }
 
   /** The response context is created once, from the last expansion of the derivation over this request's enc
@@ -919,7 +975,7 @@ module EHBPServer {
     var r := ServerStep(s, e);
     && (RespKeys(r.0).Some? && RespKeys(r.0) != RespKeys(s) ==>
           || (&& s.phase.Deriving? && s.phase.keys.stage == 2 && e.HmacResult? && JobStep(s.phase.keys.job, e.mac).Output?
-              && RespKeys(r.0) == Some(EV.Ctx(s.phase.keys.key, JobStep(s.phase.keys.job, e.mac).data, [], 0))
+              && RespKeys(r.0) == Some(EV.Ctx(s.phase.keys.key, JobStep(s.phase.keys.job, e.mac).data, [], 0, DhKemX25519))
               && r.0.phase.Running? && r.0.phase.resp.nonce == s.phase.nonce && DerivingInv(s))
           || (s.phase.Running? && s.phase.resp.keys.seqNo < EV.MaxSeq && RespKeys(r.0) == Some(EV.Bump(s.phase.resp.keys))))
     && (s.phase.Running? && r.0.phase.Running? ==> r.0.phase.resp.nonce == s.phase.resp.nonce && r.0.phase.resp.keys.key == s.phase.resp.keys.key && r.0.phase.resp.keys.baseNonce == s.phase.resp.keys.baseNonce)
@@ -938,11 +994,23 @@ module EHBPServer {
     requires Inv(s)
   { CtxSetOnce(s, e) && RespCtxOnce(s, e) && HeadCarriesNonce(s, e) }
 
-  /** Proof helper for StepKeyFacts: KeyFacts in Idle and Decap (enc and the recipient context are set). */
-  lemma KeyFactsStart(s: SState, e: SEvent)
-    requires SInv(s) && (s.phase.Idle? || s.phase.Decap?)
+  /** Proof helper for StepKeyFacts: KeyFacts in Idle, DecapHybrid and Decap (enc and the recipient context are set). */
+  lemma {:isolate_assertions} KeyFactsStart(s: SState, e: SEvent)
+    requires SInv(s) && (s.phase.Idle? || s.phase.DecapHybrid? || s.phase.Decap?)
     ensures KeyFacts(s, e)
-  {}
+  {
+    if s.phase.Idle? && e.RequestStart? {
+      var keys := HeaderValues(e.headers, EncapsulatedKeyHeader);
+      if |keys| == 1 && keys[0] != "" && DecodeHex(keys[0]).Some? && KeyFor(s.keys, DecodeHex(keys[0]).value).Some? {
+        var enc := DecodeHex(keys[0]).value;
+        var key := KeyFor(s.keys, enc).value;
+        assert ServerStep(s, e) == StepStart(s, e);
+        if e.hasBody && KemOf(key.pk).XWing? && |key.sk| == 96 {
+          assert StepStart(s, e) == (s.(phase := DecapHybrid(key.sk[64..], key.pk), enc := enc), [MlKem768Decaps(key.sk[..64], enc[..MlKemCtLength])]);
+        }
+      }
+    }
+  }
 
   /** Proof helper for StepKeyFacts: KeyFacts while the response keys are derived (the response context is
       created). */
@@ -970,6 +1038,7 @@ module EHBPServer {
   {
     match s.phase {
       case Idle => KeyFactsStart(s, e);
+      case DecapHybrid(_, _) => KeyFactsStart(s, e);
       case Decap(_) => KeyFactsStart(s, e);
       case Running(_, _) => KeyFactsRunning(s, e);
       case Peek(_) => KeyFactsElsewhere(s, e);

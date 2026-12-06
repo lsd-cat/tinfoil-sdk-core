@@ -3,11 +3,11 @@
 // derivation through `core`, so the tests see what a real server would send.
 import assert from 'node:assert';
 import { CipherSuite, KDF_HKDF_SHA256, AEAD_AES_256_GCM, type Key } from 'hpke';
-import { KEM_DHKEM_X25519_HKDF_SHA256 } from '@panva/hpke-noble';
+import { KEM_MLKEM768_X25519 } from '@panva/hpke-noble';
 import { PROTOCOL, core } from '../index.js';
 import { core as pure } from '../bundle.js';
 
-const suite = new CipherSuite(KEM_DHKEM_X25519_HKDF_SHA256, KDF_HKDF_SHA256, AEAD_AES_256_GCM);
+const suite = new CipherSuite(KEM_MLKEM768_X25519, KDF_HKDF_SHA256, AEAD_AES_256_GCM);
 const ascii = (s: string) => new TextEncoder().encode(s);
 const INFO = ascii(pure.HpkeRequestInfo.toVerbatimString(false));
 const EXPORT_LABEL = ascii(pure.ExportLabel.toVerbatimString(false));

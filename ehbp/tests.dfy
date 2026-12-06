@@ -16,13 +16,25 @@ module EHBPTests {
   import Std.Collections.Seq
   import KT = KitTests
 
+  predicate Fails(r: Result<bytes, Fault>, code: Code) { r.Failure? && r.error.code == code }
+
   method {:test} ConfigRoundTrip() {
     var pk: bytes := seq(32, i => 7);
+    var pkH: bytes := XWingPkM + XWingPkX;
     var cfg := MarshalConfig(pk);
-    expect cfg.Success? && ParseConfig(cfg.value) == Success(pk);
-    expect ParseConfig(cfg.value[..10]).Failure? && ParseConfig(cfg.value[..10]).error.code == InvalidKeyConfig;
-    expect ParseConfig(cfg.value + cfg.value) == Success(pk);
-    expect ParseConfig([0, 0, 0x10] + cfg.value[3..]).error.code == UnsupportedSuite;
+    var cfgH := MarshalConfig(pkH);
+    expect cfg.Success? && cfgH.Success? && |cfgH.value| == 1225;
+    // An X25519 config alone is never selected; the hybrid is, in either order; parsing stops at an unknown KEM.
+    expect Fails(ParseConfig(cfg.value), UnsupportedSuite);
+    expect ParseConfig(cfgH.value) == Success(pkH) && ParseConfig(cfg.value + cfgH.value) == Success(pkH) && ParseConfig(cfgH.value + cfg.value) == Success(pkH);
+    expect ParseConfig(cfgH.value + [0, 0, 0x10] + cfg.value[3..]) == Success(pkH);
+    expect Fails(ParseConfig([0, 0, 0x10] + cfg.value[3..] + cfgH.value), UnsupportedSuite);
+    expect Fails(ParseConfig(cfg.value[..10]), InvalidKeyConfig) && Fails(ParseConfig(cfgH.value[..1000]), InvalidKeyConfig);
+    // A broken config anywhere rejects the whole body; a hybrid key that fails the ML-KEM check too.
+    expect Fails(ParseConfig(cfg.value + cfgH.value[..1223] + [0, 3]), UnsupportedSuite);
+    expect Fails(ParseConfig(MarshalConfig(seq(1216, i => 0xff)).value), InvalidKeyConfig);
+    expect CheckPublicKey(pk) == Success(pk) && CheckPublicKey(pkH) == Success(pkH);
+    expect Fails(CheckPublicKey(seq(1216, i => 0xff)), InvalidKeyConfig) && Fails(CheckPublicKey(seq(64, i => 1)), InvalidKeyConfig);
     expect ComputeNonce(seq(12, i => 0), 0x0102) == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2];
   }
 
@@ -191,9 +203,12 @@ module EHBPTests {
     expect EncodeHex(okm) == "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865";
     // The judge accepts the reference answers and names a wrong one.
     var results := [HmacResult(HmacTag), X25519Result(AlicePk), X25519Result(AliceBobShared), AeadSealResult(GcmCt),
-      AeadOpenResult(true, A("ehbp")), AeadOpenResult(false, []), AeadOpenResult(false, []), RandomResult(Seq.Repeat(1, 32)), RandomResult(Seq.Repeat(2, 32))];
+      AeadOpenResult(true, A("ehbp")), AeadOpenResult(false, []), AeadOpenResult(false, []), RandomResult(Seq.Repeat(1, 32)), RandomResult(Seq.Repeat(2, 32)),
+      Sha3Result(XWingSs), MlKemEncapsResult(Seq.Repeat(1, 32), Seq.Repeat(2, MlKemCtLength))];
     expect SelfCheckJudge(results) == [];
     expect SelfCheckJudge(results[8 := results[7]]) == ["RandomBytes: repeated output"];
+    expect SelfCheckJudge(results[9 := Sha3Result(XWingSsM)]) == ["Sha3: X-Wing combiner vector"];
+    expect SelfCheckJudge(results[10 := MlKemEncapsResult([], [])]) == ["MlKem768Encaps: lengths"];
   }
 
   // Drives a job with the reference HMAC until it outputs.
@@ -216,6 +231,12 @@ module EHBPTests {
   // as plaintext plus a 16-byte tag, since AES-GCM is native only.
   method RunHpke(start: (Hpke, Action), scalar: bytes) returns (ctx: Ctx, enc: bytes, shared: bytes)
   {
+    ctx, enc, shared := RunHpkeWith(start, scalar, [], [], []);
+  }
+
+  // As RunHpke, with the native ML-KEM-768 and SHA3-256 results scripted from the X-Wing vector.
+  method RunHpkeWith(start: (Hpke, Action), scalar: bytes, ssM: bytes, ctM: bytes, ss: bytes) returns (ctx: Ctx, enc: bytes, shared: bytes)
+  {
     var o := HContinue(start.0, start.1);
     ctx, enc, shared := NoCtx, [], [];
     for fuel := 0 to 64 {
@@ -227,6 +248,8 @@ module EHBPTests {
           var e: Event;
           if a.RandomBytes? { e := RandomResult(scalar); }
           else if a.X25519? { expect |a.scalar| == 32 && |a.point| == 32; e := X25519Result(X25519Ref(a.scalar, a.point)); }
+          else if a.MlKem768Encaps? { e := MlKemEncapsResult(ssM, ctM); }
+          else if a.Sha3? { e := Sha3Result(ss); }
           else { expect a.HmacSha256?; e := HmacResult(HmacRef(a.key, a.data)); }
           o := HpkeStep(h, e);
       }
@@ -264,6 +287,48 @@ module EHBPTests {
     // A wrong-length primitive result fails the setup with HpkeSetupFailed.
     expect HpkeStep(HRandom(pkRm, info), RandomResult([1, 2, 3])) == HFailed(HpkeSetupFailed, "random bytes have the wrong length");
     expect HpkeStep(HRandom(pkRm, info), HmacResult([])) == HFailed(Transport, "unexpected event");
+    expect ctx.kem == DhKemX25519;
+  }
+
+  /** ct_M of the X-Wing vector (ehbp/events.dfy holds the rest). */
+  const XWingCtM: bytes := FromHex("b83aa828d4d62b9a83ceffe1d3d3bb1ef31264643c070c5798927e41fb07914a273f8f96e7826cd5375a283d7da885304c5de0516a0f0654243dc5b97f8bfeb831f68251219aabdd723bc6512041acbaef8af44265524942b902e68ffd23221cda70b1b55d776a92d1143ea3a0c475f63ee6890157c7116dae3f62bf72f60acd2bb8cc31ce2ba0de364f52b8ed38c79d719715963a5dd3842d8e8b43ab704e4759b5327bf027c63c8fa857c4908d5a8a7b88ac7f2be394d93c3706ddd4e698cc6ce370101f4d0213254238b4a2e8821b6e414a1cf20f6c1244b699046f5a01caa0a1a55516300b40d2048c77cc73afba79afeea9d2c0118bdf2adb8870dc328c5516cc45b1a2058141039e2c90a110a9e16b318dfb53bd49a126d6b73f215787517b8917cc01cabd107d06859854ee8b4f9861c226d3764c87339ab16c3667d2f49384e55456dd40414b70a6af841585f4c90c68725d57704ee8ee7ce6e2f9be582dbee985e038ffc346ebfb4e22158b6c84374a9ab4a44e1f91de5aac5197f89bc5e5442f51f9a5937b102ba3beaebf6e1c58380a4a5fedce4a4e5026f88f528f59ffd2db41752b3a3d90efabe463899b7d40870c530c8841e8712b733668ed033adbfafb2d49d37a44d4064e5863eb0af0a08d47b3cc888373bc05f7a33b841bc2587c57eb69554e8a3767b7506917b6b70498727f16eac1a36ec8d8cfaf751549f2277db277e8a55a9a5106b23a0206b4721fa9b3048552c5bd5b594d6e247f38c18c591aea7f56249c72ce7b117afcc3a8621582f9cf71787e183dee09367976e98409ad9217a497df888042384d7707a6b78f5f7fb8409e3b535175373461b776002d799cbad62860be70573ecbe13b246e0da7e93a52168e0fb6a9756b895ef7f0147a0dc81bfa644b088a9228160c0f9acf1379a2941cd28c06ebc80e44e17aa2f8177010afd78a97ce0868d1629ebb294c5151812c583daeb88685220f4da9118112e07041fcc24d5564a99fdbde28869fe0722387d7a9a4d16e1cc8555917e09944aa5ebaaaec2cf62693afad42a3f518fce67d273cc6c9fb5472b380e8573ec7de06a3ba2fd5f931d725b493026cb0acbd3fe62d00e4c790d965d7a03a3c0b4222ba8c2a9a16e2ac658f572ae0e746eafc4feba023576f08942278a041fb82a70a595d5bacbf297ce2029898a71e5c3b0d1c6228b485b1ade509b35fbca7eca97b2132e7cb6bc465375146b7dceac969308ac0c2ac89e7863eb8943015b24314cafb9c7c0e85fe543d56658c213632599efabfc1ec49dd8c88547bb2cc40c9d38cbd3099b4547840560531d0188cd1e9c23a0ebee0a03d5577d66b1d2bcb4baaf21cc7fef1e03806ca96299df0dfbc56e1b2b43e4fc20c37f834c4af62127e7dae86c3c25a2f696ac8b589dec71d595bfbe94b5ed4bc07d800b330796fda89edb77be0294136139354eb8cd37591578f9c600dd9be8ec6219fdd507adf3397ed4d68707b8d13b24ce4cd8fb22851bfe9d632407f31ed6f7cb1600d")
+
+  /** sk_X of the X-Wing vector: the last 32 bytes of SHAKE256(seed, 96). */
+  const XWingSkX: bytes := FromHex("cd3f2cce66ed130e5e73a0ebd454e15488885a2a1544252a20e0f58b6e8fc27b")
+
+  /** ek_X of the X-Wing vector: the last 32 bytes of eseed. */
+  const XWingEkX: bytes := FromHex("35b8cc873c23dc62b8d260169afa2f75ab916a58d974918835d25e6a435085b2")
+
+  // draft-connolly-cfrg-xwing-kem appendix C, the first vector, through the machine: the sender's five steps in
+  // the draft's order with the reference X25519 and the scripted native results, then the recipient from sk_X.
+  method {:test} XWingMatchesDraftVector() {
+    var pk := XWingPkM + XWingPkX;
+    var info := Ascii(HpkeRequestInfo);
+    expect |pk| == 1216 && KemOf(pk) == XWing && CheckPublicKey(pk) == Success(pk);
+    expect |XWingEkX| == 32 && |XWingPkX| == 32 && |XWingCtX| == 32 && |XWingSkX| == 32 && |XWingSsX| == 32;
+    expect X25519Ref(XWingEkX, BasePoint) == XWingCtX && X25519Ref(XWingEkX, XWingPkX) == XWingSsX && X25519Ref(XWingSkX, XWingCtX) == XWingSsX;
+    var (h0, a0) := SenderStart(pk, info);
+    expect a0 == RandomBytes(32);
+    var o1 := HpkeStep(h0, RandomResult(XWingEkX));
+    expect o1 == HContinue(HEnc(XWingEkX, pk, info), X25519(XWingEkX, BasePoint));
+    var o2 := HpkeStep(o1.h, X25519Result(XWingCtX));
+    expect o2 == HContinue(HDh(XWingCtX, pk, info), X25519(XWingEkX, XWingPkX));
+    var o3 := HpkeStep(o2.h, X25519Result(XWingSsX));
+    expect o3 == HContinue(HEncaps(XWingCtX, XWingSsX, pk, info), MlKem768Encaps(XWingPkM));
+    var o4 := HpkeStep(o3.h, MlKemEncapsResult(XWingSsM, XWingCtM));
+    expect o4 == HContinue(HCombine(XWingCtM + XWingCtX, pk, info), Sha3(XWingSsM + XWingSsX + XWingCtX + XWingPkX + XWingLabel));
+    var o5 := HpkeStep(o4.h, Sha3Result(XWingSs));
+    expect o5.HContinue? && o5.h.HSchedule? && o5.h.stage == 2 && o5.h.shared == XWingSs && o5.h.enc == XWingCtM + XWingCtX;
+    // The whole setup, both sides, agrees on the context, which exports under the hybrid's suite_id.
+    var ctx, enc, shared := RunHpkeWith(SenderStart(pk, info), XWingEkX, XWingSsM, XWingCtM, XWingSs);
+    expect enc == XWingCtM + XWingCtX && |enc| == 1120 && shared == XWingSs && ctx.kem == XWing && ctx.seqNo == 0;
+    var rctx, renc, rshared := RunHpkeWith(RecipientHybrid(XWingSsM, XWingSkX, pk, enc, info), [], [], [], XWingSs);
+    expect rctx == ctx && renc == enc && rshared == XWingSs;
+    expect ExportJob(ctx, [], 32) == LabeledExpand(HpkeSuiteId(XWing), ctx.exporterSecret, "sec", [], 32);
+    // A wrong-length native result fails the setup; an X25519 key keeps the DHKEM path.
+    expect HpkeStep(o3.h, MlKemEncapsResult(XWingSsM, [])) == HFailed(HpkeSetupFailed, "ML-KEM-768 encapsulation failed");
+    expect HpkeStep(o4.h, Sha3Result([1])) == HFailed(HpkeSetupFailed, "SHA3-256 failed");
+    expect HpkeStep(HDh(XWingCtX, XWingPkX, info), X25519Result(XWingSsX)).action.HmacSha256?;
   }
 
   method {:test} JsonParsesTheProtocolDocuments() {
@@ -321,6 +386,8 @@ module EHBPTests {
         if a.BeginSession? { pending := Some(SessionBegun(1)); }
         else if a.RandomBytes? { pending := Some(RandomResult(Seq.Repeat(7, a.length))); }
         else if a.X25519? { pending := Some(X25519Result(Seq.Repeat(8, 32))); }
+        else if a.MlKem768Encaps? { pending := Some(MlKemEncapsResult(Seq.Repeat(10, 32), Seq.Repeat(11, MlKemCtLength))); }
+        else if a.Sha3? { pending := Some(Sha3Result(Seq.Repeat(12, 32))); }
         else if a.HmacSha256? { pending := Some(HmacResult(Seq.Repeat(9, 32))); }
         else if a.AeadSeal? { pending := Some(AeadSealResult(a.plaintext + Seq.Repeat(0, 16))); }
         else if a.AeadOpen? { pending := Some(AeadOpenResult(true, a.ciphertext[.. |a.ciphertext| - AeadTagLength])); }
@@ -333,6 +400,7 @@ module EHBPTests {
 
   const TestOrigin: Origin := Origin("https", "server.test", 443)
   const TestKey: bytes := Seq.Repeat(3, 32)
+  const HybridKey: bytes := XWingPkM + XWingPkX
   const NonceHeader: (string, string) := (ResponseNonceHeader, EncodeHex(Seq.Repeat(1, 32)))
 
   function TestStart(headers: Headers, hasBody: bool): Event
@@ -388,6 +456,17 @@ module EHBPTests {
     expect log == [ClearToken(1), Finished] && !s.published;
     s, log := Pump(s, CallerClose);
     expect log == [Close(ResponseBody)];
+    // Under the hybrid key the setup adds the encapsulation and the combiner; the token carries the 1120-byte enc.
+    s, log := Pump(Initial(TestOrigin, HybridKey), TestStart([], true));
+    s, log := Pump(s, Chunk(RequestBody, A("hi"), true));
+    var encH := Seq.Repeat(11, MlKemCtLength) + Seq.Repeat(8, 32);
+    expect |log| >= 11;
+    expect log[0] == RandomBytes(32) && log[1] == X25519(Seq.Repeat(7, 32), BasePoint) && log[2] == X25519(Seq.Repeat(7, 32), XWingPkX);
+    expect log[3] == MlKem768Encaps(XWingPkM) && log[4] == Sha3(Seq.Repeat(10, 32) + Seq.Repeat(8, 32) + Seq.Repeat(8, 32) + XWingPkX + XWingLabel);
+    expect log[|log| - 6] == PublishToken(1, secret, encH) && s.ctx.kem == XWing && s.token.requestEnc == encH;
+    expect log[|log| - 5] == Send("POST", "https://server.test/v1", [(EncapsulatedKeyHeader, EncodeHex(encH))], true);
+    s, log := Pump(s, ResponseHead(200, [NonceHeader], false));
+    expect |log| == 4 && log[0] == HmacSha256(encH + Seq.Repeat(1, 32), secret) && Seq.Last(log) == Done(200, [NonceHeader]);
   }
 
   method {:test} DriverBodylessAndGuards() {
@@ -553,16 +632,22 @@ module EHBPTests {
     s, log := Pump(s, Chunk(RequestBody, A("x"), false));
     s, log := Pump(s, StreamFailed(RequestBody));
     expect log == [Write([], Aborted(Transport)), ReadHead] && s.published;
-    // Discovery: GET the keys path, accept 200 + media type, parse the first config.
-    var cfg := MarshalConfig(TestKey).value;
+    // Discovery: GET the keys path, accept 200 + media type, select the hybrid config after the X25519 one.
+    var cfgH := MarshalConfig(HybridKey);
+    expect cfgH.Success?;
+    var cfg := MarshalConfig(TestKey).value + cfgH.value;
     s, log := Pump(Initial(TestOrigin, []), DiscoverStart);
     expect log == [Send("GET", "https://server.test/.well-known/hpke-keys", [], false), ReadHead];
     s, log := Pump(s, ResponseHead(200, [("Content-Type", "application/ohttp-keys")], false));
     expect log == [Read(ResponseBody)];
     s, log := Pump(s, Chunk(ResponseBody, cfg[.. 10], false));
     expect log == [Read(ResponseBody)];
-    s, log := Pump(s, Chunk(ResponseBody, cfg[10 ..] + cfg, true));
-    expect log == [Close(ResponseBody), Discovered(TestKey)];
+    s, log := Pump(s, Chunk(ResponseBody, cfg[10 ..] + [0, 0, 0x10, 0], true));
+    expect log == [Close(ResponseBody), Discovered(HybridKey)];
+    s, log := Pump(Initial(TestOrigin, []), DiscoverStart);
+    s, log := Pump(s, ResponseHead(200, [("Content-Type", "application/ohttp-keys")], false));
+    s, log := Pump(s, Chunk(ResponseBody, MarshalConfig(TestKey).value, true));
+    expect log == [Close(ResponseBody), Action.Fail(UnsupportedSuite, "no MLKEM768-X25519 key config")];
     s, log := Pump(Initial(TestOrigin, []), DiscoverStart);
     s, log := Pump(s, ResponseHead(203, [("Content-Type", "application/ohttp-keys")], false));
     expect log == [Close(ResponseBody), Action.Fail(InvalidKeyConfig, "discovery returned a non-200 status")];
@@ -580,6 +665,7 @@ module EHBPServerTests {
   import T = EHBPTests
   import opened Std.Wrappers
   import opened Std.BoundedInts
+  import opened Kit.Bytes
   import opened Kit.Hex
   import Std.Collections.Seq
 
@@ -601,6 +687,8 @@ module EHBPServerTests {
         var a := acts[i];
         if a.RandomBytes? { pending := Some(RandomResult(Seq.Repeat(7, a.length))); }
         else if a.X25519? { pending := Some(X25519Result(Seq.Repeat(8, 32))); }
+        else if a.MlKem768Decaps? { pending := Some(MlKemDecapsResult(Seq.Repeat(10, 32))); }
+        else if a.Sha3? { pending := Some(Sha3Result(Seq.Repeat(12, 32))); }
         else if a.HmacSha256? { pending := Some(HmacResult(Seq.Repeat(9, 32))); }
         else if a.AeadSeal? { pending := Some(AeadSealResult(a.plaintext + Seq.Repeat(0, 16))); }
         else if a.AeadOpen? && |a.ciphertext| >= AeadTagLength { pending := Some(AeadOpenResult(true, a.ciphertext[.. |a.ciphertext| - AeadTagLength])); }
@@ -613,7 +701,11 @@ module EHBPServerTests {
 
   const Sk: bytes := Seq.Repeat(3, 32)
   const Pk: bytes := Seq.Repeat(4, 32)
+  const SkH: bytes := Seq.Repeat(5, 64) + Seq.Repeat(6, 32)
+  const PkH: bytes := EV.XWingPkM + EV.XWingPkX
+  const Keys: seq<KeyPair> := [KeyPair(Sk, Pk), KeyPair(SkH, PkH)]
   const Enc: bytes := Seq.Repeat(2, 32)
+  const EncH: bytes := Seq.Repeat(2, 1088) + Seq.Repeat(1, 32)
   const KeyHeader: Headers := [(EncapsulatedKeyHeader, EncodeHex(Enc))]
   const TestNonce: bytes := Seq.Repeat(7, 32)
   const TestKeys: Headers := [(ResponseNonceHeader, EncodeHex(TestNonce)), ("Transfer-Encoding", "chunked")]
@@ -624,7 +716,7 @@ module EHBPServerTests {
     ensures Inv(s)
   {
     var log;
-    s, log := SPump(ServerInitial(Sk, Pk), RequestStart(KeyHeader, true));
+    s, log := SPump(ServerInitial(Keys), RequestStart(KeyHeader, true));
     expect |log| > 0 && log[0] == X25519(Sk, Enc) && Seq.Last(log) == Read(EV.RequestBody) && s.phase == Peek(Reading(0));
   }
 
@@ -667,22 +759,43 @@ module EHBPServerTests {
   }
 
   method {:test} ServerRefusesBadKeys() {
-    var s, log := SPump(ServerInitial(Sk, Pk), RequestStart([("X-A", "1")], true));
+    var s, log := SPump(ServerInitial(Keys), RequestStart([("X-A", "1")], true));
     expect log == [PassRequest];
-    s, log := SPump(ServerInitial(Sk, Pk), RequestStart([("X-A", "1")], false));
+    s, log := SPump(ServerInitial(Keys), RequestStart([("X-A", "1")], false));
     expect log == [PassRequest];
     var bad := [[("ehbp-encapsulated-key", "zz")], [(EncapsulatedKeyHeader, "abcd")], [(EncapsulatedKeyHeader, "")], KeyHeader + KeyHeader];
     for i := 0 to |bad| {
-      s, log := SPump(ServerInitial(Sk, Pk), RequestStart(bad[i], true));
+      s, log := SPump(ServerInitial(Keys), RequestStart(bad[i], true));
       expect |log| == 1 && log[0].Respond? && log[0].status == 400 && log[0].code == InvalidEncapsulatedKey;
       expect log[0].headers == TextHeaders && log[0].body == Text("failed to decrypt request\n");
     }
-    s, log := SPump(ServerInitial(Sk, Pk), RequestStart(KeyHeader, false));
+    s, log := SPump(ServerInitial(Keys), RequestStart(KeyHeader, false));
     expect |log| == 1 && log[0].Respond? && log[0].status == 400 && log[0].code == FramingTruncated;
   }
 
+  method {:test} ServerPicksTheKeyByEncapsulatedLength() {
+    // A 1120-byte key selects the hybrid pair: the native decapsulation of ct_M first, then X25519 on ct_X, the combiner, the schedule.
+    var (s, acts) := ServerStep(ServerInitial(Keys), RequestStart([(EncapsulatedKeyHeader, EncodeHex(EncH))], true));
+    expect acts == [MlKem768Decaps(Seq.Repeat(5, 64), Seq.Repeat(2, 1088))] && s.phase == DecapHybrid(Seq.Repeat(6, 32), PkH) && s.enc == EncH;
+    var (s2, acts2) := ServerStep(s, MlKemDecapsResult(Seq.Repeat(10, 32)));
+    expect acts2 == [X25519(Seq.Repeat(6, 32), Seq.Repeat(1, 32))] && s2.phase == Decap(EV.HDecaps(Seq.Repeat(10, 32), EncH, PkH, Ascii(HpkeRequestInfo)));
+    var (s3, acts3) := ServerStep(s2, X25519Result(Seq.Repeat(8, 32)));
+    expect acts3 == [Sha3(Seq.Repeat(10, 32) + Seq.Repeat(8, 32) + Seq.Repeat(1, 32) + EV.XWingPkX + EV.XWingLabel)];
+    var log;
+    s, log := SPump(s3, Sha3Result(Seq.Repeat(12, 32)));
+    expect |log| > 0 && Seq.Last(log) == Read(EV.RequestBody) && s.phase == Peek(Reading(0)) && s.ctx.kem == XWing;
+    // A failed decapsulation is the 422 of a stale key; a length that is neither KEM's is a 400.
+    var (_, bad) := ServerStep(s.(phase := DecapHybrid(Seq.Repeat(6, 32), PkH)), MlKemDecapsResult([]));
+    expect |bad| == 1 && bad[0].Respond? && bad[0].status == 422 && bad[0].code == HpkeSetupFailed;
+    var (_, wrong) := ServerStep(ServerInitial(Keys), RequestStart([(EncapsulatedKeyHeader, EncodeHex(Seq.Repeat(2, 64)))], true));
+    expect |wrong| == 1 && wrong[0].Respond? && wrong[0].status == 400 && wrong[0].code == InvalidEncapsulatedKey;
+    // A server without the hybrid key refuses its length the same way.
+    var (_, none) := ServerStep(ServerInitial([KeyPair(Sk, Pk)]), RequestStart([(EncapsulatedKeyHeader, EncodeHex(EncH))], true));
+    expect |none| == 1 && none[0].Respond? && none[0].status == 400 && none[0].code == InvalidEncapsulatedKey;
+  }
+
   method {:test} {:isolate_assertions} ServerDecapsulationFailureIs422() {
-    var (s, acts) := ServerStep(ServerInitial(Sk, Pk), RequestStart(KeyHeader, true));
+    var (s, acts) := ServerStep(ServerInitial(Keys), RequestStart(KeyHeader, true));
     expect acts == [X25519(Sk, Enc)];
     var (s2, acts2) := ServerStep(s, X25519Result([]));
     expect |acts2| == 1 && acts2[0].Respond? && acts2[0].status == 422 && acts2[0].code == HpkeSetupFailed;

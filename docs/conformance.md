@@ -122,13 +122,13 @@ A fixture file is a JSON array of fixture objects (see `conformance/schema/fixtu
 
 | operation | inputs | success `body_hex` | error codes |
 | --- | --- | --- | --- |
-| `derive_keys` | `exportedSecret`, `requestEnc`, `responseNonce` | `derivedKey` (32) `\|\|` `derivedNonceBase` (12) = 44 bytes | `INVALID_INPUT` on wrong input length |
+| `derive_keys` | `exportedSecret`, `requestEnc` (32 or 1120), `responseNonce` | `derivedKey` (32) `\|\|` `derivedNonceBase` (12) = 44 bytes | `INVALID_INPUT` on wrong input length |
 | `decrypt_response` | `exportedSecret`, `requestEnc`, `responseNonce`, `encryptedResponse` (full framed body) | decrypted plaintext | `FRAMING_TRUNCATED`, `CHUNK_TOO_LARGE`, `AEAD_DECRYPT_FAILED`, `SEQUENCE_OVERFLOW`, `INVALID_RESPONSE_NONCE` |
 | `decrypt_response_streaming` | same as `decrypt_response`, plus top-level `chunking` | decrypted plaintext | same as `decrypt_response` |
 | `compute_nonce` | `nonceBase` (12), `seqHex` | nonce (12) | `INVALID_INPUT` |
-| `token_roundtrip` | `json` (token JSON string) | decoded `exportedSecret` (32) `\|\|` `requestEnc` (32) | `INVALID_TOKEN` |
-| `parse_config` | `config` (RFC 9458 key config) | parsed public key (32) | `INVALID_KEY_CONFIG`, `UNSUPPORTED_SUITE` |
-| `marshal_config` | `publicKey` (32), optional `keyId` | marshaled config bytes | `INVALID_KEY_CONFIG` (a public key that is not 32 bytes) |
+| `token_roundtrip` | `json` (token JSON string) | decoded `exportedSecret` (32) `\|\|` `requestEnc` (32 or 1120) | `INVALID_TOKEN` |
+| `parse_config` | `config` (RFC 9458 key configs, concatenated) | the selected MLKEM768-X25519 public key (1216) | `INVALID_KEY_CONFIG`, `UNSUPPORTED_SUITE` |
+| `marshal_config` | `publicKey` (32 or 1216), optional `keyId` | marshaled config bytes | `INVALID_KEY_CONFIG` (a public key that is neither 32 nor 1216 bytes) |
 | `decrypt_request` | `mutation`, optional mutation parameters | decrypted request plaintext | `INVALID_ENCAPSULATED_KEY`, `FRAMING_TRUNCATED`, `CHUNK_TOO_LARGE`, `KEY_CONFIG_MISMATCH` |
 | `middleware_request` | `mutation` | no body; the handler reads the request body to EOF and success means that read completed | `AEAD_DECRYPT_FAILED` (a later frame failed inside the handler's read; the authenticated prefix was delivered and is reported in `bytes_emitted_before_error`), `KEY_CONFIG_MISMATCH`, `INVALID_ENCAPSULATED_KEY` |
 | `request` | top-level `request` {`method`, `path`, `headers`, `body_hex`} against the oracle `server_scenario` | decrypted response body; `status`, `response_headers`, `passthrough` also reported | any client-side code: `MISSING_RESPONSE_NONCE`, `UNEXPECTED_REDIRECT`, `INVALID_RESPONSE_NONCE`, `DUPLICATE_RESPONSE_NONCE`, `KEY_CONFIG_MISMATCH`, `FRAMING_TRUNCATED`, `CHUNK_TOO_LARGE`, `AEAD_DECRYPT_FAILED` |
@@ -152,7 +152,7 @@ A fixture file is a JSON array of fixture objects (see `conformance/schema/fixtu
 - `token_roundtrip` reports the decoded token bytes, not a re-serialized string.
   So JSON formatting differences never affect equality. A malformed token MUST
   yield `INVALID_TOKEN`, including a field whose decoded length is not 32 bytes.
-- `parse_config` MUST parse the first key config and ignore any following configs.
+- `parse_config` MUST parse the key configs in sequence, stop at an unknown KEM, and select the first MLKEM768-X25519 key (SPEC 3.2).
 - A complete ciphertext frame shorter than the AEAD tag is an authentication
   failure, not truncated framing. The declared frame was completely received.
 - Partial 1-, 2-, and 3-byte length prefixes at entity-body EOF are

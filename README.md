@@ -37,14 +37,14 @@ cores, spelled per language, are one table in [docs/surface.md](docs/surface.md)
 section 4. [docs/benchmarks.md](docs/benchmarks.md) measures each port against
 the hand-written SDK it replaces; CI refreshes the port numbers on every run.
 
-| Port | EHBP crypto: X25519, HMAC-SHA-256, AES-256-GCM, random | Sigstore and verifier crypto: SHA-256/384, ECDSA P-256/P-384, Ed25519, RSA-PSS | HTTP | Native lines |
+| Port | EHBP crypto: X25519, ML-KEM-768, SHA3-256, HMAC-SHA-256, AES-256-GCM, random | Sigstore and verifier crypto: SHA-256/384, ECDSA P-256/P-384, Ed25519, RSA-PSS | HTTP | Native lines |
 | --- | --- | --- | --- | --- |
-| Go | `crypto/ecdh`, `crypto/hmac`, `crypto/aes` with `crypto/cipher`, `crypto/rand` | `crypto/ecdsa` (over the digest and the message), `crypto/ed25519`, `crypto/rsa` PSS; `crypto/sha256`, `crypto/sha512`; `crypto/x509` for the SPKI | `net/http` | 490, plus 152 of server glue |
-| JavaScript | `@noble/curves` X25519; WebCrypto HMAC, AES-GCM, `getRandomValues` | WebCrypto, asynchronous; `@noble/curves` only for the digest-form artifact signature and as the Ed25519 fallback | `fetch` | 440 |
-| Python | `cryptography`: X25519, HMAC, AESGCM; `os.urandom` | `cryptography`: ECDSA (over the digest and the message), Ed25519, RSA-PSS; `hashlib` SHA-256/384; synchronous | `httpx` | 400 |
-| Rust | `x25519-dalek`, `hmac` with `sha2`, `aes-gcm`, `rand` OsRng | `p256`/`p384` ECDSA (`verify_prehash` over the digest), `ed25519-dalek` strict, `rsa` PSS; `sha2` | `reqwest` | 499 |
-| Kotlin | BouncyCastle X25519 and HMAC (Android API 21); JDK AES-GCM and `SecureRandom` | JDK `MessageDigest` SHA-256/384 and `Signature` ECDSA (over the digest and the message); BouncyCastle Ed25519 and RSA-PSS (the JDK's need Android 33 and 23) | OkHttp | 401 |
-| Swift | CryptoKit `Curve25519`, `HMAC<SHA256>`, `AES.GCM`, `SystemRandomNumberGenerator` | CryptoKit `SHA256`/`SHA384`, `P256`/`P384.Signing` (a `Digest` wrapper for the digest form), `Curve25519.Signing`; Security `SecKeyVerifySignature` RSA-PSS | `URLSession` | 460 |
+| Go | `crypto/ecdh`, `crypto/mlkem`, `crypto/sha3`, `crypto/hmac`, `crypto/aes` with `crypto/cipher`, `crypto/rand` | `crypto/ecdsa` (over the digest and the message), `crypto/ed25519`, `crypto/rsa` PSS; `crypto/sha256`, `crypto/sha512`; `crypto/x509` for the SPKI | `net/http` | 490, plus 152 of server glue |
+| JavaScript | `@noble/curves` X25519, `@noble/post-quantum` ML-KEM, `@noble/hashes` SHA3; WebCrypto HMAC, AES-GCM, `getRandomValues` | WebCrypto, asynchronous; `@noble/curves` only for the digest-form artifact signature and as the Ed25519 fallback | `fetch` | 440 |
+| Python | `cryptography`: X25519, MLKEM768, HMAC, AESGCM; `hashlib` SHA3; `os.urandom` | `cryptography`: ECDSA (over the digest and the message), Ed25519, RSA-PSS; `hashlib` SHA-256/384; synchronous | `httpx` | 400 |
+| Rust | `x25519-dalek`, `ml-kem`, `sha3`, `hmac` with `sha2`, `aes-gcm`, `rand` OsRng | `p256`/`p384` ECDSA (`verify_prehash` over the digest), `ed25519-dalek` strict, `rsa` PSS; `sha2` | `reqwest` | 499 |
+| Kotlin | BouncyCastle X25519, ML-KEM, SHA3 and HMAC (Android API 21); JDK AES-GCM and `SecureRandom` | JDK `MessageDigest` SHA-256/384 and `Signature` ECDSA (over the digest and the message); BouncyCastle Ed25519 and RSA-PSS (the JDK's need Android 33 and 23) | OkHttp | 401 |
+| Swift | CryptoKit `Curve25519`, `HMAC<SHA256>`, `AES.GCM`, `SystemRandomNumberGenerator`; ML-KEM and SHA3 from the Rust crate behind the C ABI (every Apple OS) | CryptoKit `SHA256`/`SHA384`, `P256`/`P384.Signing` (a `Digest` wrapper for the digest form), `Curve25519.Signing`; Security `SecKeyVerifySignature` RSA-PSS | `URLSession` | 460 |
 
 The session file is a lock around one `SessionStore` value; every change
 goes through the core's `SessionApply` (JavaScript needs no lock). The http
@@ -71,7 +71,8 @@ Every bundle carries the EHBP client, the Sigstore core and the verifier
 core (Swift links the Rust bundle).
 
 The hand-written SDKs disagreed in places; the decisions that changed what
-an SDK accepts are listed in [docs/decisions.md](docs/decisions.md).
+an SDK accepts are listed in [docs/decisions.md](docs/decisions.md). The move to
+the hybrid post-quantum KEM MLKEM768-X25519 is [docs/PQ-TRANSITION.md](docs/PQ-TRANSITION.md).
 
 ## Verify
 

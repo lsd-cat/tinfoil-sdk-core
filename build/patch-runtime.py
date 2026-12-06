@@ -91,24 +91,35 @@ SECRET_TYPES = {
     "EHBP.Token.Token",  # exportedSecret
     "EHBPEvents.Event.RandomResult",  # the client's ephemeral scalar skE
     "EHBPEvents.Event.X25519Result",  # the DH shared secret
+    "EHBPEvents.Event.MlKemEncapsResult",  # the ML-KEM shared secret
+    "EHBPEvents.Event.Sha3Result",  # the X-Wing shared secret
     "EHBPEvents.Event.HmacResult",  # HKDF prk and key blocks
     "EHBPEvents.Action.PublishToken",  # exportedSecret
     "EHBPEvents.Action.X25519",  # scalar
+    "EHBPEvents.Action.Sha3",  # the X-Wing combiner input: both shared secrets
     "EHBPEvents.Action.HmacSha256",  # key (salt or prk), data (ikm, previous block)
     "EHBPEvents.Action.AeadSeal",  # key
     "EHBPEvents.Action.AeadOpen",  # key
     "EHBPEvents.Ctx.Ctx",  # key, baseNonce, exporterSecret
     "EHBPEvents.Hpke.HEnc",  # skE
+    "EHBPEvents.Hpke.HEncaps",  # ssX
+    "EHBPEvents.Hpke.HDecaps",  # ssM
     "EHBPEvents.Hpke.HSchedule",  # shared, secret, key, baseNonce, job
     "EHBPEvents.RespKdf.RespKdf",  # prk, key, job (the response key derivation, client and server)
     "EHBPServer.SEvent.X25519Result",  # the DH shared secret
+    "EHBPServer.SEvent.MlKemDecapsResult",  # the ML-KEM shared secret
+    "EHBPServer.SEvent.Sha3Result",  # the X-Wing shared secret
     "EHBPServer.SEvent.HmacResult",  # HKDF prk and key blocks
     "EHBPServer.SAction.X25519",  # the server's private key
+    "EHBPServer.SAction.MlKem768Decaps",  # the server's ML-KEM seed
+    "EHBPServer.SAction.Sha3",  # both shared secrets
     "EHBPServer.SAction.HmacSha256",  # key, data
     "EHBPServer.SAction.AeadSeal",  # key
     "EHBPServer.SAction.AeadOpen",  # key
     "EHBPServer.Phase.AwaitNonce",  # the exported response secret
-    "EHBPServer.SState.SState",  # sk, ctx
+    "EHBPServer.Phase.DecapHybrid",  # the server's X25519 scalar
+    "EHBPServer.KeyPair.KeyPair",  # sk
+    "EHBPServer.SState.SState",  # keys, ctx
 }
 
 # One rule per backend: (printer regex, redacted form), with {q} the escaped
@@ -646,7 +657,7 @@ def native_ints(path: Path) -> None:
 # EHBPEvents' Crypto, Http and Session in ehbp/events.dfy).
 ASYNC_MODULES = ("Sigstore", "Verifier", "EHBPEvents")
 TRAIT_METHODS = ("Sha256", "Sha384", "VerifyEcdsa", "VerifyEcdsaSha256", "VerifyEcdsaSha384", "VerifyEd25519", "VerifyRsaPssSha384",
-                 "X25519", "HmacSha256", "AeadSeal", "AeadOpen", "RandomBytes", "Send", "ReadHead", "Write", "Read", "Close", "EmitPlaintext",
+                 "X25519", "MlKem768Encaps", "Sha3", "HmacSha256", "AeadSeal", "AeadOpen", "RandomBytes", "Send", "ReadHead", "Write", "Read", "Close", "EmitPlaintext",
                  "BeginSession", "PublishToken", "ClearToken")
 HEADER = re.compile(r"^    static (?:async )?(\w+)\(")
 # A method call is the statement `_outN = X(...)`, or `X(...);` alone when it returns nothing.

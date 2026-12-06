@@ -11,6 +11,7 @@ export const PROTOCOL = {
 /** HPKE suite identifiers (SPEC 3.2). */
 export const HPKE_CONFIG = {
   KEM: 32,
+  KEM_MLKEM768_X25519: 25722,
   KDF: 1,
   AEAD: 2,
 } as const;

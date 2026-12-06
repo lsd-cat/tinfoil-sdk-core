@@ -7,6 +7,8 @@
 //
 // | method             | used by  | library                                          |
 // | x25519             | EHBP     | @noble/curves (sync)                             |
+// | mlKem768Encaps     | EHBP     | @noble/post-quantum ml_kem768 (sync)             |
+// | sha3               | EHBP     | @noble/hashes sha3_256 (sync)                    |
 // | hmacSha256         | EHBP     | WebCrypto (async)                                |
 // | aeadSeal           | EHBP     | WebCrypto (async)                                |
 // | aeadOpen           | EHBP     | WebCrypto (async)                                |
@@ -20,12 +22,15 @@
 // | verifyRsaPssSha384 | Verifier | WebCrypto RSA-PSS over the message (async)       |
 import { ed25519, x25519 as curve } from '@noble/curves/ed25519.js';
 import { p256, p384 } from '@noble/curves/nist.js';
+import { sha3_256 } from '@noble/hashes/sha3.js';
+import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 import { type BigNumber, type Bytes, EMPTY, Sigstore, _dafny, core, num } from '../bundle.js';
 
 // crypto: one native call each, bytes in, bytes out. A failure is an empty
 // result (or ok false for aeadOpen), which the core rejects by length.
 // X25519 is @noble/curves (raw output; the core refuses an all-zero one) because WebCrypto's X25519 is not
-// universal; AES-GCM, HMAC-SHA256 and randomness are WebCrypto (crypto.subtle / getRandomValues).
+// universal; ML-KEM-768 and SHA3-256 are noble too (WebCrypto has neither; the core checks the ML-KEM key, which
+// noble does not); AES-GCM, HMAC-SHA256 and randomness are WebCrypto (crypto.subtle / getRandomValues).
 // WebCrypto refuses an empty HMAC key; HMAC zero-pads keys to the block size, so 32 zero bytes is the same key.
 
 const subtle = globalThis.crypto.subtle;
@@ -39,6 +44,17 @@ export function x25519(scalar: Uint8Array, point: Uint8Array): Uint8Array {
   try {
     return curve.getSharedSecret(scalar, point);
   } catch { return EMPTY; }
+}
+
+export function mlKem768Encaps(pk: Uint8Array): [Uint8Array, Uint8Array] {
+  try {
+    const { sharedSecret, cipherText } = ml_kem768.encapsulate(pk);
+    return [sharedSecret, cipherText];
+  } catch { return [EMPTY, EMPTY]; }
+}
+
+export function sha3(data: Uint8Array): Uint8Array {
+  return sha3_256(data);
 }
 
 export async function hmacSha256(key: Uint8Array, data: Uint8Array): Promise<Uint8Array> {
@@ -162,6 +178,8 @@ export async function verifyRsaPssSha384(spkiDer: Uint8Array, msg: Uint8Array, s
 /** The Native trait object (shared/native.dfy): one conversion and one binding call per method, handed to every core. */
 export const native = {
   X25519(scalar: Bytes, point: Bytes): Bytes { return new _dafny.Bytes(x25519(scalar.toBytes(), point.toBytes())); },
+  MlKem768Encaps(pk: Bytes): [Bytes, Bytes] { const [ss, ct] = mlKem768Encaps(pk.toBytes()); return [new _dafny.Bytes(ss), new _dafny.Bytes(ct)]; },
+  Sha3(data: Bytes): Bytes { return new _dafny.Bytes(sha3(data.toBytes())); },
   async HmacSha256(key: Bytes, data: Bytes): Promise<Bytes> { return new _dafny.Bytes(await hmacSha256(key.toBytes(), data.toBytes())); },
   async AeadSeal(key: Bytes, nonce: Bytes, plaintext: Bytes): Promise<Bytes> { return new _dafny.Bytes(await aeadSeal(key.toBytes(), nonce.toBytes(), plaintext.toBytes())); },
   async AeadOpen(key: Bytes, nonce: Bytes, ciphertext: Bytes): Promise<[boolean, Bytes]> { const [ok, plaintext] = await aeadOpen(key.toBytes(), nonce.toBytes(), ciphertext.toBytes()); return [ok, new _dafny.Bytes(plaintext)]; },

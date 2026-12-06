@@ -9,6 +9,8 @@ It reads the three golden vectors under conformance/vectors/ and writes
 conformance/vectors/conformance/crypto.json.
 """
 
+import hashlib
+import hmac
 import json
 from pathlib import Path
 
@@ -25,6 +27,16 @@ def main() -> None:
     derive = load("derive.json")
     resp = load("response-decryption.json")
     token = load("session-recovery-token.json")
+
+    # A 1120-byte MLKEM768-X25519 encapsulated key for the derivation and token vectors; any bytes serve.
+    hybrid_enc = bytes((i * 7 + 3) & 0xFF for i in range(1120)).hex()
+
+    def hkdf_response_keys(exported_secret: str, request_enc: str, response_nonce: str) -> str:
+        """SPEC 4.4.1: HKDF-SHA256 with salt = enc || nonce; key || nonce_base as hex."""
+        prk = hmac.new(bytes.fromhex(request_enc) + bytes.fromhex(response_nonce), bytes.fromhex(exported_secret), hashlib.sha256).digest()
+        key = hmac.new(prk, b"key\x01", hashlib.sha256).digest()[:32]
+        nonce = hmac.new(prk, b"nonce\x01", hashlib.sha256).digest()[:12]
+        return (key + nonce).hex()
 
     enc = resp["encryptedResponse"]
     tampered = enc[:-2] + f"{int(enc[-2:], 16) ^ 0x01:02x}"     # flip last byte
@@ -90,6 +102,25 @@ def main() -> None:
                        "responseNonce": derive["responseNonce"]},
             "expect": {"outcome": "ok",
                        "body_hex": derive["derivedKey"] + derive["derivedNonceBase"]},
+        },
+        {
+            "id": "derive-keys-mlkem768-x25519-enc",
+            "description": "Derive response key material with a 1120-byte MLKEM768-X25519 enc (SPEC 3.2, 4.4.1).",
+            "category": "crypto", "operation": "derive_keys",
+            "inputs": {"exportedSecret": derive["exportedSecret"],
+                       "requestEnc": hybrid_enc,
+                       "responseNonce": derive["responseNonce"]},
+            "expect": {"outcome": "ok",
+                       "body_hex": hkdf_response_keys(derive["exportedSecret"], hybrid_enc, derive["responseNonce"])},
+        },
+        {
+            "id": "derive-keys-bad-enc-length",
+            "description": "Request enc is 64 bytes: neither KEM's Nenc.",
+            "category": "crypto", "operation": "derive_keys",
+            "inputs": {"exportedSecret": derive["exportedSecret"],
+                       "requestEnc": "00" * 64,
+                       "responseNonce": derive["responseNonce"]},
+            "expect": {"outcome": "error", "error_code": "INVALID_INPUT"},
         },
         {
             "id": "derive-keys-bad-secret-length",
@@ -356,6 +387,15 @@ def main() -> None:
                        "body_hex": token["exportedSecret"] + token["requestEnc"]},
         },
         {
+            "id": "token-roundtrip-mlkem768-x25519",
+            "description": "A token whose requestEnc is a 1120-byte MLKEM768-X25519 enc round-trips (SPEC 6.1).",
+            "category": "crypto", "operation": "token_roundtrip",
+            "inputs": {"json": json.dumps({"exportedSecret": token["exportedSecret"],
+                                           "requestEnc": hybrid_enc})},
+            "expect": {"outcome": "ok",
+                       "body_hex": token["exportedSecret"] + hybrid_enc},
+        },
+        {
             "id": "token-bad-hex",
             "description": "Token field contains non-hex characters.",
             "category": "crypto", "operation": "token_roundtrip",
@@ -380,7 +420,7 @@ def main() -> None:
         },
         {
             "id": "token-request-enc-wrong-length",
-            "description": "requestEnc decodes to 31 bytes, not 32.",
+            "description": "requestEnc decodes to 31 bytes: neither KEM's Nenc.",
             "category": "crypto", "operation": "token_roundtrip",
             "inputs": {"json": json.dumps({"exportedSecret": token["exportedSecret"],
                                            "requestEnc": "00" * 31})},

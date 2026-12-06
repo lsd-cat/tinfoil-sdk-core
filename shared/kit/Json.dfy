@@ -77,9 +77,9 @@ module Kit.Json {
     }
   }
 
-  /** Decoded characters kept per string (1,024): longer strings are cut by Keep, so a hostile document cannot
+  /** Decoded characters kept per string (2,560, room for a 1120-byte requestEnc in hex): longer strings are cut by Keep, so a hostile document cannot
       make the parser copy quadratically. */
-  const MaxJsonStringChars: nat := 1024
+  const MaxJsonStringChars: nat := 2560
 
   /** Appends add to acc, cut to MaxJsonStringChars characters in all. */
   function Keep(acc: string, add: string): string

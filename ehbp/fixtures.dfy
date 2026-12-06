@@ -14,6 +14,7 @@ module Fixtures {
   import opened Kit.Bytes
   import opened Kit.Hex
   import Kit.Json
+  import EV = EHBPEvents
 
   // ---------------------------------------------------------------------------
   // JSON, printed as Python's json.dumps(indent=2): members in insertion order,
@@ -71,6 +72,7 @@ module Fixtures {
     EncodeHex(seq(|s|, i requires 0 <= i < |s| => if s[i] as int < 0x100 then s[i] as int as uint8 else 0))
   }
   function Fill(n: nat, v: uint8): string { EncodeHex(seq(n, i => v)) }
+  function Prefix(s: string, n: nat): string { if |s| < n then s else s[..n] }
   const Hello := HexOf("hello")
   // A function: dafny 4.11 crashes on a const whose initializer holds a seq comprehension.
   function Large(): string { HexOf(seq(20000, i => 'a')) }
@@ -96,10 +98,13 @@ module Fixtures {
   // Config (SPEC 3.2): key_id kem_id public_key suites_len {kdf_id aead_id}*.
 
   const Kem := "0020"
+  const KemHybrid := "647a"
   const Kdf := "0001"
   const Aead := "0002"
   const Suite := Kdf + Aead
   const Pk07 := Fill(32, 7)
+  // The MLKEM768-X25519 public key of draft-connolly-cfrg-xwing-kem appendix C, vector 1 (a valid ML-KEM key).
+  const PkHybrid := EncodeHex(EV.XWingPkM + EV.XWingPkX)
   // A valid uncompressed P-256 point (the curve's generator, 65 bytes), so the
   // KEM id alone is what every parser must reject.
   const P256Generator := "04"
@@ -113,6 +118,7 @@ module Fixtures {
     keyId + kem + pk + EncodeHex(BE16((|suites| / 2) as uint16)) + suites
   }
   function Config(pk: string): string { Cfg("00", Kem, pk, Suite) }
+  function Hybrid(pk: string): string { Cfg("00", KemHybrid, pk, Suite) }
 
   // Swift intentionally has no public config parse/marshal accessor; the skip
   // is explicit per fixture so an adapter cannot conceal another failure.
@@ -124,11 +130,26 @@ module Fixtures {
   function ConfigFixtures(): seq<J>
   {
     [
-      Parse("parse-config-valid", "Parse a well-formed single key config.", Config(Pk07), Ok(Pk07)),
+      Parse("parse-config-x25519-only", "A well-formed X25519-only body: a client that implements MLKEM768-X25519 MUST reject it (SPEC 3.2), so a stripped hybrid config cannot downgrade it.",
+            Config(Pk07), Err("UNSUPPORTED_SUITE")),
       Fx("marshal-config", "Marshal a config and compare bytes.", "config", "marshal_config",
          [("inputs", Obj([("publicKey", S(Pk07)), ("keyId", Int(0))])), ("expect", Ok(Config(Pk07))), SwiftConfigSkip]),
-      Parse("parse-config-multiple-takes-first", "Two configs concatenated; the first public key wins.",
-            Config(Pk07) + Config(Fill(32, 8)), Ok(Pk07)),
+      Parse("parse-config-mlkem768-x25519", "A single MLKEM768-X25519 config (SPEC 3.2).", Hybrid(PkHybrid), Ok(PkHybrid)),
+      Fx("marshal-config-mlkem768-x25519", "Marshal a config for a 1216-byte MLKEM768-X25519 public key.", "config", "marshal_config",
+         [("inputs", Obj([("publicKey", S(PkHybrid)), ("keyId", Int(0))])), ("expect", Ok(Hybrid(PkHybrid))), SwiftConfigSkip]),
+      Parse("parse-config-prefers-mlkem768-x25519", "X25519 config first, MLKEM768-X25519 second: the hybrid is selected regardless of order (SPEC 3.2).",
+            Config(Pk07) + Hybrid(PkHybrid), Ok(PkHybrid)),
+      Parse("parse-config-mlkem768-x25519-then-x25519", "MLKEM768-X25519 config first, X25519 second: the hybrid wins.",
+            Hybrid(PkHybrid) + Config(Pk07), Ok(PkHybrid)),
+      Parse("parse-config-x25519-then-unknown-kem", "An X25519 config followed by an unknown KEM: parsing stops there, no hybrid was parsed, so the body is rejected (SPEC 3.2).",
+            Config(Pk07) + Cfg("00", "0010", P256Generator, Suite), Err("UNSUPPORTED_SUITE")),
+      Parse("parse-config-unknown-kem-then-x25519", "An unknown KEM first, then a valid X25519 config: parsing stops at the unknown KEM, so nothing is usable (SPEC 3.2). Catches parsers that skip unknown KEMs instead of stopping.",
+            Cfg("00", "0010", P256Generator, Suite) + Config(Pk07), Err("UNSUPPORTED_SUITE")),
+      Parse("parse-config-second-config-bad-kdf", "A valid X25519 config followed by a hybrid config with HKDF-SHA512: a broken config anywhere rejects the whole key configuration (SPEC 3.2).",
+            Config(Pk07) + Cfg("00", KemHybrid, PkHybrid, "0003" + Aead), Err("UNSUPPORTED_SUITE")),
+      Parse("parse-config-mlkem768-x25519-truncated-pubkey", "MLKEM768-X25519 public key cut to 1000 bytes.", "00" + KemHybrid + Prefix(PkHybrid, 2000), Err("INVALID_KEY_CONFIG")),
+      Parse("parse-config-mlkem768-x25519-invalid-pubkey", "1216 bytes of 0xff are not a valid ML-KEM-768 encapsulation key (coefficients must be below q, FIPS 203).",
+            Hybrid(Fill(1216, 0xff)), Err("INVALID_KEY_CONFIG")),
       Parse("parse-config-truncated-pubkey", "Public key cut to 16 bytes.", "00" + Kem + Fill(16, 7), Err("INVALID_KEY_CONFIG")),
       Parse("parse-config-empty", "An empty discovery body is not a key configuration.", "", Err("INVALID_KEY_CONFIG")),
       Parse("parse-config-truncated-kem-id", "Only the key id and first KEM-id byte are present.", "0000", Err("INVALID_KEY_CONFIG")),
@@ -140,7 +161,7 @@ module Fixtures {
       Parse("parse-config-suites-len-not-multiple-of-4", "Cipher suites length is 3.",
             "00" + Kem + Pk07 + "0003" + "000100", Err("INVALID_KEY_CONFIG")),
       Parse("parse-config-key-id-nonzero", "key_id is opaque to the client; a non-zero value is accepted (SPEC 3.2 pins nothing about it).",
-            Cfg("07", Kem, Pk07, Suite), Ok(Pk07)),
+            Cfg("07", KemHybrid, PkHybrid, Suite), Ok(PkHybrid)),
       Parse("parse-config-short-unsupported-kem", "Only the key id and a foreign KEM id are present: the KEM is checked as soon as it is readable, so this is UNSUPPORTED_SUITE rather than a truncation.",
             "00" + "0010", Err("UNSUPPORTED_SUITE")),
       Parse("parse-config-suites-len-5-complete", "Cipher suites length is 5 and five bytes follow: a structural error (not a multiple of 4), INVALID_KEY_CONFIG rather than a suite count problem.",
@@ -213,6 +234,8 @@ module Fixtures {
       Post("e2e-echo-roundtrip", "echo",
            With(OkStatus(200, Hello), [("response_headers_absent", Strs(["content-length", "transfer-encoding"]))]),
            "Encrypted round trip; framing headers stripped from the decrypted response."),
+      Post("e2e-hybrid-kem-used", "require_hybrid", OkStatus(200, Hello),
+           "The client MUST select MLKEM768-X25519 when the server advertises it after X25519 (SPEC 3.2): the oracle answers 400 to a 32-byte enc."),
       E2e("e2e-echo-large", "20 KB round trip; exercises multi-frame request encryption end to end.", "echo",
           OkStatus(200, Large()), S(Large()), "POST", Obj([]), "request", []),
       Post("e2e-missing-nonce-200", "drop_nonce_200", ErrClosed("MISSING_RESPONSE_NONCE"), "2xx with no nonce MUST fail closed, not read plaintext."),
@@ -274,8 +297,8 @@ module Fixtures {
       Post("e2e-problem-422-deep-array", "problem_422_deep_array", Pass(422), "50 000 nested arrays in a 422 body must not crash the client's JSON parser: not a problem document, pass through."),
       Post("e2e-encrypted-422", "encrypted_422_problem", OkStatus(422, HexOf("{\"type\":\"urn:ietf:params:ehbp:error:key-config\",\"title\":\"encrypted\"}")),
            "A 422 that carries a nonce is ciphertext like any other response (SPEC 5.1): decrypted, never KEY_CONFIG_MISMATCH."),
-      Meta("e2e-request-meta-encrypted", "An encrypted request carries exactly one lowercase 64-hex key header and the caller's own headers.",
-           S(Hello), "POST", "enc=1:64:lower x-caller=v1"),
+      Meta("e2e-request-meta-encrypted", "An encrypted request carries exactly one lowercase 2240-hex key header (the 1120-byte MLKEM768-X25519 enc, SPEC 3.2) and the caller's own headers.",
+           S(Hello), "POST", "enc=1:2240:lower x-caller=v1"),
       Meta("e2e-request-meta-bodyless", "A bodyless request carries no key header and keeps the caller's own headers (SPEC 7.4).",
            Null, "GET", "enc=0:0:none x-caller=v1"),
       Tok("e2e-token-consumed-after-decrypt", "echo", OkStatus(200, Hello), "The token is cleared once the response has been fully decrypted."),
@@ -351,7 +374,7 @@ module Fixtures {
       Discover("discover-content-type-params", "ct_params", Obj([("outcome", S("ok"))]), "Discovery accepts the media type case-insensitively and with parameters (SPEC 3.1)."),
       Discover("discover-status-203", "status203", Err("INVALID_KEY_CONFIG"), "Discovery accepts status 200 only; a 203 (proxy-modified) config is rejected (SPEC 3.1)."),
       Discover("discover-redirect", "redirect", Err("INVALID_KEY_CONFIG"), "Discovery never follows a redirect, even to the valid config (SPEC 3.1)."),
-      Discover("discover-trailing-bytes", "trailing", Obj([("outcome", S("ok"))]), "Bytes after the first key_config are ignored (SPEC 3.1)."),
+      Discover("discover-trailing-bytes", "trailing", Obj([("outcome", S("ok"))]), "Bytes after the last parsed key_config, from an unknown KEM on, are ignored (SPEC 3.2)."),
       ReservedHeader("harden-reserved-header", "Ehbp-Response-Nonce", "Client rejects a caller setting Ehbp-Response-Nonce."),
       ReservedHeader("harden-reserved-header-encapsulated-key", "Ehbp-Encapsulated-Key", "Client rejects a caller setting Ehbp-Encapsulated-Key."),
       ReservedHeader("harden-reserved-header-host", "Host", "Client rejects a caller-supplied Host header: the authority follows the validated URL (SPEC 5.1)."),

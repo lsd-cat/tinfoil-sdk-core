@@ -9,7 +9,7 @@ const (
 	ExportLabel = "ehbp response"
 	// ExportLength is the length of the exported secret (Nk of AES-256-GCM).
 	ExportLength = 32
-	// RequestEncLength is the X25519 encapsulated key size.
+	// RequestEncLength is the X25519 encapsulated key size; MLKEM768-X25519's is 1120 (SPEC 3.2).
 	RequestEncLength = 32
 	// ResponseNonceLength is the length of the random response nonce, max(Nn, Nk).
 	ResponseNonceLength = 32

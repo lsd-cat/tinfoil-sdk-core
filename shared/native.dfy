@@ -11,12 +11,14 @@ module Native {
   import EHBPEvents
   import Verifier
 
-  /** The twelve native methods, bytes in and bytes out; a failure is an empty result (or `ok` false), which the
+  /** The fourteen native methods, bytes in and bytes out; a failure is an empty result (or `ok` false), which the
       core rejects by length. Keys are SPKI DER; an ECDSA signature is a DER Ecdsa-Sig-Value, an Ed25519 one 64 bytes.
 
       | Method | Core | Contract |
       | --- | --- | --- |
       | `X25519(scalar, point)` | EHBP | the raw 32-byte X25519 output |
+      | `MlKem768Encaps(pk)` | EHBP | ML-KEM-768 encapsulation (FIPS 203) to the 1184-byte key: the 32-byte shared secret and the 1088-byte ciphertext |
+      | `Sha3(data)` | EHBP | SHA3-256, 32 bytes |
       | `HmacSha256(key, data)` | EHBP | HMAC-SHA-256, 32 bytes |
       | `AeadSeal(key, nonce, plaintext)` | EHBP | AES-256-GCM, empty AAD: the ciphertext then its 16-byte tag |
       | `AeadOpen(key, nonce, ciphertext)` | EHBP | AES-256-GCM, empty AAD: `ok` false when the tag fails |

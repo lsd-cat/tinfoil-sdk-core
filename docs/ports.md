@@ -22,7 +22,7 @@ and underscores removed. The files implement the `Native` trait of
 
 | File | Trait | Declarations, in order | What it is |
 | --- | --- | --- | --- |
-| `crypto` | `Native` (`shared/native.dfy`): EHBP's `X25519`, `HmacSha256`, `AeadSeal`, `AeadOpen`, `RandomBytes`; Sigstore's `Sha256`, `Sha384`, `VerifyEcdsa`, `VerifyEd25519`, `VerifyEcdsaSha256`, `VerifyEcdsaSha384`; the verifier's `VerifyRsaPssSha384` | `x25519`, `hmacSha256`, `aeadSeal`, `aeadOpen`, `randomBytes`, then the seven others | one native call each, bytes in, bytes out; then one object (Go `native.Native`, Python `Native`, JavaScript `native`, Rust `Native`, Kotlin `Native`, Swift the callback's tags) with one conversion and one binding call per method, handed to every core |
+| `crypto` | `Native` (`shared/native.dfy`): EHBP's `X25519`, `MlKem768Encaps`, `Sha3`, `HmacSha256`, `AeadSeal`, `AeadOpen`, `RandomBytes`; Sigstore's `Sha256`, `Sha384`, `VerifyEcdsa`, `VerifyEd25519`, `VerifyEcdsaSha256`, `VerifyEcdsaSha384`; the verifier's `VerifyRsaPssSha384` | `x25519`, `mlKem768Encaps`, `sha3`, `hmacSha256`, `aeadSeal`, `aeadOpen`, `randomBytes`, then the seven others | one native call each, bytes in, bytes out; then one object (Go `native.Native`, Python `Native`, JavaScript `native`, Rust `Native`, Kotlin `Native`, Swift the callback's tags) with one conversion and one binding call per method, handed to every core |
 | `http` | `Http`: `Send`, `ReadHead`, `Write`, `Read`, `Close`, `EmitPlaintext` | `feed`; `send`, `readHead`, `write`, `read`, `close`; `headerSeq`, `headerPairs` | the only block holding native state: one `Http` per request or discovery with its core state, request and response handles and body readers; `feed` is the one call into the core's `Run` (section 2); `send` starts the transaction on its own goroutine, thread or task and returns at once, `readHead` waits for its response head, `write` blocks until the chunk is accepted; `read` and `close` dispatch on the `Stream` tag, `write` on the `BodyEnd` tag. `EmitPlaintext` is here because the plaintext goes to the caller of this exchange, and so are the bodies handed to the caller (the decrypted body drives `feed` with `CallerRead`) and the header conversions, the one shape the runtime lacks |
 | `session` | `Session`: `BeginSession`, `PublishToken`, `ClearToken` | `beginSession`, `publishToken`, `clearToken`, `token` | a mutex around one `SessionStore`; every decision is `SessionApply`; `token` is the shim's accessor, not an action |
 
@@ -57,7 +57,7 @@ it gets back while the core may still hold it.
 
 The `Native` trait (`shared/native.dfy`) extends the three cores' `Crypto`
 traits unchanged, so one object serves every core; its doc comment is the
-table of the twelve methods and their contracts, and each port's `crypto`
+table of the fourteen methods and their contracts, and each port's `crypto`
 header says which library performs each one. JavaScript's `native` is
 WebCrypto, since the `asyncify` pass of `build/patch-runtime.py` makes the
 cores' methods `async` ([generated.md](generated.md) section 2):
@@ -76,7 +76,7 @@ for Ed25519 and RSA-PSS (the JDK's need Android 33 and 23); Rust's over
 chosen by which crate parses the SPKI), `ed25519-dalek` (`verify_strict`)
 and `rsa` (`Pss::new_with_salt::<Sha384>(48)`), with `Native::ehbp()`,
 `Native::sigstore()` and `Native::verifier()` the handles the shims pass.
-Swift's `Crypto.swift` has the twelve primitives on CryptoKit (`SHA256`,
+Swift's `Crypto.swift` has the primitives on CryptoKit (`SHA256`,
 `SHA384`, `P256`/`P384.Signing` with a `Digest` wrapper so the digest form
 verifies without rehashing, `Curve25519.Signing`) and Security
 (`SecKeyVerifySignature` with `.rsaSignatureMessagePSSSHA384`, over the
@@ -233,10 +233,10 @@ spells the KeySource form `Discovered()`:
 | constructor | `client.New(server, keys, opts...)` | `Client(server, keys, http_client=)` | `await Client.create(server, keys, options?)`; `new Client(server, resolvedKeys, options?)` | `Client::new(server, keys, http_client).await` | `Client(server, keys, httpClient)` | `try await Client(server:keys:session:)` |
 | KeySource: discover | `client.Discovered()` | `Discover` | `{ discover: true }` | `KeySource::Discover` | `KeySource.Discover` | `.discover` |
 | KeySource: config | `client.Config(bytes)` | `Config(bytes)` | `{ config }` | `KeySource::Config(vec)` | `KeySource.Config(bytes)` | `.config(data)` |
-| KeySource: public key | `client.PublicKey(key)` | `PublicKey(bytes)` | `{ publicKey }` | `KeySource::PublicKey([u8; 32])` | `KeySource.PublicKey(bytes)` | `.publicKey(data)` |
+| KeySource: public key | `client.PublicKey(key)` | `PublicKey(bytes)` | `{ publicKey }` | `KeySource::PublicKey(Vec<u8>)` | `KeySource.PublicKey(bytes)` | `.publicKey(data)` |
 | transport options | `client.WithHTTPClient(c)` | `http_client=httpx.Client` | `{ fetch, discoverInit }` | `Option<reqwest::Client>` | `OkHttpClient` | `URLSession` |
 | request | `tr.RoundTrip(*http.Request)` (an `http.Client` `Transport`) | `client.request(method, path, headers=, body=)` | `client.request(input, init?)`; `get`/`post`/`put`/`delete` | `client.request(method, path, headers, body).await` | `client.request(request)` | `client.request(method:path:headers:body:)` or `(..., bodySource:)`; `requestStream(...)` likewise |
-| discover | `client.Discover(ctx, server, opts...)` → `[]byte` | `discover(server, http_client=)` → `bytes` | `await discover(server, options?)` → `Uint8Array` | `Client::discover(server, http_client).await` → `[u8; 32]` | `discover(server, httpClient)` → `ByteArray` | `try await Client.discover(server, session:)` → `Data` |
+| discover | `client.Discover(ctx, server, opts...)` → `[]byte` | `discover(server, http_client=)` → `bytes` | `await discover(server, options?)` → `Uint8Array` | `Client::discover(server, http_client).await` → `Vec<u8>` | `discover(server, httpClient)` → `ByteArray` | `try await Client.discover(server, session:)` → `Data` |
 | sessionRecoveryToken | `tr.SessionRecoveryToken()` → `*SessionRecoveryToken` | `client.session_recovery_token()` → `SessionRecoveryToken \| None` | `client.sessionRecoveryToken()` → `SessionRecoveryToken \| undefined` | `client.session_recovery_token()` → `Option<SessionRecoveryToken>` | `client.sessionRecoveryToken()` → `SessionRecoveryToken?` | `client.sessionRecoveryToken()` → `SessionRecoveryToken?` |
 | token fields; JSON | `ExportedSecret`, `RequestEnc`; `json.Marshal`/`json.Unmarshal` | `exported_secret`, `request_enc`; `.json`, `core.parse_token` | `exportedSecret`, `requestEnc`; `core.formatToken`/`core.parseToken` | `exported_secret`, `request_enc`; `to_json()`, `core::parse_token` | `exportedSecret`, `requestEnc`; `Core.formatToken`/`Core.parseToken` | `exportedSecret`, `requestEnc`; `.json`, `init(json:)` |
 | selfCheck | `client.SelfCheck()` → `[]string` | `self_check()` → `list[str]` | `await selfCheck()` → `string[]` | `tinfoil_ehbp::self_check().await` → `Vec<String>` | `selfCheck()` → `List<String>` | `await Client.selfCheck()` → `[String]` |
