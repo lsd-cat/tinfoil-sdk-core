@@ -70,6 +70,9 @@ Then build any port with one command; see [docs/generated.md](docs/generated.md)
 Every bundle carries the EHBP client, the Sigstore core and the verifier
 core (Swift links the Rust bundle).
 
+The hand-written SDKs disagreed in places; the decisions that changed what
+an SDK accepts are listed in [docs/decisions.md](docs/decisions.md).
+
 ## Verify
 
 ```sh
